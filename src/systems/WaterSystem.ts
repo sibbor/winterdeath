@@ -437,24 +437,41 @@ export class WaterSystem implements System {
             skyLightIntensity = engine.systems.sky.skyLight.intensity;
         }
 
+        const pGroup = this.playerGroup;
+        const flOn = !!(session?.state?.ui?.flashlightOn);
+        const flRotY = pGroup ? pGroup.rotation.y : 0;
+        const flDx = Math.sin(flRotY);
+        const flDz = Math.cos(flRotY);
+
         for (let i = 0; i < this.surfaces.length; i++) {
             this.surfaces[i].update(renderTime);
 
-            if (this.surfaces[i].material.uniforms.uClarity) {
-                this.surfaces[i].material.uniforms.uClarity.value = this.clarity;
+            const u = this.surfaces[i].material.uniforms;
+            if (u.uClarity) {
+                u.uClarity.value = this.clarity;
             }
 
             // Sync with internal strength and direction
-            this.surfaces[i].material.uniforms.uWaveStrength.value = 0.4 + (this.waterStrength * 0.1);
-            if (this.surfaces[i].material.uniforms.uWaterDirection) {
-                this.surfaces[i].material.uniforms.uWaterDirection.value.copy(this.waterDirection);
+            u.uWaveStrength.value = 0.4 + (this.waterStrength * 0.1);
+            if (u.uWaterDirection) {
+                u.uWaterDirection.value.copy(this.waterDirection);
             }
 
             // Sync sky lighting color & intensity
             if (skyLightColor) {
-                this.surfaces[i].material.uniforms.uSkyLightColor.value.copy(skyLightColor);
+                u.uSkyLightColor.value.copy(skyLightColor);
             }
-            this.surfaces[i].material.uniforms.uSkyLightIntensity.value = skyLightIntensity;
+            u.uSkyLightIntensity.value = skyLightIntensity;
+
+            // AquaLibra-style dynamic flashlight cone caustics & glints on water surface
+            if (u.uFlashlightPos && u.uFlashlightDir) {
+                if (pGroup && flOn) {
+                    u.uFlashlightPos.value.set(pGroup.position.x, pGroup.position.y + 1.8, pGroup.position.z, 26.0);
+                    u.uFlashlightDir.value.set(flDx, -0.15, flDz, 1.35);
+                } else {
+                    u.uFlashlightDir.value.w = 0.0;
+                }
+            }
         }
 
         // --- 3. Body Physics & Splashes ---
@@ -549,6 +566,20 @@ export class WaterSystem implements System {
                         vel.x *= 0.85;
                         vel.z *= 0.85;
                     }
+
+                    // Coupled wave-slope pitch & roll rocking (Zero-GC finite-difference wave normal)
+                    const centerH = _buoyancyResult.waterLevel;
+                    const probe = isHeavy ? 1.4 : 0.7;
+                    this.checkBuoyancy(prop.position.x + probe, prop.position.y, prop.position.z, now);
+                    const hX = _buoyancyResult.waterLevel;
+                    this.checkBuoyancy(prop.position.x, prop.position.y, prop.position.z + probe, now);
+                    const hZ = _buoyancyResult.waterLevel;
+
+                    const slopeX = Math.max(-0.32, Math.min(0.32, (centerH - hX) / probe));
+                    const slopeZ = Math.max(-0.32, Math.min(0.32, (hZ - centerH) / probe));
+                    const rockSmooth = Math.min(1.0, (isHeavy ? 3.5 : 6.0) * dt);
+                    prop.rotation.z += (slopeX - prop.rotation.z) * rockSmooth;
+                    prop.rotation.x += (slopeZ - prop.rotation.x) * rockSmooth;
                 }
 
                 // Shallow ground scraping (Stranding in the water)

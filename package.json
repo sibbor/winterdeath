@@ -8,16 +8,17 @@
     "dev:https": "vite --mode https",
     "build": "vite build --emptyOutDir",
     "preview": "vite preview",
-    "preview:https": "vite preview --mode https"
+    "preview:https": "vite preview --mode https",
+    "export:glb": "esbuild scripts/export-glb.ts --bundle --platform=node --format=esm --packages=external --outfile=scripts/.export-glb.tmp.mjs && node scripts/.export-glb.tmp.mjs && node -e \"require('fs').rmSync('scripts/.export-glb.tmp.mjs', { force: true })\""
   },
   "dependencies": {
     "react": "^19.2.3",
     "react-dom": "^19.2.3",
-    "three": "^0.182.0"
+    "three": "0.188.0"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",
-    "@types/three": "^0.182.0",
+    "@types/three": "0.188.0",
     "@vitejs/plugin-basic-ssl": "^2.3.0",
     "@vitejs/plugin-react": "^5.0.0",
     "autoprefixer": "^10.4.23",

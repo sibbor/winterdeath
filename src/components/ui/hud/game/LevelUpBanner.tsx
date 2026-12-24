@@ -20,10 +20,12 @@ const LevelUpBanner: React.FC = () => {
         }
 
         if (containerRef.current) {
-            containerRef.current.style.display = 'block';
-            containerRef.current.style.animation = 'none';
-            void containerRef.current.offsetHeight; // Force DOM reflow
-            containerRef.current.style.animation = 'level-pop 4000ms cubic-bezier(0.25, 1, 0.5, 1) forwards';
+            const el = containerRef.current;
+            el.style.display = 'block';
+            el.style.animation = 'none';
+            requestAnimationFrame(() => {
+                el.style.animation = 'level-pop 4000ms cubic-bezier(0.25, 1, 0.5, 1) forwards';
+            });
         }
 
         if (timeoutRef.current) clearTimeout(timeoutRef.current);
@@ -47,8 +49,7 @@ const LevelUpBanner: React.FC = () => {
                 <div
                     className="absolute inset-0 pointer-events-none"
                     style={{
-                        background: 'radial-gradient(50% 50% at 50% 50%, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.65) 50%, transparent 100%)',
-                        filter: 'blur(16px)',
+                        background: 'radial-gradient(60% 55% at 50% 50%, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.55) 55%, transparent 100%)',
                         transform: 'scaleX(1.3) scaleY(1.1)'
                     }}
                 />

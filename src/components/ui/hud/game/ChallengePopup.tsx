@@ -9,6 +9,7 @@ import { HudStore } from '../../../../store/HudStore';
 import { InputAction, INPUT_KEY_MAP } from '../../../../core/engine/InputManager';
 import { TIER_COLORS } from '../../../../utils/ui/ColorUtils';
 import { GameSettings } from '../../../../types/StateTypes';
+import { PopupQueue, ChallengeQueueItem } from '../../../../systems/ui/PopupQueue';
 
 interface ChallengePopupProps {
     onOpenAdventureLog?: (tab: any, itemId: string) => void;
@@ -37,24 +38,37 @@ const ChallengePopup: React.FC<ChallengePopupProps> = ({ onOpenAdventureLog, set
     // State tokens — no React state involvement
     const isVisibleRef = useRef(false);
     const activeChallengeIdRef = useRef(-1);
+    const activeDedupKeyRef = useRef<string | undefined>(undefined);
     const lastProcessedP1 = useRef<number>(-1);
     const timeoutRef = useRef<any>(null);
 
     const hide = useCallback(() => {
+        if (!isVisibleRef.current) return;
+        const doneKey = activeDedupKeyRef.current;
         isVisibleRef.current = false;
         activeChallengeIdRef.current = -1;
+        activeDedupKeyRef.current = undefined;
         lastProcessedP1.current = -1;
+        if (timeoutRef.current) {
+            clearTimeout(timeoutRef.current);
+            timeoutRef.current = null;
+        }
         if (containerRef.current) {
             containerRef.current.style.display = 'none';
             containerRef.current.style.animation = 'none';
         }
+        PopupQueue.notifyDone(doneKey);
     }, []);
 
-    const show = useCallback((challengeId: number, tier: number) => {
+    const show = useCallback((challengeId: number, tier: number, dedupKey: string) => {
         const challenge = CHALLENGES[challengeId];
-        if (!challenge) return;
+        if (!challenge) {
+            PopupQueue.notifyDone(dedupKey);
+            return;
+        }
 
         activeChallengeIdRef.current = challengeId;
+        activeDedupKeyRef.current = dedupKey;
 
         const tierColor = tier === 1 ? TIER_COLORS.BRONZE : (tier === 2 ? TIER_COLORS.SILVER : TIER_COLORS.GOLD);
         const cpReward = challenge.cpRewards[tier - 1] || 0;
@@ -72,31 +86,45 @@ const ChallengePopup: React.FC<ChallengePopupProps> = ({ onOpenAdventureLog, set
         if (cpRef.current) cpRef.current.innerText = `+${cpReward} CP`;
         if (badgeRef.current) badgeRef.current.innerText = isMobileDevice ? t('ui.tap') : 'ENTER';
 
-        // Trigger animation (V8 reflow reset — same pattern as DiscoveryPopup)
+        // Trigger animation without forced synchronous layout reflow (no offsetHeight read)
         if (containerRef.current) {
-            containerRef.current.style.setProperty('--tier-color', tierColor.str);
-            containerRef.current.style.display = 'block';
-            containerRef.current.style.animation = 'none';
-            void containerRef.current.offsetHeight;
-            containerRef.current.style.animation = 'challengePop 6000ms cubic-bezier(0.16, 1, 0.3, 1) forwards';
+            const el = containerRef.current;
+            el.style.setProperty('--tier-color', tierColor.str);
+            el.style.animation = 'none';
+            el.style.display = 'block';
+            requestAnimationFrame(() => {
+                if (isVisibleRef.current && containerRef.current) {
+                    containerRef.current.style.animation = 'challengePop 4800ms cubic-bezier(0.16, 1, 0.3, 1) forwards';
+                }
+            });
         }
 
         isVisibleRef.current = true;
         UISounds.playDiscovery();
 
         if (timeoutRef.current) clearTimeout(timeoutRef.current);
-        timeoutRef.current = setTimeout(hide, 6000);
+        timeoutRef.current = setTimeout(hide, 4800);
     }, [hide]);
+
+    useEffect(() => {
+        PopupQueue.register('challenge', (item) => {
+            const cItem = item as ChallengeQueueItem;
+            show(cItem.challengeId, cItem.tier, cItem.dedupKey);
+        });
+        return () => {
+            PopupQueue.unregister('challenge');
+            if (timeoutRef.current) clearTimeout(timeoutRef.current);
+        };
+    }, [show]);
 
     const handleInteraction = useCallback(() => {
         if (!isVisibleRef.current || !onOpenAdventureLog) return;
         UISounds.playDiscovery();
         onOpenAdventureLog(DiscoveryType.CHALLENGE, activeChallengeIdRef.current.toString());
-        if (timeoutRef.current) clearTimeout(timeoutRef.current);
         hide();
     }, [onOpenAdventureLog, hide]);
 
-    // UIEventBridge hot path — no allocations
+    // UIEventBridge hot path — enqueue calmly into shared PopupQueue
     useUIEventBridge(useCallback((type, p1) => {
         if (type !== UIEventType.CHALLENGE_COMPLETE) return;
         if (settingsRef.current?.showChallengePopups === false) return;
@@ -105,8 +133,13 @@ const ChallengePopup: React.FC<ChallengePopupProps> = ({ onOpenAdventureLog, set
 
         const challengeId = p1 >> 8;
         const tier = p1 & 0xFF;
-        show(challengeId, tier);
-    }, [show]));
+        PopupQueue.enqueue({
+            kind: 'challenge',
+            dedupKey: `c_${challengeId}_${tier}`,
+            challengeId,
+            tier
+        });
+    }, []));
 
     // Keyboard confirm handler
     useEffect(() => {

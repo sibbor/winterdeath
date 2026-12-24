@@ -24,6 +24,7 @@ import { ChestType } from '../game/session/SectorTypes';
 import { registerSoundGenerators } from '../utils/audio/AudioLib';
 import { audioEngine } from '../utils/audio/AudioEngine';
 import { FXSystem } from './FXSystem';
+import { ZombieRenderer } from '../core/renderers/ZombieRenderer';
 import { COLLECTIBLES } from '../content/collectibles';
 import { WEAPONS } from '../content/weapons';
 import { FXParticleType } from '../types/FXTypes';
@@ -424,6 +425,7 @@ export const AssetPreloader = {
             }
 
             // 4. COMPILE SCENE SPECIFICS & WARMUP FRAME
+            let warmupZombieRenderer: ZombieRenderer | null = null;
             if (isSector) {
                 // --- FULL SECTOR POPULATION [WARMUP] ---
                 // We build the full world here so all meshes are present during the final compile call
@@ -440,7 +442,8 @@ export const AssetPreloader = {
                     _dummyScene.add(ModelFactory.createBoss('Boss', bossData));
                 }
 
-                // Zombies:
+                // Zombies (including GPU instanced ZombieRenderer shader warmup so first spawn never stalls)
+                warmupZombieRenderer = new ZombieRenderer(_dummyScene, 4);
                 const zombieKeys = Object.keys(ZOMBIE_TYPES);
                 for (let i = 0; i < zombieKeys.length; i++) {
                     const typeKey = zombieKeys[i];
@@ -488,6 +491,12 @@ export const AssetPreloader = {
             }
 
             engine.renderer.setViewport(originalVp);
+
+            // Dispose temporary warmup ZombieRenderer if created
+            if (warmupZombieRenderer) {
+                warmupZombieRenderer.destroy();
+                warmupZombieRenderer = null;
+            }
 
             // Dummy Scene Zero-GC clean-up
             for (let i = _dummyScene.children.length - 1; i >= 0; i--) {

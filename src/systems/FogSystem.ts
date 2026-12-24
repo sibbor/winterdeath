@@ -41,9 +41,10 @@ export class FogSystem implements System {
     // Cache compiled uniforms pointer directly for absolute Zero-GC and fast register updates in hot loops
     private _activeUniforms: FogUniforms | null = null;
 
-    private targetColor: THREE.Color = new THREE.Color(0.7, 0.75, 0.8);
+    private targetColor: THREE.Color = new THREE.Color(0.55, 0.65, 0.78);
     private fogCount: number = 0;
     private _smoothWind = new THREE.Vector2(0, 0);
+    private _uvWindOffset = new THREE.Vector2(0, 0);
 
     constructor(scene: THREE.Scene, wind: WindSystem, camera: THREE.Camera) {
         this.scene = scene;
@@ -86,10 +87,13 @@ export class FogSystem implements System {
             this.scene.fog = null;
         }
 
-        // 2. VOLUMETRIC FOG (Instanced Planes)
+        // 2. VOLUMETRIC FOG (Instanced Ground Mist Planes)
         const wantsVolumetric = engine?.settings?.volumetricFog ?? true;
-        const countDensity = density < 1.0 ? density * 10000 : density;
-        this.fogCount = wantsVolumetric ? Math.floor(Math.min(countDensity * 0.125, MAX_FOG_PLANES)) : 0;
+        // Normalize both raw FogExp2 coefficients (< 1.0) and scene-scale density (1..100)
+        const normalizedDensity = density <= 0 ? 0 : (density < 1.0 ? Math.min(1.0, density / 0.025) : Math.min(1.0, density / 35.0));
+        this.fogCount = (wantsVolumetric && normalizedDensity > 0.02)
+            ? Math.max(12, Math.min(MAX_FOG_PLANES, Math.floor(12 + normalizedDensity * (MAX_FOG_PLANES - 12))))
+            : 0;
 
         if (this.fogCount <= 0) {
             if (this.fogMesh) this.fogMesh.visible = false;
@@ -124,7 +128,7 @@ export class FogSystem implements System {
 
         if (this._activeUniforms) {
             this._activeUniforms.uColor.value.copy(this.targetColor);
-            this._activeUniforms.uDensity.value = Math.min(density * 0.03, 0.8);
+            this._activeUniforms.uDensity.value = 0.24 + normalizedDensity * 0.34;
         }
 
         // Initialize particle spatial state
@@ -161,6 +165,8 @@ export class FogSystem implements System {
 
         const wx = this._smoothWind.x * 2.5;
         const wz = this._smoothWind.y * 2.5;
+        this._uvWindOffset.x += wx * delta;
+        this._uvWindOffset.y += wz * delta;
 
         const centerX = this.camera.position?.x || 0;
         const centerZ = this.camera.position?.z || 0;
@@ -173,10 +179,29 @@ export class FogSystem implements System {
         if (this._activeUniforms) {
             const uniforms = this._activeUniforms;
             uniforms.uTime.value = renderTime * 0.001;
-            uniforms.uWind.value.set(this.wind.current.x, this.wind.current.y);
+            uniforms.uWind.value.set(this._smoothWind.x, this._smoothWind.y);
+            uniforms.uWindOffset.value.copy(this._uvWindOffset);
 
-            if (engine.depthTexture && uniforms.uDepthTexture.value !== engine.depthTexture) {
-                uniforms.uDepthTexture.value = engine.depthTexture;
+            if (engine.depthTexture) {
+                if (uniforms.uDepthTexture.value !== engine.depthTexture) {
+                    uniforms.uDepthTexture.value = engine.depthTexture;
+                }
+                uniforms.uHasDepth.value = 1.0;
+            } else {
+                uniforms.uHasDepth.value = 0.0;
+            }
+
+            // Sync volumetric light scattering with player flashlight (gameplay) or Campfire (Camp)
+            const pPos = session?.state?.player?.position;
+            if (pPos) {
+                const rotY = session?.state?.player?.rotationY ?? 0;
+                uniforms.uLightPos.value.set(pPos.x + Math.sin(rotY) * 6.5, 1.4, pPos.z + Math.cos(rotY) * 6.5);
+                uniforms.uLightColor.value.setHex(0xcce4ff);
+                uniforms.uLightRange.value = 16.0;
+            } else {
+                uniforms.uLightPos.value.set(0, 2.2, 0);
+                uniforms.uLightColor.value.setHex(0xff8c38);
+                uniforms.uLightRange.value = 18.0;
             }
             const dpr = engine.renderer ? engine.renderer.getPixelRatio() : 1;
             uniforms.uResolution.value.set(engine.screenWidth * dpr, engine.screenHeight * dpr);

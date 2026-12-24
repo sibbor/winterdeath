@@ -229,11 +229,42 @@ export const createProceduralDiffuse = () => {
 
     const snow = draw(512, 512, (ctx, s) => {
         const w = ctx.canvas.width; const h = ctx.canvas.height;
-        ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h);
-        const count = Math.floor(15000 * s * s);
+        ctx.fillStyle = '#dde6f0'; ctx.fillRect(0, 0, w, h);
+
+        // Wind-swept snowdrifts and subtle shadow troughs for organic winter depth
+        const driftCount = Math.floor(45 * s);
+        for (let i = 0; i < driftCount; i++) {
+            const x = Math.random() * w;
+            const y = Math.random() * h;
+            const rx = (45 + Math.random() * 95) * s;
+            const ry = (16 + Math.random() * 36) * s;
+            const g = ctx.createRadialGradient(x, y, 0, x, y, rx);
+            if (Math.random() > 0.45) {
+                g.addColorStop(0, 'rgba(165, 185, 210, 0.28)');
+                g.addColorStop(1, 'rgba(165, 185, 210, 0)');
+            } else {
+                g.addColorStop(0, 'rgba(248, 252, 255, 0.35)');
+                g.addColorStop(1, 'rgba(248, 252, 255, 0)');
+            }
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.rotate(0.35 + (Math.random() - 0.5) * 0.3);
+            ctx.scale(1, ry / rx);
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(0, 0, rx, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+        }
+
+        // Fine snow grain & subtle gritty winter slush speckles
+        const count = Math.floor(14000 * s * s);
         for (let i = 0; i < count; i++) {
-            const size = (1 + Math.random() * 2) * s;
-            ctx.fillStyle = `rgba(200, 220, 255, ${0.1 + Math.random() * 0.2})`;
+            const size = (1 + Math.random() * 2.2) * s;
+            const r = Math.random();
+            ctx.fillStyle = r > 0.82
+                ? `rgba(115, 130, 150, ${0.14 + Math.random() * 0.16})`
+                : `rgba(255, 255, 255, ${0.15 + Math.random() * 0.25})`;
             ctx.fillRect(Math.random() * w, Math.random() * h, size, size);
         }
     });
@@ -305,20 +336,46 @@ export const createProceduralDiffuse = () => {
 
     const asphalt = draw(1024, 1024, (ctx, s) => {
         const w = ctx.canvas.width; const h = ctx.canvas.height;
-        ctx.fillStyle = '#111111'; ctx.fillRect(0, 0, w, h);
-        const stoneCount = Math.floor(15000 * s * s);
+        ctx.fillStyle = '#1b1d22'; ctx.fillRect(0, 0, w, h);
+
+        // Weathered darker wet/oil patches (Dead Nation gritty street feel)
+        for (let i = 0; i < 32; i++) {
+            const x = Math.random() * w;
+            const y = Math.random() * h;
+            const r = (45 + Math.random() * 110) * s;
+            const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+            g.addColorStop(0, Math.random() > 0.5 ? 'rgba(8, 10, 14, 0.45)' : 'rgba(52, 56, 66, 0.24)');
+            g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(x, y, r, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        // Aggregate mineral speckle
+        const stoneCount = Math.floor(16000 * s * s);
         for (let i = 0; i < stoneCount; i++) {
-            const size = (1 + Math.random()) * s;
-            const shade = 15 + Math.random() * 20;
-            ctx.fillStyle = `rgb(${shade}, ${shade}, ${shade})`;
+            const size = (1 + Math.random() * 1.4) * s;
+            const shade = 22 + Math.random() * 34;
+            ctx.fillStyle = `rgb(${shade}, ${shade + 1}, ${shade + 4})`;
             ctx.fillRect(Math.random() * w, Math.random() * h, size, size);
         }
-        ctx.globalAlpha = 0.4;
-        for (let i = 0; i < 10000 * s * s; i++) {
-            ctx.fillStyle = '#050505'; ctx.beginPath();
-            ctx.arc(Math.random() * w, Math.random() * h, (1 + Math.random() * 2) * s, 0, Math.PI * 2); ctx.fill();
+
+        // Subtle asphalt cracks
+        ctx.strokeStyle = 'rgba(5, 6, 9, 0.65)';
+        ctx.lineWidth = 1.5 * s;
+        for (let c = 0; c < 14; c++) {
+            let cx = Math.random() * w;
+            let cy = Math.random() * h;
+            ctx.beginPath();
+            ctx.moveTo(cx, cy);
+            for (let seg = 0; seg < 6; seg++) {
+                cx += (Math.random() - 0.5) * 90 * s;
+                cy += (Math.random() - 0.5) * 90 * s;
+                ctx.lineTo(cx, cy);
+            }
+            ctx.stroke();
         }
-        ctx.globalAlpha = 1.0;
     });
 
     const footprint = drawAlpha(64, 128, (ctx, s) => {

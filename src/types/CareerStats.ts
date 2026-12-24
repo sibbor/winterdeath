@@ -210,6 +210,7 @@ export interface PlayerNodes {
     gun: THREE.Object3D | null;
     laserSight: THREE.Mesh | null;
     barrelTip: THREE.Object3D | null;
+    rig?: any | null;
 }
 
 /**

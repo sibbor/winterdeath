@@ -218,7 +218,12 @@ export class InputManager implements System {
                         }
                     }
                     if (flashlight) {
-                        flashlight.intensity = session.state.ui.flashlightOn ? (FLASHLIGHT.intensity * (session.state.vehicle?.active ? 2.0 : 1.0)) : 0;
+                        const isOn = !!session.state.ui.flashlightOn;
+                        const inVehicle = !!session.state.vehicle?.active;
+                        flashlight.intensity = isOn ? (FLASHLIGHT.intensity * (inVehicle ? 2.0 : 1.0)) : 0;
+                        if (flashlight.userData.beamCone) {
+                            flashlight.userData.beamCone.visible = isOn && !inVehicle;
+                        }
                     }
                 }
             }

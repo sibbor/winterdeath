@@ -278,7 +278,8 @@ const ChallengesTab: React.FC<{ stats: CareerStats, isMobileDevice?: boolean, is
                             <ChallengeCard
                                 key={`hero-${challenge.id}`}
                                 challenge={challenge}
-                                stats={stats}
+                                tier={StatsBridge.getChallengeTier(stats, challenge.id)}
+                                value={StatsBridge.getChallengeValue(stats, challenge.id)}
                                 isMobileDevice={isMobileDevice}
                                 onToggleTracking={onToggleTracking}
                                 isTracked={true}
@@ -323,7 +324,8 @@ const ChallengesTab: React.FC<{ stats: CareerStats, isMobileDevice?: boolean, is
                                     <ChallengeCard
                                         key={challenge.id}
                                         challenge={challenge}
-                                        stats={stats}
+                                        tier={StatsBridge.getChallengeTier(stats, challenge.id)}
+                                        value={StatsBridge.getChallengeValue(stats, challenge.id)}
                                         isMobileDevice={isMobileDevice}
                                         onToggleTracking={onToggleTracking}
                                         isTracked={trackedSet.has(challenge.id)}
@@ -340,14 +342,13 @@ const ChallengesTab: React.FC<{ stats: CareerStats, isMobileDevice?: boolean, is
 
 const ChallengeCard: React.FC<{
     challenge: ChallengeDef;
-    stats: CareerStats;
+    tier: number;
+    value: number;
     isMobileDevice?: boolean;
     isTracked: boolean;
     isHero?: boolean;
     onToggleTracking?: (id: number) => void;
-}> = React.memo(({ challenge, stats, isMobileDevice, isTracked, isHero, onToggleTracking }) => {
-    const tier = StatsBridge.getChallengeTier(stats, challenge.id);
-    const value = StatsBridge.getChallengeValue(stats, challenge.id);
+}> = React.memo(({ challenge, tier, value, isMobileDevice, isTracked, isHero, onToggleTracking }) => {
     const nextTier = tier < 3 ? tier + 1 : 3;
     const target = challenge.targets[nextTier - 1] || 1;
     const maxTarget = challenge.targets[2] || 1;

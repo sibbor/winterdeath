@@ -8,6 +8,7 @@ import { UIEventType } from '../../../../systems/ui/UIEventRingBuffer';
 import { DataResolver } from '../../../../core/data/DataResolver';
 import { MetaActionId } from '../../../../systems/ui/UIEventBridge';
 import { GameSettings } from '../../../../types/StateTypes';
+import { PopupQueue, DiscoveryQueueItem } from '../../../../systems/ui/PopupQueue';
 
 interface DiscoveryPopupProps {
   onOpenAdventureLog: (tab?: DiscoveryType, itemId?: string) => void;
@@ -35,14 +36,23 @@ const DiscoveryPopup: React.FC<DiscoveryPopupProps> = React.memo(({ onOpenAdvent
   // Structural primitive tracking caches (Zero-GC)
   const activeIdRef = useRef<number>(0);
   const activeTypeRef = useRef<DiscoveryType>(DiscoveryType.CLUE);
+  const activeDedupKeyRef = useRef<string | undefined>(undefined);
   const lastTimestamp = useRef<number>(0);
   const isVisibleRef = useRef<boolean>(false);
+  const timeoutRef = useRef<any>(null);
 
   /**
    * Closes the popup and resets tracking tokens safely
    */
   const hidePopup = useCallback(() => {
+    if (!isVisibleRef.current) return;
+    const doneKey = activeDedupKeyRef.current;
     isVisibleRef.current = false;
+    activeDedupKeyRef.current = undefined;
+    if (timeoutRef.current) {
+      clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
+    }
     if (containerRef.current) {
       containerRef.current.style.display = 'none';
       containerRef.current.style.animation = 'none';
@@ -52,6 +62,7 @@ const DiscoveryPopup: React.FC<DiscoveryPopupProps> = React.memo(({ onOpenAdvent
     if (state.discoveryActive) {
       HudStore.patch({ discoveryActive: false });
     }
+    PopupQueue.notifyDone(doneKey);
   }, []);
 
   /**
@@ -67,18 +78,12 @@ const DiscoveryPopup: React.FC<DiscoveryPopupProps> = React.memo(({ onOpenAdvent
     hidePopup();
   }, [onOpenAdventureLog, hidePopup]);
 
-  // UI Event Bridge Handler - Executed on the main animation cadence
-  const handleUIEvent = useCallback((type: UIEventType, id: any, discoveryType: number, timestamp: number) => {
-    if (type !== UIEventType.DISCOVERY) return;
-    if (settingsRef.current?.showDiscoveryPopups === false) return;
-
-    // Critical guard against reprocessing duplicate execution frames
-    if (timestamp <= lastTimestamp.current) return;
-    lastTimestamp.current = timestamp;
-
-    const numericId = Number(id) || 0;
+  const presentDiscovery = useCallback((numericId: number, discoveryType: number, dedupKey: string) => {
     const payload = DataResolver.getPresentationPayload(numericId);
-    if (!payload) return;
+    if (!payload) {
+      PopupQueue.notifyDone(dedupKey);
+      return;
+    }
 
     const state = HudStore.getState();
     const dType = discoveryType as DiscoveryType;
@@ -86,6 +91,7 @@ const DiscoveryPopup: React.FC<DiscoveryPopupProps> = React.memo(({ onOpenAdvent
     // Cache active item properties without allocating heap objects
     activeIdRef.current = numericId;
     activeTypeRef.current = dType;
+    activeDedupKeyRef.current = dedupKey;
 
     let icon = '✨';
     let titleStr = t('ui.discovered_perk');
@@ -138,16 +144,51 @@ const DiscoveryPopup: React.FC<DiscoveryPopupProps> = React.memo(({ onOpenAdvent
       badgeRef.current.innerText = state.isMobileDevice ? t('ui.tap') : t('ui.enter');
     }
 
-    // Trigger layout presentation using V8 Reflow reset logic (Zero-GC Animation reset)
+    // Trigger animation without forced synchronous layout reflow (no offsetHeight read)
     if (containerRef.current) {
-      containerRef.current.style.display = 'block';
-      containerRef.current.style.animation = 'none';
-      void containerRef.current.offsetHeight; // Forces synchronous layout engine reflow
-      containerRef.current.style.animation = 'discovery-pop 10000ms cubic-bezier(0.25, 1, 0.5, 1) forwards';
+      const el = containerRef.current;
+      el.style.animation = 'none';
+      el.style.display = 'block';
+      requestAnimationFrame(() => {
+        if (isVisibleRef.current && containerRef.current) {
+          containerRef.current.style.animation = 'discovery-pop 5500ms cubic-bezier(0.25, 1, 0.5, 1) forwards';
+        }
+      });
     }
 
     isVisibleRef.current = true;
     UISounds.playDiscovery();
+    if (timeoutRef.current) clearTimeout(timeoutRef.current);
+    timeoutRef.current = setTimeout(hidePopup, 5600);
+  }, [hidePopup]);
+
+  useEffect(() => {
+    PopupQueue.register('discovery', (item) => {
+      const dItem = item as DiscoveryQueueItem;
+      presentDiscovery(dItem.numericId, dItem.discoveryType, dItem.dedupKey);
+    });
+    return () => {
+      PopupQueue.unregister('discovery');
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+    };
+  }, [presentDiscovery]);
+
+  // UI Event Bridge Handler - Enqueue calmly into shared PopupQueue
+  const handleUIEvent = useCallback((type: UIEventType, id: any, discoveryType: number, timestamp: number) => {
+    if (type !== UIEventType.DISCOVERY) return;
+    if (settingsRef.current?.showDiscoveryPopups === false) return;
+
+    // Critical guard against reprocessing duplicate execution frames
+    if (timestamp <= lastTimestamp.current) return;
+    lastTimestamp.current = timestamp;
+
+    const numericId = Number(id) || 0;
+    PopupQueue.enqueue({
+      kind: 'discovery',
+      dedupKey: `d_${discoveryType}_${numericId}`,
+      numericId,
+      discoveryType
+    });
   }, []);
 
   useUIEventBridge(handleUIEvent);
@@ -208,8 +249,7 @@ const DiscoveryPopup: React.FC<DiscoveryPopupProps> = React.memo(({ onOpenAdvent
         <div
           className="absolute inset-0 pointer-events-none transition-opacity duration-300 group-hover:opacity-80"
           style={{
-            background: 'radial-gradient(50% 50% at 50% 50%, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0.6) 50%, transparent 100%)',
-            filter: 'blur(16px)',
+            background: 'radial-gradient(60% 55% at 50% 50%, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0.52) 55%, transparent 100%)',
             transform: 'scaleX(1.3) scaleY(1.1)'
           }}
         />

@@ -104,12 +104,7 @@ export class EnvironmentManager implements System {
             this.wind.sync(env.windSpeed * 0.5, env.windSpeed);
         }
 
-        // 8. Sky System
-        if (env.sky) {
-            this.sky.sync(env.sky);
-        }
-
-        // 10. Inter-System Wiring
+        // 8. Inter-System Wiring
         if (this.water && this.sky) {
             this.water.setLightPosition(this.sky.getCelestialPosition());
         }
@@ -144,13 +139,11 @@ export class EnvironmentManager implements System {
     public update(session: GameSessionLogic, delta: number, simTime: number, renderTime: number): void {
         if (!this.enabled) return;
 
-        // Environmental systems are passive (query-only) in the fixed-step loop.
-        // We only tick them here during the variable render loop.
+        // 1. Update Wind & Sky FIRST so Fog, Weather, and Water synchronize on the exact same frame (zero 1-frame lag)
+        this.wind.update(session, delta, simTime, renderTime);
         this.sky.update(session, delta, simTime, renderTime);
 
         // Dynamically drive fog color from live sky atmosphere every frame.
-        // NOTE: SkySystem already owns scene.background via pointer assignment in processProcedural;
-        // copying it here would be a redundant self-copy. Only fog needs manual sync.
         const scene = this.lastScene;
         if (scene) {
             _c1.copy(this.sky.currentAtmosphereColor);
@@ -164,11 +157,13 @@ export class EnvironmentManager implements System {
             this.fog.setVolumetricColor(_c1);
         }
 
+        // Keep water celestial reflection synced with live moon/sun position
+        this.water.setLightPosition(this.sky.getCelestialPosition());
+
         this.fog.update(session, delta, simTime, renderTime);
         this.weather.update(session, delta, simTime, renderTime);
         this.water.update(session, delta, simTime, renderTime);
         this.light.update(session, delta, simTime, renderTime);
-        this.wind.update(session, delta, simTime, renderTime);
         this.ground.update(session, delta, simTime, renderTime);
     }
 }

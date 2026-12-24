@@ -41,10 +41,15 @@ const TWO_PI = Math.PI * 2;
 const SEPARATION_RADIUS = 1.5;
 const SEPARATION_RADIUS_SQ = SEPARATION_RADIUS * SEPARATION_RADIUS;
 
+// Zero-GC staggered separation cache (indexed by poolId & 2047)
+const SEP_CACHE_MASK = 2047;
+const _sepCacheX = new Float32Array(SEP_CACHE_MASK + 1);
+const _sepCacheZ = new Float32Array(SEP_CACHE_MASK + 1);
+
 export const logStateChange = (simTime: number, e: Enemy, newState: AIState, reason?: string) => {
     const engine = WinterEngine.getInstance();
 
-    if (!(engine.systems.performanceMonitor?.aiLoggingEnabled ?? true)) return;
+    if (!(engine.systems.performanceMonitor?.aiLoggingEnabled ?? false)) return;
     const typeName = DataResolver.getEnemyName(e.type, e.bossId);
     console.log(`[EnemyAI] ${typeName} ${e.id} changed state: ${AIState[e.state]} -> ${AIState[newState]} ${reason ? `(${reason})` : ''}`);
 };
@@ -109,7 +114,7 @@ export const EnemyAI = {
             const dmgType = enemy.lastDamageType;
             const weapon = (typeof dmgType === 'number' && dmgType < WEAPONS.length) ? WEAPONS[dmgType as number] : null;
 
-            if (engine.systems.performanceMonitor?.aiLoggingEnabled ?? true) {
+            if (engine.systems.performanceMonitor?.aiLoggingEnabled ?? false) {
                 const isWeapon = !!weapon;
                 const enemyName = DataResolver.getEnemyName(enemy.type, enemy.bossId);
                 const cause = isWeapon
@@ -151,22 +156,19 @@ export const EnemyAI = {
 
                 default:
                     // Priority-based fallback for complex flags and weapon impact
-                    if (weaponImpact === EnemyDeathState.ELECTROCUTED) {
-                        finalDeathState = EnemyDeathState.ELECTROCUTED;
-                    } else if ((enemy.statusFlags & EnemyFlags.BURNING) !== 0) {
-                        finalDeathState = EnemyDeathState.BURNED;
-                    } else if (enemy.type === EnemyType.BLOATER || (enemy.statusFlags & EnemyFlags.BOSS) !== 0) {
+                    if (enemy.type === EnemyType.BLOATER || (enemy.statusFlags & EnemyFlags.BOSS) !== 0) {
+                        // Bloaters ("Bombers") and Bosses always detonate with gore
                         finalDeathState = EnemyDeathState.EXPLODED;
+                    } else if (weaponImpact === EnemyDeathState.GIBBED || dmgType === DamageID.SHOTGUN || dmgType === DamageID.REVOLVER) {
+                        // Shotgun & Revolver reliably gib enemies on kill
+                        finalDeathState = EnemyDeathState.GIBBED;
                     } else if ((playerStatusFlags & PlayerStatusFlags.GIB_MASTER) !== 0 && weapon) {
                         // GIB_MASTER Perk allows ALL shots from ALL projectile weapons to GIB enemies on kill!
                         finalDeathState = EnemyDeathState.GIBBED;
-                    } else if (weaponImpact === EnemyDeathState.GIBBED) {
-                        // Weapons that NATIVELY GIB (Shotgun, Revolver)
-                        if (isHighImpact) {
-                            finalDeathState = EnemyDeathState.GIBBED;
-                        } else {
-                            finalDeathState = EnemyDeathState.SHOT;
-                        }
+                    } else if (weaponImpact === EnemyDeathState.ELECTROCUTED) {
+                        finalDeathState = EnemyDeathState.ELECTROCUTED;
+                    } else if ((enemy.statusFlags & EnemyFlags.BURNING) !== 0) {
+                        finalDeathState = EnemyDeathState.BURNED;
                     } else if (weapon) {
                         finalDeathState = EnemyDeathState.SHOT;
                     }
@@ -428,7 +430,7 @@ export const EnemyAI = {
                 if (callbacks.handleEnemyHit) callbacks.handleEnemyHit(enemy, tickDmg, DamageType.DROWNING, DamageID.DROWNING);
 
                 if (enemy.hp <= 0 && enemy.deathState === EnemyDeathState.ALIVE) {
-                    if (engine.systems.performanceMonitor?.aiLoggingEnabled ?? true) {
+                    if (engine.systems.performanceMonitor?.aiLoggingEnabled ?? false) {
                         console.log(`[AI] ${EnemyType[enemy.type]}_${enemy.id} killed by: Environment (DROWNED)`);
                     }
                     enemy.deathState = EnemyDeathState.DROWNED;
@@ -552,39 +554,48 @@ export const EnemyAI = {
 
         _v4.set(0, 0, 0);
 
-        let shouldCheckSeparation = isTier1;
+        const sepSlot = enemy.poolId & SEP_CACHE_MASK;
+        let shouldCheckSeparation = isTier1 ? ((frameOffset & 1) === 0) : false;
         if (isTier2) shouldCheckSeparation = (frameOffset % 5 === 0);
         if (isTier3) shouldCheckSeparation = false;
 
-        if (shouldCheckSeparation && enemy.state !== AIState.ATTACK_CHARGE && enemy.state !== AIState.ATTACKING && enemy.state !== AIState.GRAPPLE) {
-            const pool = streamer.getEnemyPool();
-            const poolIdx = pool.nextIndex();
-            streamer.getNearbyEnemies(enemy.mesh.position.x, enemy.mesh.position.z, SEPARATION_RADIUS, poolIdx);
+        if (enemy.state !== AIState.ATTACK_CHARGE && enemy.state !== AIState.ATTACKING && enemy.state !== AIState.GRAPPLE) {
+            if (shouldCheckSeparation) {
+                const pool = streamer.getEnemyPool();
+                const poolIdx = pool.nextIndex();
+                streamer.getNearbyEnemies(enemy.mesh.position.x, enemy.mesh.position.z, SEPARATION_RADIUS, poolIdx);
 
-            const nearbyEnemies = pool.getPool(poolIdx);
-            const nearCount = pool.getCount(poolIdx);
+                const nearbyEnemies = pool.getPool(poolIdx);
+                const nearCount = pool.getCount(poolIdx);
 
-            for (let i = 0; i < nearCount; i++) {
-                const other = nearbyEnemies[i];
-                if (other === enemy || other.deathState !== EnemyDeathState.ALIVE) continue;
+                for (let i = 0; i < nearCount; i++) {
+                    const other = nearbyEnemies[i];
+                    if (other === enemy || other.deathState !== EnemyDeathState.ALIVE) continue;
 
-                const odx = enemy.mesh.position.x - other.mesh.position.x;
-                const odz = enemy.mesh.position.z - other.mesh.position.z;
-                const odSq = odx * odx + odz * odz;
+                    const odx = enemy.mesh.position.x - other.mesh.position.x;
+                    const odz = enemy.mesh.position.z - other.mesh.position.z;
+                    const odSq = odx * odx + odz * odz;
 
-                if (odSq < SEPARATION_RADIUS_SQ && odSq > 0.001) {
-                    const pushFactor = (1.0 - (odSq / SEPARATION_RADIUS_SQ)) * 5.0;
-                    _v4.x += odx * pushFactor;
-                    _v4.z += odz * pushFactor;
+                    if (odSq < SEPARATION_RADIUS_SQ && odSq > 0.001) {
+                        const pushFactor = (1.0 - (odSq / SEPARATION_RADIUS_SQ)) * 5.0;
+                        _v4.x += odx * pushFactor;
+                        _v4.z += odz * pushFactor;
+                    }
                 }
-            }
-            if (Math.abs(_v4.x) > 0.001 || Math.abs(_v4.z) > 0.001) {
-                const shoveSq = _v4.x * _v4.x + _v4.z * _v4.z;
-                if (shoveSq > 16.0) {
-                    const invShove = 4.0 / Math.sqrt(shoveSq);
-                    _v4.x *= invShove;
-                    _v4.z *= invShove;
+                if (Math.abs(_v4.x) > 0.001 || Math.abs(_v4.z) > 0.001) {
+                    const shoveSq = _v4.x * _v4.x + _v4.z * _v4.z;
+                    if (shoveSq > 16.0) {
+                        const invShove = 4.0 / Math.sqrt(shoveSq);
+                        _v4.x *= invShove;
+                        _v4.z *= invShove;
+                    }
                 }
+                _sepCacheX[sepSlot] = _v4.x;
+                _sepCacheZ[sepSlot] = _v4.z;
+            } else if (isTier1 || isTier2) {
+                // Reuse staggered separation vector with gentle decay (Zero-GC, half spatial queries)
+                _v4.x = _sepCacheX[sepSlot] * 0.85;
+                _v4.z = _sepCacheZ[sepSlot] * 0.85;
             }
         }
 

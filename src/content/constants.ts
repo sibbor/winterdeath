@@ -22,7 +22,7 @@ export const POOL_PROJECTILE_MAX = 2000;
 export const POOL_ZOMBIE_PER_TYPE_MAX = 500;
 
 export const KMH_TO_MS = 1.0 / 3.6; // km/h to m/s
-export const CAMERA_HEIGHT = 50;
+export const CAMERA_HEIGHT = 30;
 export const SCRAP_COST_BASE = 50;
 export const LEVEL_CAP = 20;
 export const INITIAL_ENEMY_POOL = 100;
@@ -176,22 +176,22 @@ export const LIGHT_SETTINGS = {
     SHADOW_RADIUS: 2,
 };
 
-// Flashlight
+// Flashlight (Dead Nation tactical beam: long throw, soft penumbra, no snow blowout)
 export const FLASHLIGHT = {
     name: 'FLASHLIGHT',
-    color: 0xffffee,
-    intensity: 150.0,
-    distance: 60,
-    angle: Math.PI / 3,
-    penumbra: 0.6,
-    decay: 1.0,
-    position: { x: 0, y: 3.5, z: 0.5 },
-    targetPosition: { x: 0, y: 0, z: 10 },
+    color: 0xeef5ff,
+    intensity: 34.0,
+    distance: 52,
+    angle: Math.PI / 4.2,
+    penumbra: 0.78,
+    decay: 1.4,
+    position: { x: 0.22, y: 2.1, z: 0.6 },
+    targetPosition: { x: 0, y: 0.1, z: 16 },
     castShadows: true,
-    cameraNear: 1,
-    cameraFar: 40,
-    shadowBias: -0.0001,
-    shadowMapSize: 512
+    cameraNear: 1.65,
+    cameraFar: 48,
+    shadowBias: -0.0005,
+    shadowMapSize: 1024
 };
 
 export type ShadowQuality = 'OFF' | 'LOW' | 'MEDIUM' | 'HIGH';
@@ -204,11 +204,11 @@ export const SHADOW_PRESETS: Record<ShadowQuality, { shadows: boolean; shadowMap
 };
 
 export const SETTINGS_DEFAULT: GameSettings = {
-    pixelRatio: 0.75,
-    antialias: false,
+    pixelRatio: 1.0,
+    antialias: true,
     shadows: true,
-    shadowMapType: 1,
-    shadowResolution: 256,
+    shadowMapType: 2,
+    shadowResolution: 1024,
     textureQuality: 1.0,
     volumetricFog: true,
     showDiscoveryPopups: true,

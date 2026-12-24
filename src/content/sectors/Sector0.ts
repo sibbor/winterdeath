@@ -672,26 +672,26 @@ const busExplosionEvent: SectorEvent = {
 export const Sector0: SectorDef = {
     id: SectorID.VILLAGE,
     environment: {
-        bgColor: 0x020208,
-        groundColor: 0xddddff,
-        ambient: 0.5,
-        fov: 50,
+        bgColor: 0x050812,
+        groundColor: 0x9fb0c8,
+        ambient: 0.38,
+        fov: 48,
         sky: {
             time: 0.05,
-            atmosphereColor: 0x050510,
+            atmosphereColor: 0x070c18,
             celestial: {
                 radius: 40,
-                color: 0x88ccff,
+                color: 0x7ba8dc,
                 position: { x: -80, y: 220, z: -350 }
             },
             light: {
                 visible: true,
-                color: 0x88ccff,
-                intensity: 1.5,
+                color: 0x7aa4d6,
+                intensity: 0.95,
                 castShadow: true
             }
         },
-        cameraOffsetZ: 40,
+        cameraOffsetZ: 24,
         cameraHeight: CAMERA_HEIGHT,
         wind: {
             strengthMin: 0.5,

@@ -18,6 +18,9 @@ const PARTICLE_COLORS = new Uint32Array(NUM_PARTICLE_TYPES);
 const PARTICLE_TTL = new Float32Array(NUM_PARTICLE_TYPES);
 
 const _tempColor = new THREE.Color();
+const _flameStartColor = new THREE.Color(0xffaa22);
+const _flameEndColor = new THREE.Color(0xff2200);
+const _renderScale = new THREE.Vector3();
 const _v1 = new THREE.Vector3();
 const _UP = new THREE.Vector3(0, 1, 0);
 const _dummyMatrix = new THREE.Matrix4();
@@ -138,13 +141,17 @@ const initTypedArrays = () => {
     PARTICLE_TTL[FXParticleType.BLOOD_SPLATTER] = 1.8;
     PARTICLE_TTL[FXParticleType.SPLASH] = 1.0;
     PARTICLE_TTL[FXParticleType.DEBRIS] = 2.0;
-    PARTICLE_TTL[FXParticleType.GORE] = 4.0;
-    PARTICLE_TTL[FXParticleType.LARGE_FIRE] = 1.6;
-    PARTICLE_TTL[FXParticleType.LARGE_SMOKE] = 1.6;
-    PARTICLE_TTL[FXParticleType.FLAME] = 1.4;
-    PARTICLE_TTL[FXParticleType.FIRE] = 1.4;
-    PARTICLE_TTL[FXParticleType.SMOKE] = 1.0;
-    PARTICLE_TTL[FXParticleType.SPARK] = 0.3;
+    PARTICLE_TTL[FXParticleType.GORE] = 5.5;
+    PARTICLE_TTL[FXParticleType.LARGE_FIRE] = 1.25;
+    PARTICLE_TTL[FXParticleType.LARGE_SMOKE] = 2.8;
+    PARTICLE_TTL[FXParticleType.BLACK_SMOKE] = 2.8;
+    PARTICLE_TTL[FXParticleType.FLAME] = 1.1;
+    PARTICLE_TTL[FXParticleType.FIRE] = 1.1;
+    PARTICLE_TTL[FXParticleType.CAMPFIRE_FLAME] = 1.1;
+    PARTICLE_TTL[FXParticleType.SMOKE] = 2.2;
+    PARTICLE_TTL[FXParticleType.CAMPFIRE_SMOKE] = 2.4;
+    PARTICLE_TTL[FXParticleType.SPARK] = 0.9;
+    PARTICLE_TTL[FXParticleType.CAMPFIRE_SPARK] = 0.9;
     PARTICLE_TTL[FXParticleType.ENEMY_EFFECT_FLAME] = 0.6;
     PARTICLE_TTL[FXParticleType.ENEMY_EFFECT_SPARK] = 0.3;
     PARTICLE_TTL[FXParticleType.ELECTRIC_BEAM] = 0.2;
@@ -154,7 +161,7 @@ const initTypedArrays = () => {
     PARTICLE_TTL[FXParticleType.SCREECH_WAVE] = 0.4;
     PARTICLE_TTL[FXParticleType.MAGNETIC_SPARKS] = 0.6;
     PARTICLE_TTL[FXParticleType.IMPACT] = 0.2;
-    PARTICLE_TTL[FXParticleType.SNOW_PUFF] = 0.8;
+    PARTICLE_TTL[FXParticleType.SNOW_PUFF] = 0.45;
     PARTICLE_TTL[0] = 0.5; // Default fallback
 };
 
@@ -262,6 +269,7 @@ export const FXSystem = {
     FREE_STATE_INDICES: _INITIAL_STATE_FREE,
 
     _instancedMeshes: [] as (THREE.InstancedMesh | undefined)[],
+    _instancedAlphaAttrs: [] as (THREE.InstancedBufferAttribute | null)[],
     _instancedCounts: new Int32Array(NUM_PARTICLE_TYPES),
     _activeInstancedKeys: [] as FXParticleType[],
 
@@ -500,28 +508,37 @@ export const FXSystem = {
                 }
                 break;
             case FXParticleType.LARGE_FIRE:
-                fs = 3.0 * Math.random() * s;
+                fs = (1.5 + Math.random() * 1.1) * s;
                 p.scaleVec.set(fs, fs, fs);
                 break;
             case FXParticleType.LARGE_SMOKE:
-                fs = 4.0 * Math.random() * s;
+                fs = (2.0 + Math.random() * 1.2) * s;
                 p.scaleVec.set(fs, fs, fs);
                 break;
             case FXParticleType.BLACK_SMOKE:
-                fs = (2.0 + Math.random() * 2.0) * s;
+                fs = (1.8 + Math.random() * 1.0) * s;
                 p.scaleVec.set(fs, fs, fs);
                 break;
             case FXParticleType.FLAME:
             case FXParticleType.FIRE:
-            case FXParticleType.SMOKE:
+            case FXParticleType.CAMPFIRE_FLAME:
             case FXParticleType.ENEMY_EFFECT_FLAME:
-            case FXParticleType.ENEMY_EFFECT_SPARK:
             case FXParticleType.FLAMETHROWER_FIRE:
-                fs = (1.0 + Math.random() * 0.8) * s;
+                fs = (0.95 + Math.random() * 0.55) * s;
+                p.scaleVec.set(fs, fs, fs);
+                break;
+            case FXParticleType.SMOKE:
+            case FXParticleType.CAMPFIRE_SMOKE:
+                fs = (1.1 + Math.random() * 0.5) * s;
+                p.scaleVec.set(fs, fs, fs);
+                break;
+            case FXParticleType.ENEMY_EFFECT_SPARK:
+                fs = (0.8 + Math.random() * 0.5) * s;
                 p.scaleVec.set(fs, fs, fs);
                 break;
             case FXParticleType.SPARK:
-                fs = (0.5 + Math.random() * 0.5) * s;
+            case FXParticleType.CAMPFIRE_SPARK:
+                fs = (0.45 + Math.random() * 0.35) * s;
                 p.scaleVec.set(fs, fs, fs);
                 break;
             case FXParticleType.SPLASH:
@@ -542,7 +559,7 @@ export const FXSystem = {
                 }
                 break;
             case FXParticleType.SNOW_PUFF:
-                fs = (0.2 + Math.random() * 0.3) * s;
+                fs = (0.7 + Math.random() * 0.45) * s;
                 p.scaleVec.set(fs, fs, fs);
                 break;
             case FXParticleType.SCREECH_WAVE:
@@ -560,13 +577,48 @@ export const FXSystem = {
             p.vel.set(0, 0, 0);
         } else if (req.hasCustomVel) {
             p.vel.copy(req.customVel);
+        } else if (t === FXParticleType.FLAME || t === FXParticleType.FIRE || t === FXParticleType.CAMPFIRE_FLAME || t === FXParticleType.ENEMY_EFFECT_FLAME) {
+            // Camp-style buoyant rising flames
+            p.vel.set(
+                (Math.random() - 0.5) * 0.7,
+                1.9 + Math.random() * 2.2,
+                (Math.random() - 0.5) * 0.7
+            );
+        } else if (t === FXParticleType.LARGE_FIRE) {
+            p.vel.set(
+                (Math.random() - 0.5) * 1.1,
+                2.6 + Math.random() * 2.8,
+                (Math.random() - 0.5) * 1.1
+            );
+        } else if (t === FXParticleType.SMOKE || t === FXParticleType.CAMPFIRE_SMOKE) {
+            p.vel.set(
+                (Math.random() - 0.5) * 0.4,
+                1.2 + Math.random() * 0.7,
+                (Math.random() - 0.5) * 0.4
+            );
+        } else if (t === FXParticleType.LARGE_SMOKE || t === FXParticleType.BLACK_SMOKE) {
+            p.vel.set(
+                (Math.random() - 0.5) * 0.6,
+                1.6 + Math.random() * 1.0,
+                (Math.random() - 0.5) * 0.6
+            );
+        } else if (t === FXParticleType.SNOW_PUFF) {
+            p.vel.set(
+                (Math.random() - 0.5) * 0.9,
+                0.45 + Math.random() * 0.55,
+                (Math.random() - 0.5) * 0.9
+            );
+        } else if (t === FXParticleType.SPARK || t === FXParticleType.CAMPFIRE_SPARK) {
+            p.vel.set(
+                (Math.random() - 0.5) * 1.4,
+                2.8 + Math.random() * 2.8,
+                (Math.random() - 0.5) * 1.4
+            );
         } else {
             const isBlood = (t === FXParticleType.BLOOD_SPLATTER);
             const speedScale = (t === FXParticleType.GORE) ? 8.0 : (t === FXParticleType.SPLASH || isBlood ? 9.0 : 1.0);
-            const isFireFX = (t === FXParticleType.FLAME || t === FXParticleType.FIRE || t === FXParticleType.SPARK || t === FXParticleType.SMOKE || t === FXParticleType.ENEMY_EFFECT_FLAME || t === FXParticleType.ENEMY_EFFECT_SPARK);
-            const isLargeFX = (t === FXParticleType.LARGE_FIRE || t === FXParticleType.LARGE_SMOKE);
-            const vyScale = isLargeFX ? 3.0 : (isFireFX ? 1.8 : 0.8);
-            const hzScale = isLargeFX ? 2.0 : (isFireFX ? 1.2 : 1.0);
+            const vyScale = 0.8;
+            const hzScale = 1.0;
 
             const vertVel = isBlood ? (14.0 + Math.random() * 4.0) : Math.random() * speedScale * (t === FXParticleType.SPLASH ? 1.5 : vyScale);
 
@@ -594,9 +646,9 @@ export const FXSystem = {
     // --- INTERFACE ---
 
     preload: (scene: THREE.Scene) => {
-        if (!MATERIALS['_blackSmoke']) MATERIALS['_blackSmoke'] = new THREE.MeshBasicMaterial({ color: COLORS.BLACK.num, transparent: true, opacity: 0.6, depthWrite: false });
-        if (!MATERIALS['flame']) MATERIALS['flame'] = new THREE.MeshBasicMaterial({ color: COLORS.FIRE_ORANGE.num, transparent: true, opacity: 0.9, depthWrite: false });
-        if (!MATERIALS['large_fire']) MATERIALS['large_fire'] = new THREE.MeshBasicMaterial({ color: COLORS.FIRE_RED.num, transparent: true, opacity: 0.9, depthWrite: false });
+        if (!MATERIALS['_blackSmoke']) MATERIALS['_blackSmoke'] = MATERIALS.smoke;
+        if (!MATERIALS['flame']) MATERIALS['flame'] = MATERIALS.fire;
+        if (!MATERIALS['large_fire']) MATERIALS['large_fire'] = MATERIALS.fire;
 
         _dummyMatrix.makeTranslation(0, -1000, 0);
 
@@ -702,6 +754,7 @@ export const FXSystem = {
         const wind = engine?.systems.wind?.current;
         const windX = wind ? wind.x : 0;
         const windZ = wind ? wind.y : 0;
+        const cameraQuat = engine?.camera?.threeCamera?.quaternion;
 
         const iKeys = FXSystem._activeInstancedKeys;
         for (let k = 0; k < iKeys.length; k++) {
@@ -732,15 +785,25 @@ export const FXSystem = {
 
             if (!p.landed) {
                 const t = p.type;
-                const isSmoke = t === FXParticleType.SMOKE || t === FXParticleType.LARGE_SMOKE || t === FXParticleType.BLACK_SMOKE || t === FXParticleType.CAMPFIRE_SMOKE || t === FXParticleType.MUZZLE_SMOKE;
+                const isCampFire = t === FXParticleType.FIRE || t === FXParticleType.FLAME || t === FXParticleType.LARGE_FIRE || t === FXParticleType.CAMPFIRE_FLAME || t === FXParticleType.ENEMY_EFFECT_FLAME;
+                const isSmoke = t === FXParticleType.SMOKE || t === FXParticleType.LARGE_SMOKE || t === FXParticleType.BLACK_SMOKE || t === FXParticleType.CAMPFIRE_SMOKE || t === FXParticleType.MUZZLE_SMOKE || t === FXParticleType.SNOW_PUFF;
+                const isCampSpark = t === FXParticleType.SPARK || t === FXParticleType.CAMPFIRE_SPARK;
 
                 let driftX = 0;
                 let driftZ = 0;
-                if (isSmoke && wind) {
-                    const ageRatio = p.maxLife > 0 ? 1.0 - (p.life / p.maxLife) : 0;
-                    const windForce = 12.0 + ageRatio * 20.0;
-                    driftX = windX * windForce;
-                    driftZ = windZ * windForce;
+                if (wind) {
+                    if (isSmoke) {
+                        const ageRatio = p.maxLife > 0 ? 1.0 - (p.life / p.maxLife) : 0;
+                        const windForce = 12.0 + ageRatio * 20.0;
+                        driftX = windX * windForce;
+                        driftZ = windZ * windForce;
+                    } else if (isCampFire) {
+                        driftX = windX * 22.0;
+                        driftZ = windZ * 22.0;
+                    } else if (isCampSpark) {
+                        driftX = windX * 45.0;
+                        driftZ = windZ * 45.0;
+                    }
                 }
 
                 p.pos.x += (p.vel.x + driftX) * safeDelta;
@@ -750,20 +813,27 @@ export const FXSystem = {
                 if (p.isPhysics) {
                     p.vel.y -= FX.GRAVITY * safeDelta;
                     if (t === FXParticleType.GORE && p.weight !== undefined) {
-                        const dragCoeff = 2.0 / Math.max(0.1, p.weight);
+                        const dragCoeff = 0.65 / Math.max(0.25, p.weight * 0.25);
                         const dragFriction = Math.max(0, 1.0 - (dragCoeff * safeDelta));
                         p.vel.x *= dragFriction;
                         p.vel.z *= dragFriction;
                     }
                     if (t !== FXParticleType.SPLASH && t !== FXParticleType.BLOOD_SPLATTER) {
-                        p.rot.x += p.rotVel.x * 60 * safeDelta; p.rot.z += p.rotVel.z * 60 * safeDelta;
+                        p.rot.x += p.rotVel.x * 10 * safeDelta;
+                        p.rot.y += p.rotVel.y * 8 * safeDelta;
+                        p.rot.z += p.rotVel.z * 10 * safeDelta;
                     }
 
-                    const floorY = (t === FXParticleType.GORE) ? 0.22 : (t === FXParticleType.SPLASH || t === FXParticleType.BLOOD_SPLATTER ? -5.0 : 0.05);
+                    const floorY = (t === FXParticleType.GORE) ? 0.14 : (t === FXParticleType.SPLASH || t === FXParticleType.BLOOD_SPLATTER ? -5.0 : 0.05);
                     if (p.pos.y <= floorY) {
                         FXSystem._handleLanding(p, i, particlesList, callbacks);
                         if (!p.inUse) continue;
                     }
+                } else if (isCampFire) {
+                    // Camp-style steady buoyant rise & gentle spin (no air friction kill, scale driven by lifeRatio on render)
+                    p.rot.y += 3.0 * safeDelta;
+                } else if (isSmoke || isCampSpark) {
+                    // Camp-style steady buoyant rise (scale & alpha driven by lifeRatio on render)
                 } else {
                     p.vel.x *= safeAirFriction; p.vel.y *= safeAirFriction; p.vel.z *= safeAirFriction;
                     const pScale = p.scaleVec;
@@ -781,17 +851,8 @@ export const FXSystem = {
                             const flGrow = 30.0 * safeDelta;
                             pScale.x += flGrow; pScale.y += flGrow; pScale.z += flGrow;
                             break;
-                        case FXParticleType.FIRE:
-                        case FXParticleType.FLAME:
-                        case FXParticleType.LARGE_FIRE:
-                        case FXParticleType.ENEMY_EFFECT_FLAME:
                         case FXParticleType.MUZZLE_FLASH:
-                        case FXParticleType.CAMPFIRE_FLAME:
                             pScale.x *= safeFireShrinkRate; pScale.y *= safeFireShrinkRate; pScale.z *= safeFireShrinkRate;
-                            break;
-                        case FXParticleType.BLACK_SMOKE:
-                            const smGrow = 6.0 * safeDelta;
-                            pScale.x += smGrow; pScale.y += smGrow; pScale.z += smGrow;
                             break;
                         case FXParticleType.GORE:
                             const safeGoreShrink = Math.max(0, 1.0 - (0.5 * safeDelta));
@@ -802,10 +863,6 @@ export const FXSystem = {
                         case FXParticleType.ELECTRIC_BEAM:
                             pScale.z += 20 * safeDelta; pScale.x *= 0.9; pScale.y *= 0.9;
                             break;
-                        case FXParticleType.SNOW_PUFF:
-                            const puffGrow = 2.0 * safeDelta;
-                            pScale.x += puffGrow; pScale.y += puffGrow; pScale.z += puffGrow;
-                            break;
                         default:
                             pScale.x *= safeShrinkRate; pScale.y *= safeShrinkRate; pScale.z *= safeShrinkRate;
                             break;
@@ -815,7 +872,11 @@ export const FXSystem = {
 
             if (p.isInstanced) {
                 if (p.landed && p.type === FXParticleType.GORE) {
-                    p.scaleVec.multiplyScalar(Math.max(0, 1.0 - (0.8 * safeDelta)));
+                    p.scaleVec.multiplyScalar(Math.max(0, 1.0 - (0.35 * safeDelta)));
+                    if (p.scaleVec.x < 0.04) {
+                        FXSystem._killParticle(i, particlesList);
+                        continue;
+                    }
                 }
 
                 const imesh = FXSystem._instancedMeshes[p.type];
@@ -825,10 +886,48 @@ export const FXSystem = {
                         FXSystem._killParticle(i, particlesList);
                         continue;
                     }
-                    _dummyQuat.setFromEuler(p.rot);
-                    _dummyMatrix.compose(p.pos, _dummyQuat, p.scaleVec);
-                    imesh.setMatrixAt(idx, _dummyMatrix);
-                    if (p.color !== undefined) imesh.setColorAt(idx, _tempColor.setHex(p.color));
+                    const pt = p.type;
+                    const lifeRatio = p.maxLife > 0 ? Math.max(0.01, p.life / p.maxLife) : 1.0;
+
+                    if (pt === FXParticleType.FIRE || pt === FXParticleType.FLAME || pt === FXParticleType.LARGE_FIRE || pt === FXParticleType.CAMPFIRE_FLAME || pt === FXParticleType.ENEMY_EFFECT_FLAME) {
+                        // Exact Camp campfire look: stretched volumetric dodecahedron + golden->red->fade additive color ramp
+                        _dummyQuat.setFromEuler(p.rot);
+                        _renderScale.set(p.scaleVec.x * lifeRatio, p.scaleVec.y * lifeRatio * 1.25, p.scaleVec.z * lifeRatio);
+                        _dummyMatrix.compose(p.pos, _dummyQuat, _renderScale);
+                        imesh.setMatrixAt(idx, _dummyMatrix);
+                        _tempColor.copy(_flameStartColor).lerp(_flameEndColor, 1.0 - lifeRatio).multiplyScalar(lifeRatio);
+                        imesh.setColorAt(idx, _tempColor);
+                    } else if (pt === FXParticleType.SMOKE || pt === FXParticleType.LARGE_SMOKE || pt === FXParticleType.BLACK_SMOKE || pt === FXParticleType.CAMPFIRE_SMOKE || pt === FXParticleType.SNOW_PUFF) {
+                        // Camera-facing soft radial billboard growing & fading with instanceAlpha
+                        if (cameraQuat) _dummyQuat.copy(cameraQuat);
+                        else _dummyQuat.identity();
+                        const age = 1.0 - lifeRatio;
+                        const isSnowPuff = pt === FXParticleType.SNOW_PUFF;
+                        const grow = isSnowPuff ? (1.0 + age * 1.1) : (1.0 + age * 2.2);
+                        _renderScale.set(p.scaleVec.x * grow, p.scaleVec.y * grow, p.scaleVec.z * grow);
+                        _dummyMatrix.compose(p.pos, _dummyQuat, _renderScale);
+                        imesh.setMatrixAt(idx, _dummyMatrix);
+                        const alphaAttr = FXSystem._instancedAlphaAttrs[pt];
+                        if (alphaAttr) {
+                            const maxAlpha = isSnowPuff ? 0.30 : (pt === FXParticleType.BLACK_SMOKE ? 0.46 : 0.34);
+                            alphaAttr.setX(idx, lifeRatio * maxAlpha);
+                        }
+                        _tempColor.setHex(isSnowPuff ? (p.color ?? 0xe2eef8) : (pt === FXParticleType.BLACK_SMOKE ? 0x22252a : 0x484c54));
+                        imesh.setColorAt(idx, _tempColor);
+                    } else if (pt === FXParticleType.SPARK || pt === FXParticleType.CAMPFIRE_SPARK) {
+                        _dummyQuat.identity();
+                        const sp = Math.max(0.01, lifeRatio * 0.65);
+                        _renderScale.set(p.scaleVec.x * sp, p.scaleVec.y * sp, p.scaleVec.z * sp);
+                        _dummyMatrix.compose(p.pos, _dummyQuat, _renderScale);
+                        imesh.setMatrixAt(idx, _dummyMatrix);
+                        _tempColor.setHex(0xffcc55);
+                        imesh.setColorAt(idx, _tempColor);
+                    } else {
+                        _dummyQuat.setFromEuler(p.rot);
+                        _dummyMatrix.compose(p.pos, _dummyQuat, p.scaleVec);
+                        imesh.setMatrixAt(idx, _dummyMatrix);
+                        if (p.color !== undefined) imesh.setColorAt(idx, _tempColor.setHex(p.color));
+                    }
                     FXSystem._instancedCounts[p.type]++;
                 } else if (imesh) {
                     FXSystem._instancedCounts[p.type]++;
@@ -885,7 +984,8 @@ export const FXSystem = {
             const t = iKeys[k]; const imesh = FXSystem._instancedMeshes[t]!;
             imesh.count = FXSystem._instancedCounts[t]; imesh.instanceMatrix.needsUpdate = true;
             if (imesh.instanceColor) imesh.instanceColor.needsUpdate = true;
-            if (imesh.count > 0) imesh.computeBoundingSphere();
+            const alphaAttr = FXSystem._instancedAlphaAttrs[t];
+            if (alphaAttr) alphaAttr.needsUpdate = true;
             FXSystem._instancedCounts[t] = 0;
         }
     },
@@ -911,13 +1011,33 @@ export const FXSystem = {
                 if (Math.random() < 0.40) callbacks.spawnDecal(p.pos.x, p.pos.z, 0.4 + Math.random() * 0.4, MATERIALS.bloodDecal);
                 FXSystem._killParticle(index, list);
                 break;
-            case FXParticleType.GORE:
-                p.landed = true;
-                if (Math.random() < 0.40) callbacks.spawnDecal(p.pos.x, p.pos.z, 0.8 + Math.random() * 0.5, MATERIALS.bloodDecal);
-                GamePlaySounds.playImpact(MaterialType.FLESH);
-                p.vel.set(0, 0, 0);
-                p.rotVel.set(0, 0, 0);
+            case FXParticleType.GORE: {
+                // Realistic damped bounce + snow skid physics with blood decals
+                if (p.vel.y < -3.2) {
+                    p.pos.y = 0.15;
+                    p.vel.y = -p.vel.y * 0.38;
+                    p.vel.x *= 0.62;
+                    p.vel.z *= 0.62;
+                    p.rotVel.multiplyScalar(0.7);
+                    p.landed = false;
+                    if (Math.random() < 0.55) callbacks.spawnDecal(p.pos.x, p.pos.z, 0.55 + Math.random() * 0.45, MATERIALS.bloodDecal);
+                    GamePlaySounds.playImpact(MaterialType.FLESH);
+                } else if (p.vel.x * p.vel.x + p.vel.z * p.vel.z > 0.35) {
+                    p.pos.y = 0.14;
+                    p.vel.y = 0;
+                    p.vel.x *= 0.72;
+                    p.vel.z *= 0.72;
+                    p.rotVel.multiplyScalar(0.5);
+                    p.landed = false;
+                } else {
+                    p.pos.y = 0.14;
+                    p.landed = true;
+                    if (Math.random() < 0.6) callbacks.spawnDecal(p.pos.x, p.pos.z, 0.7 + Math.random() * 0.5, MATERIALS.bloodDecal);
+                    p.vel.set(0, 0, 0);
+                    p.rotVel.set(0, 0, 0);
+                }
                 break;
+            }
             case FXParticleType.DEBRIS:
                 if (p.vel.y < -8) {
                     p.vel.y *= -0.3;
@@ -960,8 +1080,15 @@ export const FXSystem = {
                     break;
                 case FXParticleType.SMOKE:
                 case FXParticleType.CAMPFIRE_SMOKE:
+                case FXParticleType.BLACK_SMOKE:
+                case FXParticleType.LARGE_SMOKE:
+                case FXParticleType.SNOW_PUFF: {
+                    const smokeGeo = GEOMETRY.plane.clone();
+                    smokeGeo.setAttribute('instanceAlpha', new THREE.InstancedBufferAttribute(new Float32Array(MAX_INSTANCES_PER_MESH), 1));
+                    geo = smokeGeo;
                     mat = MATERIALS.smoke;
                     break;
+                }
 
                 case FXParticleType.DEBRIS:
                     mat = MATERIALS.stone;
@@ -979,10 +1106,6 @@ export const FXSystem = {
                     geo = GEOMETRY.shard;
                     mat = MATERIALS.enemy_effect_stun;
                     break;
-                case FXParticleType.LARGE_SMOKE:
-                    geo = GEOMETRY.flame;
-                    mat = MATERIALS.smoke;
-                    break;
                 case FXParticleType.SPLASH:
                     geo = GEOMETRY.splash;
                     mat = MATERIALS.splash;
@@ -990,10 +1113,6 @@ export const FXSystem = {
                 case FXParticleType.BLOOD_SPLATTER:
                     geo = GEOMETRY.bloodSplatter;
                     mat = MATERIALS.bloodSplatter;
-                    break;
-                case FXParticleType.SNOW_PUFF:
-                    geo = GEOMETRY.sphere;
-                    mat = MATERIALS.particle_snow;
                     break;
                 case FXParticleType.IMPACT_SPLAT:
                     geo = GEOMETRY.impactSplat;
@@ -1036,6 +1155,8 @@ export const FXSystem = {
             } else { imesh.castShadow = false; imesh.receiveShadow = false; }
             imesh.renderOrder = 60;
             if (!imesh.instanceColor) imesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_INSTANCES_PER_MESH * 3), 3);
+            const alphaAttr = imesh.geometry.getAttribute('instanceAlpha') as THREE.InstancedBufferAttribute | undefined;
+            FXSystem._instancedAlphaAttrs[type] = alphaAttr || null;
             FXSystem._instancedMeshes[type] = imesh;
             FXSystem._activeInstancedKeys.push(type);
         }

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { t } from '../../../utils/i18n';
 import ModalLayout from './ModalLayout';
 
@@ -14,6 +14,18 @@ const ScreenTeleport: React.FC<ScreenTeleportProps> = ({ onJump, onCancel, initi
         x: initialCoords ? Math.round(initialCoords.x).toString() : "",
         z: initialCoords ? Math.round(initialCoords.z).toString() : ""
     });
+
+    // Sync input fields whenever new map coordinates are selected (component stays mounted while hidden)
+    useEffect(() => {
+        if (initialCoords) {
+            setCoords({
+                x: Math.round(initialCoords.x).toString(),
+                z: Math.round(initialCoords.z).toString()
+            });
+        } else {
+            setCoords({ x: "", z: "" });
+        }
+    }, [initialCoords]);
 
     const handleJump = () => {
         const x = parseFloat(coords.x);

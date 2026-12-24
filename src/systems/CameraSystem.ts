@@ -42,7 +42,7 @@ export class CameraSystem implements System {
 
     // Follow settings
     private _followTarget: THREE.Vector3 | null = null;
-    private _followOffsetZ = 40;
+    private _followOffsetZ = 24;
     private _baseHeight = CAMERA_HEIGHT;
     private _followAngle = 0;
     private _followHeightMod = 0;
@@ -54,8 +54,8 @@ export class CameraSystem implements System {
 
     constructor() {
         // Create the camera that WinterEngine will use
-        this.threeCamera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 2500);
-        this.threeCamera.position.set(0, CAMERA_HEIGHT, 40);
+        this.threeCamera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 2500);
+        this.threeCamera.position.set(0, CAMERA_HEIGHT, 24);
 
         this._idealPos.copy(this.threeCamera.position);
         this._idealLookAt.set(0, 0, 0);

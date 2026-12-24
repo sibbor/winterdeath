@@ -33,6 +33,16 @@ export default defineConfig(({ mode }) => {
     },
     css: {
       postcss: './postcss.config.js',
+    },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks: {
+            'vendor-three': ['three'],
+            'vendor-react': ['react', 'react-dom'],
+          }
+        }
+      }
     }
   };
 });

@@ -318,45 +318,46 @@ export const EnemyAnimator = {
                 _animState.targetPosY = mesh.position.y; // Keep current Y from AI displacement
             }
             else if (isMoving) {
-                const phaseOffset = mesh.position.x + mesh.position.z;
+                // Stable per-enemy phase seed (NEVER use live mesh.position which fights walkTime!)
+                const idHash = e.id ? e.id.charCodeAt(e.id.length - 1) : 0;
+                const seed = (idHash * 1.6180339) + (e.spawnPos ? (e.spawnPos.x * 0.17 + e.spawnPos.z * 0.11) : 0);
                 const speedFactor = (e.speed || 20.0) / 20.0;
-                
-                // Accumulate scaled walk time instead of using wall-clock renderTime
-                e.walkTime = (e.walkTime || 0) + simDelta * 1000;
-                const t = (e.walkTime * 0.008 * speedFactor) + phaseOffset;
 
-                // Hoisted Trig
+                // Accumulate scaled walk time (Zero-GC)
+                e.walkTime = (e.walkTime || 0) + simDelta * 1000 * Math.max(0.55, speedFactor);
+                const t = (e.walkTime * 0.0068) + seed;
+
+                // Asymmetric zombie lurch & limp (distinct from smooth human gait)
                 const sinT = Math.sin(t);
-                const sinT2 = Math.sin(t * 2);
+                const cosT = Math.cos(t);
+                const limpHarmonic = Math.sin(t * 2.0 + 0.6);
 
-                _animState.targetRotX = 0.15;
-                _animState.targetRotZ = sinT * 0.18;
-                _animState.targetPosY = _animState.baseY + Math.abs(sinT) * 0.15;
+                // Forward hunch + lurching pitch + drunken side-to-side sway
+                _animState.targetRotX = 0.22 + Math.max(0, sinT) * 0.10 + limpHarmonic * 0.04;
+                _animState.targetRotZ = sinT * 0.22 + cosT * 0.06;
+                // Asymmetric hobble bounce (heavier drop on one foot)
+                _animState.targetPosY = _animState.baseY + Math.max(0, sinT) * 0.16 + Math.max(0, -sinT) * 0.07;
 
-                // Extra breathing detail while walking
-                _animState.targetScaleY = _animState.baseScale * (1.0 + sinT2 * 0.02);
-                _animState.targetScaleX = _animState.baseScale * _animState.widthScale * (1.0 - sinT2 * 0.015);
+                // Subtle organic heave without cartoonish squash-stretch
+                _animState.targetScaleY = _animState.baseScale * (1.0 + limpHarmonic * 0.015);
+                _animState.targetScaleX = _animState.baseScale * _animState.widthScale * (1.0 - limpHarmonic * 0.01);
             } else {
-                const idleT = renderTime * 0.002 + (mesh.position.x);
+                const idHash = e.id ? e.id.charCodeAt(e.id.length - 1) : 0;
+                const seed = (idHash * 1.6180339) + (e.spawnPos ? e.spawnPos.x * 0.17 : 0);
+                const idleT = renderTime * 0.0022 + seed;
                 const sinIdle = Math.sin(idleT);
+                const swayIdle = Math.sin(idleT * 0.7 + 1.2);
 
                 _animState.targetScaleY = _animState.baseScale * (1.0 + sinIdle * 0.02);
-                // Breathe radially to feel more organic
                 _animState.targetScaleX = _animState.baseScale * _animState.widthScale * (1.0 - sinIdle * 0.01);
                 _animState.targetScaleZ = _animState.baseScale * _animState.widthScale * (1.0 - sinIdle * 0.01);
 
+                // Unsteady hunched undead idle sway
+                _animState.targetRotX = 0.14 + sinIdle * 0.05;
+                _animState.targetRotZ = swayIdle * 0.09;
+
                 const s = e.originalScale;
                 e.baseY = THREE.MathUtils.lerp(e.baseY, 1.0 * s, Math.min(1.0, 10 * simDelta));
-
-                // Only apply procedural Y if physics isn't controlling it
-                if (!letPhysicsControlY) {
-                    e.mesh.position.y = e.baseY;
-                }
-
-                e.animRotX = THREE.MathUtils.lerp(e.animRotX, 0, Math.min(1.0, 10 * simDelta));
-                e.animRotZ = THREE.MathUtils.lerp(e.animRotZ, 0, Math.min(1.0, 10 * simDelta));
-                e.mesh.rotation.x = e.animRotX;
-                e.mesh.rotation.z = e.animRotZ;
             }
         }
 
@@ -426,6 +427,85 @@ export const EnemyAnimator = {
                 _animState.targetScaleX *= buzzScale;
                 _animState.targetScaleY *= buzzScale;
                 _animState.targetScaleZ *= buzzScale;
+            }
+        }
+
+        // --- ARTICULATED BOSS RIG ANIMATION (Zero-GC) ---
+        const rig = mesh.userData?.rig;
+        if (rig) {
+            const smooth = Math.min(1.0, 12 * Math.max(0.001, simDelta));
+            let lHipX = 0, rHipX = 0;
+            let lShX = -0.2, rShX = -0.2, lShZ = 0.1, rShZ = -0.1;
+            let jawX = 0.08;
+
+            const isMoving = state === AIState.CHASE || state === AIState.WANDER;
+            if (isAttacking && e.currentAttackIndex !== undefined && e.attacks) {
+                const att = e.attacks[e.currentAttackIndex];
+                const attType = att?.type;
+                if (state === AIState.ATTACK_CHARGE) {
+                    if (attType === EnemyAttackType.SMASH || attType === EnemyAttackType.FREEZE_JUMP) {
+                        // Raise both massive arms overhead before slamming down
+                        lShX = -2.6 * _animState.progress;
+                        rShX = -2.6 * _animState.progress;
+                    } else if (attType === EnemyAttackType.SCREECH) {
+                        // Throw arms wide and open jaw wide
+                        lShZ = 0.85 * _animState.progress;
+                        rShZ = -0.85 * _animState.progress;
+                        lShX = -0.8 * _animState.progress;
+                        rShX = -0.8 * _animState.progress;
+                        jawX = 0.85 * _animState.progress;
+                    } else if (attType === EnemyAttackType.ELECTRIC_BEAM || attType === EnemyAttackType.MAGNETIC_CHAIN) {
+                        lShX = -1.55 * _animState.progress;
+                        rShX = -1.55 * _animState.progress;
+                    } else {
+                        rShX = -1.8 * _animState.progress;
+                    }
+                } else if (state === AIState.ATTACKING) {
+                    const slam = Math.sin(_animState.progress * PI);
+                    if (attType === EnemyAttackType.SMASH || attType === EnemyAttackType.FREEZE_JUMP) {
+                        lShX = -2.2 + slam * 2.8;
+                        rShX = -2.2 + slam * 2.8;
+                    } else if (attType === EnemyAttackType.SCREECH) {
+                        lShZ = 0.9; rShZ = -0.9;
+                        jawX = 0.95 + Math.sin(renderTime * 0.04) * 0.15;
+                    } else if (attType === EnemyAttackType.ELECTRIC_BEAM || attType === EnemyAttackType.MAGNETIC_CHAIN) {
+                        lShX = -1.55 + Math.sin(renderTime * 0.03) * 0.12;
+                        rShX = -1.55 - Math.sin(renderTime * 0.03) * 0.12;
+                    } else {
+                        rShX = -1.4 + slam * 2.4;
+                    }
+                }
+            } else if (isMoving) {
+                const idHash = e.id ? e.id.charCodeAt(e.id.length - 1) : 0;
+                const bossSeed = (idHash * 1.6180339) + (e.spawnPos ? (e.spawnPos.x * 0.17 + e.spawnPos.z * 0.11) : 0);
+                const phase = ((e.walkTime || 0) * 0.0068) + bossSeed;
+                const stride = Math.sin(phase);
+                lHipX = stride * 0.65;
+                rHipX = -stride * 0.65;
+                lShX = -0.35 - stride * 0.55;
+                rShX = -0.35 + stride * 0.55;
+            } else {
+                const idHash = e.id ? e.id.charCodeAt(e.id.length - 1) : 0;
+                const bossSeed = (idHash * 1.6180339) + (e.spawnPos ? e.spawnPos.x * 0.17 : 0);
+                const idle = Math.sin(renderTime * 0.003 + bossSeed);
+                lShX = -0.22 + idle * 0.08;
+                rShX = -0.22 - idle * 0.08;
+                lShZ = 0.12 + idle * 0.04;
+                rShZ = -0.12 - idle * 0.04;
+            }
+
+            rig.leftHip.rotation.x += (lHipX - rig.leftHip.rotation.x) * smooth;
+            rig.rightHip.rotation.x += (rHipX - rig.rightHip.rotation.x) * smooth;
+            rig.leftShoulder.rotation.x += (lShX - rig.leftShoulder.rotation.x) * smooth;
+            rig.rightShoulder.rotation.x += (rShX - rig.rightShoulder.rotation.x) * smooth;
+            rig.leftShoulder.rotation.z += (lShZ - rig.leftShoulder.rotation.z) * smooth;
+            rig.rightShoulder.rotation.z += (rShZ - rig.rightShoulder.rotation.z) * smooth;
+            if (rig.jaw) {
+                rig.jaw.rotation.x += (jawX - rig.jaw.rotation.x) * smooth;
+            }
+            if (rig.core) {
+                const pulse = 1.0 + Math.sin(renderTime * 0.008) * 0.12;
+                rig.core.scale.setScalar(pulse);
             }
         }
     }

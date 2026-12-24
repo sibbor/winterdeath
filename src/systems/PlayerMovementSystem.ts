@@ -393,25 +393,27 @@ export class PlayerMovementSystem implements System {
                 this.performMove(playerGroup, _v1, state, session, simTime, delta);
                 isMovingVal = true;
 
-                // SPAWN DODGE SMOKE CONTINUOUSLY
-                if (Math.random() < 0.4) {
+                // SPAWN DISCRETE DODGE SNOW/DUST BEHIND FEET
+                if (Math.random() < 0.32) {
+                    const bx = playerGroup.position.x - state.player.dodgeDir.x * 0.55 + (Math.random() - 0.5) * 0.26;
+                    const bz = playerGroup.position.z - state.player.dodgeDir.z * 0.55 + (Math.random() - 0.5) * 0.26;
                     if (inWater) {
                         FXSystem.spawnParticle(
                             session.engine.scene, state.combat.particles,
-                            playerGroup.position.x, playerGroup.position.y + 0.1, playerGroup.position.z,
-                            FXParticleType.SPLASH, 1, undefined, undefined, 0xeeeeff, 0.8
+                            bx, playerGroup.position.y + 0.08, bz,
+                            FXParticleType.SPLASH, 1, undefined, undefined, 0xeeeeff, 0.55
                         );
                     } else {
                         const groundMat = session.systems.worldStreamer?.getGroundMaterial(playerGroup.position.x, playerGroup.position.z) || 0;
-                        let pType = FXParticleType.SMOKE;
-                        let pColor = 0xaaaaaa;
-                        if (groundMat === MaterialType.SNOW || groundMat === MaterialType.NONE) { pType = FXParticleType.SNOW_PUFF; pColor = 0xffffff; }
-                        else if (groundMat === MaterialType.DIRT || groundMat === MaterialType.WOOD) { pColor = 0x886644; }
+                        let pType = FXParticleType.SNOW_PUFF;
+                        let pColor = 0xe2eef8;
+                        if (groundMat === MaterialType.DIRT || groundMat === MaterialType.WOOD) { pColor = 0x998066; }
+                        else if (groundMat !== MaterialType.SNOW && groundMat !== MaterialType.NONE) { pColor = 0xb8c0cc; }
 
                         FXSystem.spawnParticle(
                             session.engine.scene, state.combat.particles,
-                            playerGroup.position.x, playerGroup.position.y + 0.1, playerGroup.position.z,
-                            pType, 1, undefined, undefined, pColor, 0.4
+                            bx, playerGroup.position.y + 0.08, bz,
+                            pType, 1, undefined, undefined, pColor, 0.24
                         );
                     }
                 }
@@ -534,15 +536,17 @@ export class PlayerMovementSystem implements System {
 
                             if (!inWater) {
                                 const groundMat = session.systems.worldStreamer?.getGroundMaterial(playerGroup.position.x, playerGroup.position.z) || 0;
-                                let pType = FXParticleType.SMOKE;
-                                let pColor = 0xaaaaaa;
-                                if (groundMat === MaterialType.SNOW || groundMat === MaterialType.NONE) { pType = FXParticleType.SNOW_PUFF; pColor = 0xffffff; }
-                                else if (groundMat === MaterialType.DIRT || groundMat === MaterialType.WOOD) { pColor = 0x886644; }
+                                let pColor = 0xe2eef8;
+                                if (groundMat === MaterialType.DIRT || groundMat === MaterialType.WOOD) { pColor = 0x998066; }
+                                else if (groundMat !== MaterialType.SNOW && groundMat !== MaterialType.NONE) { pColor = 0xb8c0cc; }
+
+                                const bx = playerGroup.position.x - _v6.x * 0.52 + (Math.random() - 0.5) * 0.24;
+                                const bz = playerGroup.position.z - _v6.z * 0.52 + (Math.random() - 0.5) * 0.24;
 
                                 FXSystem.spawnParticle(
                                     session.engine.scene, state.combat.particles,
-                                    playerGroup.position.x, playerGroup.position.y + 0.1, playerGroup.position.z,
-                                    pType, 1, undefined, undefined, pColor, 0.4
+                                    bx, playerGroup.position.y + 0.06, bz,
+                                    FXParticleType.SNOW_PUFF, 1, undefined, undefined, pColor, 0.20
                                 );
                             }
                         }

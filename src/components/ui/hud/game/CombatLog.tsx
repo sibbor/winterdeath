@@ -57,13 +57,13 @@ const CombatLog: React.FC = () => {
         // Random horizontal jitter to prevent overlays stacking exactly
         const jitterX = Math.random() * 80 - 40;
 
-        // Reset element animation by reflowing
+        // Reset element animation without forced synchronous layout reflow
         el.style.animation = 'none';
-        void el.offsetHeight; // trigger reflow
-
         el.style.setProperty('--jitter-x', `${jitterX}px`);
         el.style.display = 'block';
-        el.style.animation = 'combat-float 1.8s cubic-bezier(0.25, 1, 0.5, 1) forwards';
+        requestAnimationFrame(() => {
+            el.style.animation = 'combat-float 1.8s cubic-bezier(0.25, 1, 0.5, 1) forwards';
+        });
     };
 
     const spawnAccumulated = (type: UIEventType, amount: number, label: string, color: string) => {
@@ -88,8 +88,9 @@ const CombatLog: React.FC = () => {
             if (el) {
                 el.innerText = `+${existing.amount} ${label}`;
                 el.style.animation = 'none';
-                void el.offsetHeight;
-                el.style.animation = 'combat-float 1.8s cubic-bezier(0.25, 1, 0.5, 1) forwards';
+                requestAnimationFrame(() => {
+                    el.style.animation = 'combat-float 1.8s cubic-bezier(0.25, 1, 0.5, 1) forwards';
+                });
             }
             return;
         }
@@ -131,10 +132,11 @@ const CombatLog: React.FC = () => {
 
         const jitterX = Math.random() * 80 - 40;
         el.style.animation = 'none';
-        void el.offsetHeight;
         el.style.setProperty('--jitter-x', `${jitterX}px`);
         el.style.display = 'block';
-        el.style.animation = 'combat-float 1.8s cubic-bezier(0.25, 1, 0.5, 1) forwards';
+        requestAnimationFrame(() => {
+            el.style.animation = 'combat-float 1.8s cubic-bezier(0.25, 1, 0.5, 1) forwards';
+        });
     };
 
     useUIEventBridge((type, p1) => {

@@ -120,6 +120,10 @@ export const VehicleGenerator = {
         const chassisY = groundClearance + (cH / 2);
 
         VehicleGenerator._addPart(chassis, cW, cH, cD, 0, chassisY, 0, mat);
+        // Front & rear dark metallic bumpers + front grille
+        VehicleGenerator._addPart(chassis, cW * 1.03, 0.24 * S, 0.22 * S, 0, groundClearance + 0.14 * S, cD * 0.5 + 0.04 * S, MATERIALS.blackMetal);
+        VehicleGenerator._addPart(chassis, cW * 1.03, 0.24 * S, 0.22 * S, 0, groundClearance + 0.14 * S, -cD * 0.5 - 0.04 * S, MATERIALS.blackMetal);
+        VehicleGenerator._addPart(chassis, cW * 0.62, 0.24 * S, 0.06 * S, 0, chassisY + 0.02 * S, cD * 0.5 + 0.02 * S, MATERIALS.blackMetal);
         VehicleGenerator._addPart(chassis, 1.6 * S, 0.65 * S, 2.8 * S, 0, chassisY + (cH / 2) + 0.325 * S, -0.4 * S, mat);
 
         const cabY = chassisY + (cH / 2) + 0.325 * S;
@@ -153,6 +157,10 @@ export const VehicleGenerator = {
         const chassisY = groundClearance + (cH / 2);
 
         VehicleGenerator._addPart(chassis, cW, cH, cD, 0, chassisY, 0, mat);
+        // Front & rear bumpers + grille
+        VehicleGenerator._addPart(chassis, cW * 1.03, 0.24 * S, 0.22 * S, 0, groundClearance + 0.14 * S, cD * 0.5 + 0.04 * S, MATERIALS.blackMetal);
+        VehicleGenerator._addPart(chassis, cW * 1.03, 0.24 * S, 0.22 * S, 0, groundClearance + 0.14 * S, -cD * 0.5 - 0.04 * S, MATERIALS.blackMetal);
+        VehicleGenerator._addPart(chassis, cW * 0.62, 0.24 * S, 0.06 * S, 0, chassisY + 0.02 * S, cD * 0.5 + 0.02 * S, MATERIALS.blackMetal);
         VehicleGenerator._addPart(chassis, 1.6 * S, 0.65 * S, 2.2 * S, 0, chassisY + (cH / 2) + 0.325 * S, -0.1 * S, mat);
 
         const cabY = chassisY + (cH / 2) + 0.325 * S;
@@ -184,6 +192,10 @@ export const VehicleGenerator = {
         const chassisY = groundClearance + (cH / 2);
 
         VehicleGenerator._addPart(chassis, cW, cH, cD, 0, chassisY, 0, mat);
+        // Front & rear dark metallic bumpers + front grille
+        VehicleGenerator._addPart(chassis, cW * 1.03, 0.24 * S, 0.22 * S, 0, groundClearance + 0.14 * S, cD * 0.5 + 0.04 * S, MATERIALS.blackMetal);
+        VehicleGenerator._addPart(chassis, cW * 1.03, 0.24 * S, 0.22 * S, 0, groundClearance + 0.14 * S, -cD * 0.5 - 0.04 * S, MATERIALS.blackMetal);
+        VehicleGenerator._addPart(chassis, cW * 0.62, 0.24 * S, 0.06 * S, 0, chassisY + 0.02 * S, cD * 0.5 + 0.02 * S, MATERIALS.blackMetal);
         VehicleGenerator._addPart(chassis, 1.6 * S, 0.65 * S, 2.8 * S, 0, chassisY + (cH / 2) + 0.325 * S, -0.4 * S, mat);
 
         const cabY = chassisY + (cH / 2) + 0.325 * S;

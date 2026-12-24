@@ -414,6 +414,7 @@ export class GameSessionSetup {
         // Cache Equipment Nodes for O(1) access
         state.player.nodes.gun = bodyMesh.getObjectByName('gun') || null;
         state.player.nodes.laserSight = bodyMesh.getObjectByName('laserSight') as THREE.Mesh || null;
+        state.player.nodes.rig = bodyMesh.userData.rig || null;
 
         // Find or create barrel tip (Combat optimization)
         if (state.player.nodes.gun) {
@@ -446,7 +447,7 @@ export class GameSessionSetup {
         engine.scene.add(playerGroup);
 
         const env = currentSector.environment;
-        const envCameraZ = env?.cameraOffsetZ !== undefined ? env.cameraOffsetZ : 40;
+        const envCameraZ = env?.cameraOffsetZ !== undefined ? env.cameraOffsetZ : 24;
         const envCameraY = env?.cameraHeight || CAMERA_HEIGHT;
         const envCameraAngle = env?.cameraAngle || 0;
 

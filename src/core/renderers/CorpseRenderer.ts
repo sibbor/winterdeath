@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { GEOMETRY, MATERIALS } from '../../utils/assets';
+import { ZombieModels } from '../../utils/assets/models/ZombieModels';
+import { EnemyType } from '../../entities/enemies/EnemyTypes';
 import { POOL_CORPSE_MAX } from '../../content/constants';
 
 // --- PERFORMANCE SCRATCHPADS (Zero-GC) ---
@@ -23,12 +24,16 @@ export class CorpseRenderer {
         this.scene = scene;
         this.maxInstances = maxInstances;
 
-        // Corpses use a unique material clone to allow global darkening 
-        // without affecting living enemies or other systems.
-        const material = MATERIALS.zombie.clone() as THREE.MeshStandardMaterial;
-        material.color.setHex(0xffffff); // Set to white to act as a multiplier for instance colors
+        // Corpses use a vertex-colored low-poly zombie geometry with darkened instance colors
+        const material = new THREE.MeshStandardMaterial({
+            color: 0xffffff,
+            vertexColors: true,
+            roughness: 0.88,
+            metalness: 0.05,
+            flatShading: true
+        });
 
-        this.mesh = new THREE.InstancedMesh(GEOMETRY.zombie, material, this.maxInstances);
+        this.mesh = new THREE.InstancedMesh(ZombieModels.getGeometry(EnemyType.WALKER).clone(), material, this.maxInstances);
         this.mesh.frustumCulled = false;
         this.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(this.maxInstances * 3), 3);
 

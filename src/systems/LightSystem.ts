@@ -44,6 +44,7 @@ export class LightSystem implements System {
     private proxyPool: THREE.PointLight[] = [];
     private maxProxies: number;
     private maxShadows: number;
+    private _activeShadowLight: LogicalLight | null = null;
 
     // Internal spatial index for lights (O(1) Flat Layout)
     private readonly lightLists: LogicalLight[][] = Array.from({ length: ChunkManager.MAX_CHUNKS }, () => []);
@@ -149,15 +150,65 @@ export class LightSystem implements System {
             }
         }
 
-        // --- 5. MAP TO PROXIES (Optimized: No Sort, Ordered Priority) ---
+        // --- 5. MAP TO PROXIES (Zero-GC Closest Shadow Selection with Hysteresis) ---
         let proxyIdx = 0;
 
-        // Priority 1: Shadow-casting lights
-        for (let i = 0; i < _shadowLights.length && proxyIdx < this.maxProxies; i++) {
-            const proxy = this.proxyPool[proxyIdx];
-            const l = _shadowLights[i];
-            this.mapToProxy(proxy, l, renderTime);
-            proxyIdx++;
+        // Priority 1: Pick closest shadow-casting light with 3m hysteresis to prevent shadow cubemap thrashing
+        if (_shadowLights.length > 0 && proxyIdx < this.maxProxies) {
+            let bestShadow: LogicalLight | null = null;
+            let bestSqDist = Infinity;
+            let activeStillVisible = false;
+            let activeSqDist = Infinity;
+
+            for (let i = 0; i < _shadowLights.length; i++) {
+                const l = _shadowLights[i];
+                const d2 = l._sqDist ?? Infinity;
+                if (l === this._activeShadowLight) {
+                    activeStillVisible = true;
+                    activeSqDist = d2;
+                }
+                if (d2 < bestSqDist) {
+                    bestSqDist = d2;
+                    bestShadow = l;
+                }
+            }
+
+            // Keep current shadow light unless another is meaningfully closer (hysteresis margin ~3m)
+            if (activeStillVisible && bestShadow && bestShadow !== this._activeShadowLight) {
+                if (bestSqDist + 9.0 >= activeSqDist) {
+                    bestShadow = this._activeShadowLight;
+                }
+            }
+            this._activeShadowLight = bestShadow;
+
+            if (bestShadow) {
+                this.mapToProxy(this.proxyPool[proxyIdx], bestShadow, renderTime);
+                proxyIdx++;
+            }
+
+            // Ensure non-shadow lights never accidentally inherit shadow-casting proxy slots (6-pass cubemap!)
+            while (proxyIdx < this.maxShadows && proxyIdx < this.maxProxies) {
+                this.proxyPool[proxyIdx].intensity = 0;
+                this.proxyPool[proxyIdx].position.set(0, -1000, 0);
+                proxyIdx++;
+            }
+
+            // Remaining shadow lights fall back to non-shadow proxies
+            for (let i = 0; i < _shadowLights.length && proxyIdx < this.maxProxies; i++) {
+                const l = _shadowLights[i];
+                if (l === bestShadow) continue;
+                this.mapToProxy(this.proxyPool[proxyIdx], l, renderTime);
+                proxyIdx++;
+            }
+        } else {
+            this._activeShadowLight = null;
+            // Park shadow-casting proxy slots offscreen so non-shadow gameplay lights (burning cars, muzzle flashes)
+            // never trigger expensive 6-pass PointLight cubemap shadow renders
+            while (proxyIdx < this.maxShadows && proxyIdx < this.maxProxies) {
+                this.proxyPool[proxyIdx].intensity = 0;
+                this.proxyPool[proxyIdx].position.set(0, -1000, 0);
+                proxyIdx++;
+            }
         }
 
         // Priority 2: Standard lights (filling remainder)

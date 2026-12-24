@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 const createFallbackTexture = (): THREE.CanvasTexture => {
     const canvas = typeof document !== 'undefined' ? document.createElement('canvas') : ({ width: 16, height: 16 } as any);
@@ -19,10 +20,13 @@ const createFallbackTexture = (): THREE.CanvasTexture => {
 export class AssetLoader {
     private static instance: AssetLoader;
     private textureLoader: THREE.TextureLoader;
+    private gltfLoader: GLTFLoader;
     private textureCacheSource: Map<string, THREE.Texture> = new Map();
+    private modelCache: Map<string, THREE.Group> = new Map();
 
     private constructor() {
         this.textureLoader = new THREE.TextureLoader();
+        this.gltfLoader = new GLTFLoader();
     }
 
     public static getInstance(): AssetLoader {
@@ -96,6 +100,27 @@ export class AssetLoader {
         texture.userData.isPersistent = persistent;
         this.textureCacheSource.set(cacheKey, texture);
         return texture;
+    }
+
+    public async loadGLB(path: string): Promise<THREE.Group> {
+        const cached = this.modelCache.get(path);
+        if (cached) return cached.clone(true);
+
+        return new Promise<THREE.Group>((resolve, reject) => {
+            this.gltfLoader.load(
+                path,
+                (gltf) => {
+                    const scene = gltf.scene;
+                    this.modelCache.set(path, scene);
+                    resolve(scene.clone(true));
+                },
+                undefined,
+                (err) => {
+                    console.warn(`[AssetLoader] GLB load failed for "${path}"`, err);
+                    reject(err);
+                }
+            );
+        });
     }
 
     public async waitForTextures(): Promise<void> {

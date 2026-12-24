@@ -109,6 +109,7 @@ export class ChunkManager {
         const cx = this.getCoordIndex(playerPos.x);
         const cz = this.getCoordIndex(playerPos.z);
 
+        const isFirstAttach = this._lastChunkX === -100 && this._lastChunkZ === -100;
         if (cx === this._lastChunkX && cz === this._lastChunkZ) return;
 
         this._lastChunkX = cx;
@@ -131,6 +132,18 @@ export class ChunkManager {
 
                 const inRange = inRangeZ && ix >= startX && ix <= endX;
                 const wasActive = this.activeStates[idx] === 1;
+
+                // Pre-attach all chunk meshes to the scene once at load so crossing chunk boundaries
+                // only toggles .visible (zero scene.add() graph mutations during gameplay)
+                if (isFirstAttach && meshes.length > 0) {
+                    for (let j = 0; j < meshes.length; j++) {
+                        const m = meshes[j];
+                        m.visible = inRange;
+                        if (!m.parent) scene.add(m);
+                    }
+                    this.activeStates[idx] = inRange ? 1 : 0;
+                    continue;
+                }
 
                 if (inRange) {
                     if (!wasActive) {

@@ -2,18 +2,21 @@ import * as THREE from 'three';
 import { SystemID } from './SystemID';
 import { SectorBuildContext } from '../game/session/SectorTypes';
 import { Obstacle, ColliderType } from '../core/world/CollisionResolution';
-import { InteractionShape } from './ui/UIEventBridge';
 
 /**
  * Hardened Navigation System
  * High-performance Zero-GC FlowField pathfinding.
- * Grid: 200x200 meters (1m resolution).
- * Center: 0,0 (Maps to index 100, 100).
+ * Grid: 200x200 cells at 2m resolution = 400x400 meters ([-200, +200]).
+ * Covers full sector POIs (e.g. Sector 0 SMU at 150, 110) with bounded BFS radius (96m)
+ * and player-cell early-out to eliminate periodic CPU stutters.
  */
 
 const GRID_SIZE = 200;
-const GRID_HALF = 100;
+const CELL_SIZE = 2.0;
+const INV_CELL_SIZE = 1.0 / CELL_SIZE;
+const WORLD_HALF = (GRID_SIZE * CELL_SIZE) * 0.5; // 200m
 const TOTAL_CELLS = GRID_SIZE * GRID_SIZE;
+const MAX_BFS_STEPS = 48; // 48 * 2m = 96m radius around player (cuts BFS cost ~75%)
 
 // Dedicated Flat Memory (Zero-GC / Data-Oriented Design)
 const costMap = new Uint8Array(TOTAL_CELLS);
@@ -29,6 +32,7 @@ let queueHead = 0;
 let queueTail = 0;
 
 let currentGen = 0;
+let lastPlayerIndex = -1;
 
 // Update frequency management
 let lastUpdateSimTime = 0;
@@ -38,8 +42,8 @@ const UPDATE_INTERVAL = 150;
  * Maps world coordinates to 1D grid index.
  */
 const getIndex = (worldX: number, worldZ: number): number => {
-    const ix = Math.floor(worldX + GRID_HALF);
-    const iz = Math.floor(worldZ + GRID_HALF);
+    const ix = Math.floor((worldX + WORLD_HALF) * INV_CELL_SIZE);
+    const iz = Math.floor((worldZ + WORLD_HALF) * INV_CELL_SIZE);
     if (ix < 0 || ix >= GRID_SIZE || iz < 0 || iz >= GRID_SIZE) return -1;
     return iz * GRID_SIZE + ix;
 };
@@ -53,17 +57,16 @@ export const NavigationSystem = {
      */
     init: (ctx: SectorBuildContext) => {
         costMap.fill(0);
+        lastPlayerIndex = -1;
+        lastUpdateSimTime = 0;
+
         const streamer = ctx.engine?.systems.worldStreamer;
         if (!streamer) return;
 
-        // --- VINTERDÖD OPTIMIZATION: OBSTACLE-CENTRIC RASTERIZATION ---
-        // Instead of 40,000 sequential spatial queries, we perform ONE broad-phase query
-        // and mathematically project obstacle footprints onto the grid indices.
-        costMap.fill(0);
-
+        // Obstacle-centric rasterization across full 400x400m nav domain
         const obsPool = streamer.getObstaclePool();
         const poolIdx = obsPool.nextIndex();
-        streamer.getNearbyObstacles(0, 0, 150, poolIdx);
+        streamer.getNearbyObstacles(0, 0, WORLD_HALF * 1.45, poolIdx);
 
         const obstacles = obsPool.getPool(poolIdx);
         const obsLen = obsPool.getCount(poolIdx);
@@ -72,7 +75,6 @@ export const NavigationSystem = {
             const obs = obstacles[i];
             if (obs.isMutated) continue;
 
-            // Derive half-extents for footprint projection
             let hW = 0;
             let hD = 0;
             if (obs.collider && obs.collider.type === ColliderType.BOX && obs.collider.size) {
@@ -84,45 +86,47 @@ export const NavigationSystem = {
                 hD = r;
             }
 
-            // Project bounding box to grid indices using 0.5 cell-center offset
-            const startX = Math.max(-GRID_HALF, Math.ceil(obs.position.x - hW - 0.5));
-            const endX = Math.min(GRID_HALF, Math.floor(obs.position.x + hW - 0.5) + 1);
-            const startZ = Math.max(-GRID_HALF, Math.ceil(obs.position.z - hD - 0.5));
-            const endZ = Math.min(GRID_HALF, Math.floor(obs.position.z + hD - 0.5) + 1);
+            const startX = Math.max(0, Math.floor((obs.position.x - hW + WORLD_HALF) * INV_CELL_SIZE));
+            const endX = Math.min(GRID_SIZE - 1, Math.floor((obs.position.x + hW + WORLD_HALF) * INV_CELL_SIZE));
+            const startZ = Math.max(0, Math.floor((obs.position.z - hD + WORLD_HALF) * INV_CELL_SIZE));
+            const endZ = Math.min(GRID_SIZE - 1, Math.floor((obs.position.z + hD + WORLD_HALF) * INV_CELL_SIZE));
 
-            for (let iz = startZ; iz < endZ; iz++) {
-                const rowOffset = (iz + GRID_HALF) * GRID_SIZE;
-                const wz = iz + 0.5;
-                for (let ix = startX; ix < endX; ix++) {
-                    const wx = ix + 0.5;
-                    // Secondary precision check for non-rectangular footprints
+            for (let iz = startZ; iz <= endZ; iz++) {
+                const rowOffset = iz * GRID_SIZE;
+                const wz = (iz + 0.5) * CELL_SIZE - WORLD_HALF;
+                for (let ix = startX; ix <= endX; ix++) {
+                    const wx = (ix + 0.5) * CELL_SIZE - WORLD_HALF;
                     if (isCellBlocked(wx, wz, obs)) {
-                        costMap[rowOffset + (ix + GRID_HALF)] = 255;
+                        costMap[rowOffset + ix] = 255;
                     }
                 }
             }
         }
 
-        // Finalize state
         streamer.resetQueryPools();
     },
 
     /**
      * Re-calculates the FlowField Wavefront centered on the player.
-     * Logic is fully inlined to maximize 120 FPS performance stability.
+     * Early-outs if player remains in the same 2m cell; caps BFS at MAX_BFS_STEPS (96m).
      */
     tick: (playerPos: THREE.Vector3, simTime: number) => {
         if (simTime < lastUpdateSimTime + UPDATE_INTERVAL) return;
-        lastUpdateSimTime = simTime;
-
-        currentGen = (currentGen + 1) | 0;
-        if (currentGen === 0) {
-            integrationGen.fill(0);
-            currentGen = 1;
-        }
 
         const playerIndex = getIndex(playerPos.x, playerPos.z);
         if (playerIndex === -1) return;
+
+        // Zero-cost early-out when player has not moved into a new grid cell
+        if (playerIndex === lastPlayerIndex) return;
+        lastUpdateSimTime = simTime;
+        lastPlayerIndex = playerIndex;
+
+        currentGen = (currentGen + 1) & 0xFFFF;
+        if (currentGen === 0) {
+            integrationGen.fill(0);
+            flowGen.fill(0);
+            currentGen = 1;
+        }
 
         queueHead = 0;
         queueTail = 0;
@@ -131,13 +135,14 @@ export const NavigationSystem = {
         integrationGen[playerIndex] = currentGen;
         bfsQueue[queueTail++] = playerIndex;
 
-        // BFS Wavefront: Inlined logic to eliminate 160k+ function call overheads
+        // Bounded BFS Wavefront (max 96m radius around player)
         while (queueHead < queueTail) {
             const currentIdx = bfsQueue[queueHead++];
             const nextDist = integrationMap[currentIdx] + 1;
+            if (nextDist > MAX_BFS_STEPS) continue;
 
             const curX = currentIdx % GRID_SIZE;
-            const curZ = Math.floor(currentIdx / GRID_SIZE);
+            const curZ = (currentIdx / GRID_SIZE) | 0;
 
             // Right Neighbor
             if (curX + 1 < GRID_SIZE) {
@@ -188,7 +193,6 @@ export const NavigationSystem = {
             return;
         }
 
-        // Lazy computation of flow vector if it hasn't been computed for the current generation yet
         if (flowGen[idx] !== currentGen) {
             flowGen[idx] = currentGen;
 
@@ -235,22 +239,17 @@ export const NavigationSystem = {
     }
 };
 
-/**
- * Static collision check used during costMap baking.
- * Correctly handles collider.size as a [X, Y, Z] tuple.
- */
 function isCellBlocked(wx: number, wz: number, obs: Obstacle): boolean {
     const dx = wx - obs.position.x;
     const dz = wz - obs.position.z;
     const distSq = dx * dx + dz * dz;
     const r = obs.radius || 2.0;
 
-    if (distSq > r * r) return false;
+    if (distSq > (r + 0.5) * (r + 0.5)) return false;
 
     if (obs.collider && obs.collider.type === ColliderType.BOX && obs.collider.size) {
-        // Correcting access: size is THREE.Vector3
-        const hx = (obs.collider.size.x * 0.5) + 0.5;
-        const hz = (obs.collider.size.z * 0.5) + 0.5;
+        const hx = (obs.collider.size.x * 0.5) + 0.6;
+        const hz = (obs.collider.size.z * 0.5) + 0.6;
         return Math.abs(dx) < hx && Math.abs(dz) < hz;
     }
 

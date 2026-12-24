@@ -896,17 +896,18 @@ export const EnemyManager = {
         }
 
         // --- 2. BLOOD SPLATTER ---
-        const bloodCount = (isBoss ? 12 : 6);
+        const isBloater = enemy.type === EnemyType.BLOATER;
+        const bloodCount = isBoss ? 18 : (isBloater ? 14 : 10);
         if (callbacks.spawnParticle) {
-            callbacks.spawnParticle(enemyPos.x, enemyHeadPos, enemyPos.z, FXParticleType.BLOOD_SPLATTER, bloodCount);
+            callbacks.spawnParticle(enemyPos.x, enemyHeadPos * 0.75, enemyPos.z, FXParticleType.BLOOD_SPLATTER, bloodCount);
         }
 
-        // --- 3. GORE ---
-        const goreCount = (isBoss ? 12 : 6);
-        const goreScale = Math.max(4.0, (enemyBodyMass / goreCount) * 24.0);
-        const gorePartWeight = enemyBodyWeight / goreCount;
+        // --- 3. GORE (Visceral meat/limb chunks with realistic ballistic bounce physics) ---
+        const goreCount = isBoss ? 18 : (isBloater ? 14 : 9);
+        const baseGoreScale = isBoss ? 2.1 : (isBloater ? 1.55 : Math.max(1.05, Math.min(1.65, enemyBodyMass * 1.15)));
+        const gorePartWeight = Math.max(1.5, enemyBodyWeight / goreCount);
 
-        // Gore physics
+        // Gore physics directional momentum
         _v1.set(0, 0, 0);
         if (forceDir) {
             _v1.copy(forceDir);
@@ -915,27 +916,42 @@ export const EnemyManager = {
         } else {
             _v1.copy(enemy.velocity).multiplyScalar(0.5).add(_up);
         }
+
+        // Rich arterial / flesh palette (clearly visible against dark snow & night lighting)
+        const GORE_PALETTE_0 = 0x9e1218;
+        const GORE_PALETTE_1 = 0x730c12;
+        const GORE_PALETTE_2 = 0xb81f22;
+        const GORE_PALETTE_3 = isBloater ? 0x6f8c26 : 0x5c181a;
+
         if (callbacks.spawnParticle) {
+            const burstSpread = (dmgType === DamageID.GRENADE || dmgType === DamageID.EXPLOSION || isBloater || isBoss) ? 14.0 : 10.5;
             for (let i = 0; i < goreCount; i++) {
+                const angle = (i / goreCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.6;
+                const speed = (0.45 + Math.random() * 0.75) * burstSpread;
                 _v2.set(
-                    (Math.random() - 0.5) * 10,
-                    3.0 + Math.random() * 6,
-                    (Math.random() - 0.5) * 10
+                    Math.cos(angle) * speed,
+                    4.5 + Math.random() * 5.5,
+                    Math.sin(angle) * speed
                 );
 
-                // Add the death/impact vector to the random burst
-                _v2.addScaledVector(_v1, 0.6);
+                // Add impact/knockback vector for directional Shotgun/Revolver spray
+                _v2.addScaledVector(_v1, 0.55);
+
+                const cPick = i & 3;
+                const chunkColor = cPick === 0 ? GORE_PALETTE_0 : (cPick === 1 ? GORE_PALETTE_1 : (cPick === 2 ? GORE_PALETTE_2 : GORE_PALETTE_3));
+                const chunkScale = baseGoreScale * (0.75 + Math.random() * 0.55);
+                const spawnY = enemyPos.y + 0.6 + Math.random() * (enemy.originalScale * 1.1);
 
                 callbacks.spawnParticle(
-                    enemyPos.x,
-                    enemyHeadPos,
-                    enemyPos.z,
+                    enemyPos.x + (Math.random() - 0.5) * 0.5,
+                    spawnY,
+                    enemyPos.z + (Math.random() - 0.5) * 0.5,
                     FXParticleType.GORE,
                     1,
                     undefined,
                     _v2,
-                    enemy.color,
-                    goreScale,
+                    chunkColor,
+                    chunkScale,
                     undefined,
                     gorePartWeight
                 );

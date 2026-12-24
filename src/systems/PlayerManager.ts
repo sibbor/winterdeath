@@ -3,6 +3,7 @@ import type React from 'react';
 import { System, SystemID } from './System';
 import { GameSessionLogic } from '../game/session/GameSessionLogic';
 import { PlayerAnimator } from '../entities/player/PlayerAnimator';
+import { CharacterModels } from '../utils/assets/models/CharacterModels';
 import { VehicleManager } from './VehicleManager';
 import { audioEngine } from '../utils/audio/AudioEngine';
 import { SoundID } from '../utils/audio/AudioTypes';
@@ -11,6 +12,7 @@ import { StatID, PlayerStatusFlags } from '../types/CareerStats';
 import { PlayerDeathState, DamageID } from '../entities/player/CombatTypes';
 import { StatusEffectID } from '../types/StatusEffects';
 import { GameCanvasProps } from '../types/CanvasTypes';
+import { CAMERA_HEIGHT } from '../content/constants';
 
 export class PlayerManager implements System {
     readonly systemId = SystemID.PLAYER_MANAGER;
@@ -34,6 +36,15 @@ export class PlayerManager implements System {
         isIdleLong: false,
         isWading: false,
         isSwimming: false,
+        isStrafing: false,
+        isBacking: false,
+        strafeDirection: 0,
+        moveForward: 0,
+        moveRight: 0,
+        stridePhase: 0,
+        hipYaw: 0,
+        leanX: 0,
+        leanZ: 0,
         isDead: false,
         deathStartTime: 0,
         isBurning: false,
@@ -46,7 +57,11 @@ export class PlayerManager implements System {
         seed: 0,
         nodes: null,
         baseScale: 1,
-        baseY: 0
+        baseY: 0,
+        activeWeapon: 0,
+        isFiring: false,
+        isChargingThrow: false,
+        lastShotTime: 0
     };
 
     constructor(
@@ -94,6 +109,33 @@ export class PlayerManager implements System {
             this.animStateScratch.isIdleLong = (simTime - state.player.lastActionTime > 20000);
             this.animStateScratch.isWading = state.player.isWading;
             this.animStateScratch.isSwimming = state.player.isSwimming;
+
+            // Compute Zero-GC movement direction relative to facing/aim for Dead Nation twin-stick locomotion
+            const vel = state.player.velocity;
+            const aim = state.player.aimDirection;
+            const vx = vel ? vel.x : 0;
+            const vz = vel ? vel.z : 0;
+            const speedSq = vx * vx + vz * vz;
+            if (state.player.isMoving && speedSq > 0.0001 && aim) {
+                const invSpeed = 1.0 / Math.sqrt(speedSq);
+                const mvx = vx * invSpeed;
+                const mvz = vz * invSpeed;
+                // aimDirection is (fwdX, fwdZ); right vector in XZ plane (Y-up) is (-fwdZ, fwdX)
+                const fwdDot = mvx * aim.x + mvz * aim.y;
+                const rightDot = mvx * (-aim.y) + mvz * aim.x;
+                this.animStateScratch.moveForward = fwdDot;
+                this.animStateScratch.moveRight = rightDot;
+                this.animStateScratch.isBacking = fwdDot < -0.35;
+                this.animStateScratch.isStrafing = Math.abs(rightDot) > 0.55 && Math.abs(fwdDot) < 0.75;
+                this.animStateScratch.strafeDirection = rightDot >= 0 ? 1 : -1;
+            } else {
+                this.animStateScratch.moveForward = 0;
+                this.animStateScratch.moveRight = 0;
+                this.animStateScratch.isBacking = false;
+                this.animStateScratch.isStrafing = false;
+                this.animStateScratch.strafeDirection = 0;
+            }
+
             this.animStateScratch.isDead = (sf & PlayerStatusFlags.DEAD) !== 0;
             this.animStateScratch.deathStartTime = state.player.deathStartTime;
             this.animStateScratch.isBurning = state.combat.effectDurations[StatusEffectID.BURNING] > 0;
@@ -107,6 +149,13 @@ export class PlayerManager implements System {
             this.animStateScratch.nodes = state.player.nodes;
             this.animStateScratch.baseScale = state.player.baseScale;
             this.animStateScratch.baseY = state.player.baseY;
+            this.animStateScratch.activeWeapon = state.combat.activeWeapon;
+            this.animStateScratch.isFiring = !!state.inputState?.fire;
+            this.animStateScratch.isChargingThrow = state.combat.throwChargeStart > 0;
+            this.animStateScratch.lastShotTime = state.combat.lastShotTime || 0;
+
+            // Zero-GC active 3D weapon model swap
+            CharacterModels.setActiveWeapon(state.player.nodes.rig, state.combat.activeWeapon, state.player.nodes);
 
             PlayerAnimator.update(playerMesh, this.animStateScratch, renderTime, delta);
         }
@@ -153,8 +202,9 @@ export class PlayerManager implements System {
             this.refs.lastTeleportRef.current = timestamp;
         }
 
-        const cameraOffsetZ = this.propsRef.current.currentSectorData?.environment.cameraOffsetZ || 0;
-        session.engine.camera.setPosition(x, 50, z + cameraOffsetZ, true);
+        const cameraOffsetZ = this.propsRef.current.currentSectorData?.environment.cameraOffsetZ || 24;
+        const cameraHeight = this.propsRef.current.currentSectorData?.environment.cameraHeight || CAMERA_HEIGHT;
+        session.engine.camera.setPosition(x, cameraHeight, z + cameraOffsetZ, true);
         session.engine.camera.lookAt(this.playerGroup.position, true);
 
         if (this.refs.prevPosRef?.current) {
@@ -174,6 +224,15 @@ export class PlayerManager implements System {
         this.animStateScratch.isIdleLong = false;
         this.animStateScratch.isWading = false;
         this.animStateScratch.isSwimming = false;
+        this.animStateScratch.isStrafing = false;
+        this.animStateScratch.isBacking = false;
+        this.animStateScratch.strafeDirection = 0;
+        this.animStateScratch.moveForward = 0;
+        this.animStateScratch.moveRight = 0;
+        this.animStateScratch.stridePhase = 0;
+        this.animStateScratch.hipYaw = 0;
+        this.animStateScratch.leanX = 0;
+        this.animStateScratch.leanZ = 0;
         this.animStateScratch.isDead = false;
         this.animStateScratch.deathStartTime = 0;
         this.animStateScratch.isBurning = false;

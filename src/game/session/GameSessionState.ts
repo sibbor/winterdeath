@@ -324,7 +324,7 @@ export function allocateGameSessionState(): GameSessionState {
             position: new THREE.Vector3(),
             aimDirection: new THREE.Vector2(1, 0),
             velocity: new THREE.Vector3(),
-            nodes: { gun: null, laserSight: null, barrelTip: null },
+            nodes: { gun: null, laserSight: null, barrelTip: null, rig: null },
             baseScale: 1.0,
             baseY: 0,
             statsBuffer: new Float32Array(StatID.COUNT),

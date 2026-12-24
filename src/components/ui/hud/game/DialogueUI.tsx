@@ -72,9 +72,11 @@ const DialogueUI = forwardRef<DialogueUIHandle, DialogueUIProps>(({ isMobileDevi
         updateDOMText(totalCharsRef.current);
 
         if (innerBoxRef.current) {
-            innerBoxRef.current.style.animation = 'none';
-            void innerBoxRef.current.offsetHeight; // Forces synchronous layout engine reflow
-            innerBoxRef.current.style.animation = 'dialogue-box-appear 400ms cubic-bezier(0.25, 1, 0.5, 1) forwards';
+            const el = innerBoxRef.current;
+            el.style.animation = 'none';
+            requestAnimationFrame(() => {
+                el.style.animation = 'dialogue-box-appear 400ms cubic-bezier(0.25, 1, 0.5, 1) forwards';
+            });
         }
     };
 

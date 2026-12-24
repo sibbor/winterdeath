@@ -203,13 +203,19 @@ const createTrajectoryLineGeo = () => {
     return lineGeo;
 };
 
+const createFlameVolumetricGeo = () => {
+    // Same volumetric 3D dodecahedron puff geometry as Camp's campfire
+    // Reads as lush glowing fire from every angle with zero flat '+' cross artifacts
+    return new THREE.DodecahedronGeometry(0.6);
+};
+
 export const GEOMETRY = {
     bullet: new THREE.SphereGeometry(0.15, 8, 8),
     grenade: new THREE.DodecahedronGeometry(0.3),
     molotov: new THREE.CylinderGeometry(0.1, 0.15, 0.5, 8),
     flashbang: new THREE.CylinderGeometry(0.1, 0.15, 0.5, 8),
     particle: new THREE.BoxGeometry(0.15, 0.15, 0.15),
-    gore: new THREE.BoxGeometry(0.25, 0.25, 0.25),
+    gore: new THREE.DodecahedronGeometry(0.16, 0),
     box: new THREE.BoxGeometry(1, 1, 1),
     sphere: new THREE.SphereGeometry(1, 12, 12),
     celestialBody: new THREE.SphereGeometry(1, 16, 16),
@@ -255,7 +261,7 @@ export const GEOMETRY = {
     ashPile: new THREE.ConeGeometry(0.6, 0.4, 8),
     shard: new THREE.TetrahedronGeometry(0.1, 0),
     shockwave: new THREE.RingGeometry(0.5, 1.5, 32),
-    flame: new THREE.TetrahedronGeometry(0.5, 1),
+    flame: createFlameVolumetricGeo(),
     reflexShield: new THREE.SphereGeometry(1.2, 32, 32),
     showInPreloader: true, // Marker for preloader
     impactSplat: createImpactSplatGeo(),

@@ -53,8 +53,7 @@ export const ActionBarPanel: React.FC<ActionBarPanelProps> = React.memo(({
         const btn = slotButtonRefs.current[idx];
         if (!btn) return;
         btn.classList.remove('hud-slot-shimmer');
-        void btn.offsetWidth; // Force reflow
-        btn.classList.add('hud-slot-shimmer');
+        requestAnimationFrame(() => btn.classList.add('hud-slot-shimmer'));
     }, [activeWeapon, weaponSlots]);
 
     // ENCAPSULATED ACTIONS: Click handlers kept local to action bar concerns
@@ -67,8 +66,7 @@ export const ActionBarPanel: React.FC<ActionBarPanelProps> = React.memo(({
         const button = e.currentTarget;
         if (button) {
             button.classList.remove('hud-slot-shimmer');
-            void button.offsetWidth; // Force Reflow
-            button.classList.add('hud-slot-shimmer');
+            requestAnimationFrame(() => button.classList.add('hud-slot-shimmer'));
         }
 
         if (slot && onSelectWeapon) {

@@ -192,6 +192,9 @@ export const VehicleManager = {
                 headlight.distance = FLASHLIGHT.distance * 2;
                 headlight.angle = Math.PI / 4;
             }
+            if (headlight.userData.beamCone) {
+                headlight.userData.beamCone.visible = false;
+            }
 
             headlight.updateMatrixWorld(true);
             if (headlight.target) headlight.target.updateMatrixWorld(true);
@@ -247,6 +250,9 @@ export const VehicleManager = {
                 headlight.intensity = FLASHLIGHT.intensity;
                 headlight.distance = FLASHLIGHT.distance;
                 headlight.angle = FLASHLIGHT.angle;
+            }
+            if (headlight.userData.beamCone) {
+                headlight.userData.beamCone.visible = !!state.flashlightOn;
             }
 
             playerGroup.updateMatrix();

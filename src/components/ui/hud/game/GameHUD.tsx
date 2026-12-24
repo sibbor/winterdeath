@@ -116,16 +116,16 @@ const GameHUD: React.FC<GameHUDProps> = React.memo(({
                 break;
             case UIEventType.AMMO_LOW:
                 if (ammoTextRef.current) {
-                    ammoTextRef.current.classList.remove('hud-ammo-low-pulse');
-                    void ammoTextRef.current.offsetWidth;
-                    ammoTextRef.current.classList.add('hud-ammo-low-pulse');
+                    const el = ammoTextRef.current;
+                    el.classList.remove('hud-ammo-low-pulse');
+                    requestAnimationFrame(() => el.classList.add('hud-ammo-low-pulse'));
                 }
                 break;
             case UIEventType.LEVEL_UP:
                 if (xpBarRef.current) {
-                    xpBarRef.current.classList.remove('hud-level-up-shimmer');
-                    void xpBarRef.current.offsetWidth;
-                    xpBarRef.current.classList.add('hud-level-up-shimmer');
+                    const el = xpBarRef.current;
+                    el.classList.remove('hud-level-up-shimmer');
+                    requestAnimationFrame(() => el.classList.add('hud-level-up-shimmer'));
                 }
                 break;
         }
@@ -185,10 +185,12 @@ const GameHUD: React.FC<GameHUDProps> = React.memo(({
 
             if (data.waveActive) {
                 if (wavePanelRef.current && wavePanelRef.current.style.display !== 'flex') {
-                    wavePanelRef.current.style.display = 'flex';
-                    void wavePanelRef.current.offsetHeight;
-                    wavePanelRef.current.classList.remove('opacity-0', '-translate-y-4', 'blur-md', 'animate-wave-disappear');
-                    wavePanelRef.current.classList.add('animate-wave-appear');
+                    const el = wavePanelRef.current;
+                    el.style.display = 'flex';
+                    requestAnimationFrame(() => {
+                        el.classList.remove('opacity-0', '-translate-y-4', 'blur-md', 'animate-wave-disappear');
+                        el.classList.add('animate-wave-appear');
+                    });
                 }
                 const isCleared = data.waveProgress >= 1.0;
                 if (waveNameRef.current && (data.waveName !== cache.waveName || isCleared !== cache.waveCleared)) {
@@ -262,8 +264,10 @@ const GameHUD: React.FC<GameHUDProps> = React.memo(({
             if (data.scrap !== undefined && data.scrap !== cache.scrap) {
                 if (scrapTextRef.current) scrapTextRef.current.innerText = data.scrap.toString();
                 if (data.scrap > cache.scrap && cache.scrap !== -999 && scrapBoxRef.current) {
-                    scrapBoxRef.current.classList.remove('hud-bling-pulse'); void scrapBoxRef.current.offsetWidth;
-                    scrapBoxRef.current.classList.add('hud-bling-pulse'); UISounds.playPickUp();
+                    const el = scrapBoxRef.current;
+                    el.classList.remove('hud-bling-pulse');
+                    requestAnimationFrame(() => el.classList.add('hud-bling-pulse'));
+                    UISounds.playPickUp();
                 }
                 cache.scrap = data.scrap;
             }
@@ -271,8 +275,10 @@ const GameHUD: React.FC<GameHUDProps> = React.memo(({
             if (data.spEarned !== undefined && data.spEarned !== cache.sp) {
                 if (spTextRef.current) spTextRef.current.innerText = data.spEarned.toString();
                 if (data.spEarned > cache.sp && cache.sp !== -999 && spBoxRef.current) {
-                    spBoxRef.current.classList.remove('hud-bling-pulse-purple'); void spBoxRef.current.offsetWidth;
-                    spBoxRef.current.classList.add('hud-bling-pulse-purple'); UISounds.playPickUp();
+                    const el = spBoxRef.current;
+                    el.classList.remove('hud-bling-pulse-purple');
+                    requestAnimationFrame(() => el.classList.add('hud-bling-pulse-purple'));
+                    UISounds.playPickUp();
                 }
                 cache.sp = data.spEarned;
             }

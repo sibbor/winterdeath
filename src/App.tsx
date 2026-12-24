@@ -187,7 +187,12 @@ const App: React.FC = () => {
 
     useEffect(() => {
         const interval = setInterval(() => {
-            setThrottledStats(latestStateRef.current.gameState.stats);
+            // Skip React root re-renders during active uninterrupted sector combat
+            if (latestStateRef.current.gameState.screen === GameScreen.SECTOR && latestStateRef.current.activeOverlay === OverlayType.NONE) {
+                return;
+            }
+            const nextStats = latestStateRef.current.gameState.stats;
+            setThrottledStats(prev => (prev === nextStats ? prev : nextStats));
         }, 300);
         return () => clearInterval(interval);
     }, []); // stable — no deps, always reads latest value via ref
@@ -195,14 +200,15 @@ const App: React.FC = () => {
     const [mergedStats, setMergedStats] = useState(() => gameState.stats);
 
     useEffect(() => {
-        if (activeOverlay === OverlayType.NONE) return;
-        const updateMerged = () => {
-            const currentStats = latestStateRef.current.gameState.stats;
-            setMergedStats(gameCanvasRef.current ? (gameCanvasRef.current.getMergedSessionStats() || currentStats) : currentStats);
-        };
-        updateMerged();
-        const interval = setInterval(updateMerged, 300);
-        return () => clearInterval(interval);
+        if (
+            activeOverlay !== OverlayType.PAUSE &&
+            activeOverlay !== OverlayType.ADVENTURE_LOG &&
+            activeOverlay !== OverlayType.TERMINAL_STATISTICS
+        ) {
+            return;
+        }
+        const currentStats = latestStateRef.current.gameState.stats;
+        setMergedStats(gameCanvasRef.current ? (gameCanvasRef.current.getMergedSessionStats() || currentStats) : currentStats);
     }, [activeOverlay]);
 
     useEffect(() => {
@@ -568,9 +574,17 @@ const App: React.FC = () => {
     }, []);
 
     const handleJumpAction = useCallback((x: number, z: number) => {
-        gameCanvasRef.current?.requestPointerLock();
         setTeleportTarget({ x, z, timestamp: Date.now() });
+        setTeleportInitialCoords(null);
         setActiveOverlay(OverlayType.NONE);
+
+        const engine = WinterEngine.getInstance();
+        engine.isSimulationPaused = false;
+        engine.input.enable();
+
+        if (!latestStateRef.current.isMobileDevice && gameCanvasRef.current) {
+            gameCanvasRef.current.requestPointerLock();
+        }
     }, []);
 
     const handleTeleportCancelAction = useCallback(() => {
@@ -952,7 +966,7 @@ const App: React.FC = () => {
 
     return (
         <div
-            className="relative w-full h-full overflow-hidden bg-black select-none cursor-none"
+            className={`relative w-full h-full overflow-hidden bg-black select-none ${cursorHidden ? 'game-cursor-hidden' : 'game-cursor-active'}`}
             onPointerDown={handleRootPointerDown}
         >
             {!hasInteracted ? (
@@ -1197,7 +1211,7 @@ const App: React.FC = () => {
 
                     <div className={activeOverlay === OverlayType.TELEPORT ? "" : "hidden"}>
                         <ScreenTeleport
-                            initialCoords={teleportInitialCoords || { x: 0, z: 0 }}
+                            initialCoords={teleportInitialCoords}
                             onJump={handleJumpAction}
                             onCancel={handleTeleportCancelAction}
                             isMobileDevice={isMobileDevice}

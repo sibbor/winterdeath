@@ -213,14 +213,16 @@ export class WinterEngine {
         const canvas = document.createElement('canvas');
         let gl: WebGL2RenderingContext | WebGLRenderingContext | null = null;
 
+        const wantAA = !isMobile && (this.settings.antialias !== false);
+
         // 1. Try WebGL2 with compatible parameters
         try {
             gl = canvas.getContext('webgl2', {
                 alpha: true,
                 depth: true,
                 stencil: false,
-                antialias: false,
-                powerPreference: 'default',
+                antialias: wantAA,
+                powerPreference: 'high-performance',
                 preserveDrawingBuffer: false
             }) as WebGL2RenderingContext | null;
         } catch (e) {
@@ -252,7 +254,7 @@ export class WinterEngine {
         const rendererInstance = new THREE.WebGLRenderer({
             canvas,
             context: gl,
-            antialias: false,
+            antialias: wantAA,
             alpha: true,
             depth: true
         });
@@ -270,6 +272,9 @@ export class WinterEngine {
         this.renderer.shadowMap.enabled = this.settings.shadows && !isMobile;
         this.renderer.shadowMap.type = this.settings.shadowMapType as THREE.ShadowMapType;
         this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+        // Dead Nation cinematic lighting: ACES Filmic tone mapping prevents blinding white blowout on snow/fire/flashlight
+        this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        this.renderer.toneMappingExposure = 1.15;
 
         // Depth Texture Support for Soft Fog/Particles (Downscaled target on mobile to protect fill-rate)
         if (this.settings.volumetricFog && !isMobile) {
@@ -666,7 +671,8 @@ export class WinterEngine {
         const frameStart = now;
 
         // --- 1. RAW DELTA CALCULATION ---
-        const realDelta = Math.min(0.25, (now - this.lastTime) / 1000);
+        // Cap delta to 50ms (max 3 fixed 60Hz ticks) to prevent spiral-of-death stutters after tab/OS hiccups
+        const realDelta = Math.min(0.05, Math.max(0, (now - this.lastTime) / 1000));
         this.lastTime = now;
 
         // Zero-GC Fallback Context

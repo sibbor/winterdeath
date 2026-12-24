@@ -48,6 +48,8 @@ let _scarecrowHatGeo: THREE.ConeGeometry | null = null;
 let _sharedNeonHeartGeo: THREE.ShapeGeometry | null = null;
 
 let fenceMat: THREE.MeshStandardMaterial | null = null;
+let streetLampConeGeo: THREE.ConeGeometry | null = null;
+let streetLampConeMat: THREE.MeshBasicMaterial | null = null;
 
 
 const neonHeartCache: Record<number, THREE.MeshBasicMaterial> = {};
@@ -234,11 +236,47 @@ export const ObjectGenerator = {
         bulb.position.set(0, 7.4, 1.5);
         group.add(bulb);
 
-        const light = new THREE.SpotLight(0xaaddff, 100, 40, Math.PI / 5, 0.5, 1);
+        // Dead Nation warm sodium-vapor streetlight pool + soft volumetric cone
+        const light = new THREE.SpotLight(0xffb866, 38, 34, Math.PI / 3.4, 0.72, 1.4);
         light.position.set(0, 7.4, 1.5);
         light.target.position.set(0, 0, 1.5);
         group.add(light);
         group.add(light.target);
+
+        if (!streetLampConeGeo) {
+            streetLampConeGeo = new THREE.ConeGeometry(4.2, 7.4, 14, 1, true);
+        }
+        if (!streetLampConeMat) {
+            let coneTex: THREE.CanvasTexture | null = null;
+            if (typeof document !== 'undefined') {
+                const canvas = document.createElement('canvas');
+                canvas.width = 4;
+                canvas.height = 128;
+                const ctx = canvas.getContext('2d')!;
+                const grad = ctx.createLinearGradient(0, 0, 0, 128);
+                grad.addColorStop(0.0, 'rgba(255, 200, 115, 0.35)');
+                grad.addColorStop(0.3, 'rgba(255, 175, 85, 0.18)');
+                grad.addColorStop(0.75, 'rgba(255, 150, 65, 0.05)');
+                grad.addColorStop(1.0, 'rgba(255, 140, 50, 0.0)');
+                ctx.fillStyle = grad;
+                ctx.fillRect(0, 0, 4, 128);
+                coneTex = new THREE.CanvasTexture(canvas);
+                coneTex.generateMipmaps = false;
+                coneTex.minFilter = THREE.LinearFilter;
+            }
+            streetLampConeMat = new THREE.MeshBasicMaterial({
+                color: 0xffb35c,
+                map: coneTex,
+                transparent: true,
+                opacity: 0.72,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+                side: THREE.DoubleSide
+            });
+        }
+        const lightCone = new THREE.Mesh(streetLampConeGeo, streetLampConeMat);
+        lightCone.position.set(0, 3.7, 1.5);
+        group.add(lightCone);
 
         group.userData.material = MaterialType.METAL;
         return GeneratorUtils.freeze(group);

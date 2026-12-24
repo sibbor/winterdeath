@@ -69,6 +69,8 @@ export interface WaterUniforms {
     uSkyLightIntensity: { value: number };
     uWaterDirection: { value: THREE.Vector2 };
     uNoiseTexture: { value: THREE.Texture };
+    uFlashlightPos: { value: THREE.Vector4 };
+    uFlashlightDir: { value: THREE.Vector4 };
     [key: string]: THREE.IUniform;
 }
 
@@ -158,14 +160,17 @@ const vertexShader = `
         vec4 worldPosition = modelMatrix * vec4(position, 1.0);
         
         float waveScale = 0.45;
-        // Incorporate wind direction/force into wave movement
-        float windDot = dot(worldPosition.xz, normalize(uWaterDirection));
-        float phaseWind = windDot * waveScale;
-        float speedFactor = 0.5 + uWaveStrength * 0.5;
-        
-        float w1 = pow(max(0.0, sin(phaseWind - uTime * 1.2 * speedFactor) * 0.5 + 0.5), 3.2) * 0.45;
-        float w2 = pow(max(0.0, sin(phaseWind * 0.7 - uTime * 0.9 * speedFactor) * 0.5 + 0.5), 2.5) * 0.35;
-        
+        // Multi-directional Gerstner + wind-synced cross-swell superposition (AquaLibra-inspired fluid surface)
+        vec2 windDir = length(uWaterDirection) > 0.001 ? normalize(uWaterDirection) : vec2(1.0, 0.0);
+        vec2 crossDir1 = normalize(vec2(windDir.x * 0.82 - windDir.y * 0.57, windDir.x * 0.57 + windDir.y * 0.82));
+        vec2 crossDir2 = normalize(vec2(windDir.x * 0.78 + windDir.y * 0.62, -windDir.x * 0.62 + windDir.y * 0.78));
+        float speedFactor = 0.6 + uWaveStrength * 0.45;
+
+        float ph1 = dot(worldPosition.xz, windDir) * 0.48 - uTime * 1.45 * speedFactor;
+        float ph2 = dot(worldPosition.xz, crossDir1) * 0.72 - uTime * 1.15 * speedFactor;
+        float ph3 = dot(worldPosition.xz, crossDir2) * 1.12 - uTime * 1.85 * speedFactor;
+        float ph4 = dot(worldPosition.xz, vec2(-windDir.y, windDir.x)) * 0.34 - uTime * 0.75 * speedFactor;
+
         // Edge dampening to keep shores calm
         float edgeDist = 0.0;
         if (uIsCircle > 0.5) {
@@ -173,48 +178,54 @@ const vertexShader = `
         } else {
             edgeDist = min((uPlaneSize.x * 0.5) - abs(position.x), (uPlaneSize.y * 0.5) - abs(position.z));
         }
-        float edgeDampen = smoothstep(0.0, 2.0, max(0.0, edgeDist));
-        
-        float baseWave = (w1 + w2) * uWaveStrength * edgeDampen;
-        float noiseDetail = texture2D(uNoiseTexture, worldPosition.xz * 0.1).r;
-        
-        // Process dynamic ripples and columns
+        float edgeDampen = smoothstep(0.0, 2.2, max(0.0, edgeDist));
+
+        // Gerstner-style vertical elevation + subtle horizontal chop
+        float swell = (sin(ph1) * 0.34 + sin(ph2) * 0.22 + sin(ph3) * 0.11 + sin(ph4) * 0.14);
+        float baseWave = (swell * 0.5 + 0.22) * uWaveStrength * edgeDampen;
+        worldPosition.x += (cos(ph1) * windDir.x * 0.10 + cos(ph2) * crossDir1.x * 0.06) * uWaveStrength * edgeDampen;
+        worldPosition.z += (cos(ph1) * windDir.y * 0.10 + cos(ph2) * crossDir1.y * 0.06) * uWaveStrength * edgeDampen;
+
+        float noiseDetail = texture2D(uNoiseTexture, worldPosition.xz * 0.09 + windDir * (uTime * 0.04)).r;
+
+        // Process dynamic ripples (damped multi-ring Bessel-like wakes) and explosive geyser columns
         float rippleSum = 0.0;
         float columnSum = 0.0;
         for(int i = 0; i < ${WATER_SYSTEM.MAX_RIPPLES}; i++) {
             vec4 rip = uRipples[i];
-            if (rip.z < -100.0) continue; 
-            
+            if (rip.z < -100.0) continue;
+
             float d = distance(worldPosition.xz, rip.xy);
             float age = (uTime * 1000.0) - rip.z;
-            
-            // 1. Water Column / Splash Geyser (for strong impacts/explosions)
+
+            // 1. Water Column / Splash Geyser (strong impacts/explosions)
             if (rip.w > 1.5 && age > 0.0 && age < 1200.0) {
                 float progress = age / 1200.0;
-                float colHeight = sin(progress * 3.14159) * (rip.w * 3.0); 
-                float colRadius = 0.5 + (1.0 - progress) * (rip.w * 0.6); 
-                
+                float colHeight = sin(progress * 3.14159) * (rip.w * 2.8);
+                float colRadius = 0.55 + (1.0 - progress) * (rip.w * 0.65);
+
                 if (d < colRadius) {
                     float radialFactor = 1.0 - (d / colRadius);
                     float colNoise = texture2D(uNoiseTexture, worldPosition.xz * 0.15 + vec2(0.0, uTime * 2.0)).r;
-                    columnSum += colHeight * radialFactor * (0.6 + colNoise * 0.8);
+                    columnSum += colHeight * radialFactor * (0.65 + colNoise * 0.7);
                 }
             }
-            
-            // 2. Normal expanding Ripple
-            if (age > 0.0 && age < 3000.0) {
-                float radius = (age / 1000.0) * 4.0;
-                if (abs(d - radius) < 1.0) {
-                    float decay = max(0.0, 1.0 - (age / 3000.0));
-                    float ringNoise = texture2D(uNoiseTexture, worldPosition.xz * 0.05 + uTime * 0.1).r;
-                    float safeStrength = clamp(rip.w, 0.0, 1.5); 
-                    rippleSum += max(0.0, sin((d - radius) * 6.0 + ringNoise * 2.0)) * safeStrength * decay;
+
+            // 2. AquaLibra-style Ricker zero-mean expanding ripple ring (hump + trough)
+            if (age > 0.0 && age < 3400.0) {
+                float radius = (age / 1000.0) * 4.2;
+                float deltaR = (d - radius) * 1.15;
+                if (abs(deltaR) < 2.4) {
+                    float decay = pow(max(0.0, 1.0 - (age / 3400.0)), 1.25);
+                    float r2 = deltaR * deltaR;
+                    float ricker = (1.0 - 1.6 * r2) * exp(-r2 * 0.95);
+                    float safeStrength = clamp(rip.w, 0.0, 1.8);
+                    rippleSum += ricker * safeStrength * decay;
                 }
             }
         }
 
-        // Hard clamp to protect physics from wild math spikes, but allow water column to rise
-        vWaveHeight = baseWave + clamp(rippleSum * 0.25, -0.6, 0.6) + columnSum + (noiseDetail * 0.05) * edgeDampen;
+        vWaveHeight = baseWave + clamp(rippleSum * 0.34, -0.65, 0.65) + columnSum + (noiseDetail * 0.06) * edgeDampen;
         worldPosition.y += vWaveHeight;
 
         vWorldPos = worldPosition.xyz;
@@ -229,6 +240,8 @@ const vertexShader = `
 
 const fragmentShader = `
     uniform float uTime;
+    uniform float uWaveStrength;
+    uniform vec2 uWaterDirection;
     uniform vec3 uBaseColor;
     uniform vec3 uShallowColor;
     uniform vec3 uFoamColor;
@@ -240,12 +253,35 @@ const fragmentShader = `
     uniform float uIsCircle;
     uniform float uWaterDepth;
     uniform sampler2D uNoiseTexture;
-    
+    uniform vec4 uFlashlightPos; // xyz = pos, w = range
+    uniform vec4 uFlashlightDir; // xyz = dir, w = intensity (0 = off)
+
     varying vec2 vUV;
     varying vec3 vViewPosition;
     varying vec3 vWorldPos;
     varying vec3 vLocalPos;
     varying float vWaveHeight;
+
+    // AquaLibra GPU value noise & intersecting caustic web
+    float hash21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+    float vnoise(vec2 p) {
+        vec2 i = floor(p); vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i), b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0)), d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+    }
+
+    float evalWaterCaustic(vec3 wp, vec2 flowVel, float t) {
+        vec2 q = wp.xz * 1.45 - flowVel * 0.18;
+        float w1 = 0.5 * (sin(q.x + sin(q.y * 0.9 - t * 1.25) * 0.9 + t * 1.15)
+                        + sin(q.x + cos(q.y * 1.1 + t * 1.10) * 0.9 - t * 1.15));
+        float w2 = 0.5 * (cos(q.y * 1.15 + cos(q.x * 0.85 + t * 1.20) * 0.9 - t * 1.10)
+                        + cos(q.y * 1.15 + sin(q.x * 0.95 - t * 1.35) * 0.9 + t * 1.10));
+        float net = pow(clamp(1.0 - abs(w1 + w2) * 0.62, 0.0, 1.0), 3.0);
+        float rib = pow(abs(w1 * w2), 1.85);
+        return net * 0.82 + rib * 0.70;
+    }
 
     void main() {
         float distToEdge;
@@ -258,75 +294,92 @@ const fragmentShader = `
         }
 
         float depthFactor = smoothstep(0.0, uWaterDepth, distToEdge);
-        
-        // Calculate procedural normals based on world position derivatives (Low Poly look)
+
+        // Geometric surface normal from world derivatives
         vec3 fdx = dFdx(vWorldPos);
         vec3 fdy = dFdy(vWorldPos);
-        vec3 normal = normalize(cross(fdx, fdy));
-        
+        vec3 geoN = normalize(cross(fdx, fdy));
+
+        // AquaLibra Two-Phase Flow Map: continuous advection along wind/current without UV stretching
+        vec2 flowVel = (length(uWaterDirection) > 0.001 ? normalize(uWaterDirection) : vec2(1.0, 0.0)) * (0.45 + uWaveStrength * 0.55);
+        float ph1 = fract(uTime * 0.65);
+        float ph2 = fract(uTime * 0.65 + 0.5);
+        float bw = abs(2.0 * ph1 - 1.0);
+        float n1 = vnoise(vWorldPos.xz * 2.2 - flowVel * ph1 * 1.4);
+        float n2 = vnoise(vWorldPos.xz * 2.2 - flowVel * ph2 * 1.4 + 17.3);
+        float fl = mix(n1, n2, bw);
+        float n1b = vnoise(vWorldPos.xz * 2.2 + vec2(7.1, 3.7) - flowVel * ph1 * 1.4);
+        float n2b = vnoise(vWorldPos.xz * 2.2 + vec2(7.1, 3.7) - flowVel * ph2 * 1.4 + 17.3);
+        float flb = mix(n1b, n2b, bw);
+
+        // Standing micro-shimmer + flow-perturbed normal
+        float ax = sin(dot(vWorldPos.xz, vec2(2.3, 1.2)) + uTime * 1.05) * 0.025 + sin(dot(vWorldPos.xz, vec2(-1.8, 2.7)) - uTime * 1.15) * 0.02;
+        float az = cos(dot(vWorldPos.xz, vec2(1.3, -2.5)) + uTime * 1.10) * 0.025 + cos(dot(vWorldPos.xz, vec2(2.8, 1.7)) - uTime * 1.20) * 0.02;
+        vec3 normal = normalize(geoN + vec3(ax + (fl - 0.5) * 0.16, 0.0, az + (flb - 0.5) * 0.16));
+
         vec3 viewDir = normalize(cameraPosition - vWorldPos);
         vec3 lightDir = normalize(uLightPosition);
         vec3 halfDir = normalize(lightDir + viewDir);
-        
-        // LIGHTING & WAVE SHIMMERING
+
+        // AquaLibra Dual Specular + Fresnel + Wave-Slope Relief
         float lightDot = max(dot(normal, lightDir), 0.0);
-        float faceGlow = pow(lightDot, 5.0) * 0.3; 
-        
-        // Dynamic spec based on sky intensity and noise for a shimmering/sparkling wave effect
-        float shimmerNoise = texture2D(uNoiseTexture, vWorldPos.xz * 0.5 + vec2(uTime * 0.1, uTime * 0.08)).r;
-        float specSize = mix(32.0, 128.0, shimmerNoise);
-        float spec = pow(max(dot(normal, halfDir), 0.0), specSize) * (0.8 + shimmerNoise * 0.4);
-        float rim = pow(1.0 - max(dot(normal, viewDir), 0.0), 4.0) * 1.5; // Fresnel
-        
-        // Absorb light from SkySystem (intensity & color)
-        vec3 reflectedSkyColor = uSkyLightColor * uSkyLightIntensity;
-        vec3 specularCol = (reflectedSkyColor + vec3(1.0)) * (faceGlow + spec + rim * 0.5);
-        
-        // Base Color interpolation
-        vec3 waterColor = mix(uShallowColor, uBaseColor, depthFactor);
+        float specBroad = pow(max(dot(normal, halfDir), 0.0), 16.0);
+        float specSharp = pow(max(dot(normal, halfDir), 0.0), 58.0);
+        float fres = pow(1.0 - max(dot(normal, viewDir), 0.0), 3.2);
+        float waveRelief = dot(normal.xz, normalize(lightDir.xz + vec2(1e-5)));
 
-        // Add specular additively
-        waterColor += specularCol;
+        // Beer-Lambert depth color + AquaLibra caustics
+        vec3 deepColor = uBaseColor * 0.55;
+        vec3 waterColor = mix(uShallowColor, deepColor, pow(depthFactor, 0.72));
+        float cPat = evalWaterCaustic(vWorldPos, flowVel, uTime);
+        waterColor += (uShallowColor * 0.55 + uSkyLightColor * 0.45) * cPat * (1.0 - depthFactor * 0.55) * (0.28 + uSkyLightIntensity * 0.30);
 
-        // --- Wave Crest Lines (Vågtoppar) ---
-        float normalizedHeight = vWaveHeight;
-        float crestLine = smoothstep(0.35, 0.48, normalizedHeight);
-        float crestNoise = texture2D(uNoiseTexture, vWorldPos.xz * 0.15 - uTime * 0.05).r;
-        crestLine *= smoothstep(0.2, 0.8, crestNoise);
-        
-        // Mix in a bright color strictly at the peaks, modulated by sky light
-        vec3 crestColor = mix(uShallowColor, mix(vec3(1.0), uSkyLightColor, 0.5), 0.8);
-        waterColor += crestColor * crestLine * max(0.2, lightDot);
-        
-        // --- OPTIMIZED FOAM CALCULATION ---
+        // Slope relief + Fresnel sky reflection + dual specular
+        vec3 skyRefl = mix(vec3(0.45, 0.72, 0.95), uSkyLightColor, 0.65) * max(0.35, uSkyLightIntensity);
+        waterColor += vec3(0.18, 0.34, 0.46) * clamp(waveRelief * 1.2, -0.14, 0.36) * max(0.3, uSkyLightIntensity);
+        waterColor = mix(waterColor, skyRefl, clamp(fres * (0.52 + length(normal.xz) * 1.2), 0.0, 0.78));
+        waterColor += (uSkyLightColor * 0.6 + vec3(0.4)) * (specBroad * 0.24 + specSharp * 0.82) * max(0.35, uSkyLightIntensity);
+
+        // AquaLibra Dynamic Cone Light Glow on Water (Player Flashlight casts shimmering caustics & crest glints!)
+        if (uFlashlightDir.w > 0.01) {
+            vec3 Lvec = uFlashlightPos.xyz - vWorldPos;
+            float lDist = length(Lvec);
+            vec3 L = Lvec / max(0.001, lDist);
+            float dirH = dot(normalize(vec3(-L.x, 0.0, -L.z) + vec3(0.0, 0.0, 1e-5)), normalize(vec3(uFlashlightDir.x, 0.0, uFlashlightDir.z) + vec3(0.0, 0.0, 1e-5)));
+            float cone = smoothstep(0.55, 0.92, dirH);
+            float atten = (1.0 / (1.0 + 0.04 * lDist + 0.008 * lDist * lDist)) * (1.0 - smoothstep(2.0, uFlashlightPos.w, lDist));
+            vec3 Hfl = normalize(L + viewDir);
+            float flSpec = pow(max(dot(normal, Hfl), 0.0), 24.0) * 0.95;
+            float flEnergy = cone * atten * uFlashlightDir.w;
+            waterColor += vec3(0.52, 0.88, 1.0) * flEnergy * (0.26 + cPat * 0.52 + flSpec * 0.90);
+        }
+
+        // --- AquaLibra Steepness Crest Foam + Floating Object Wake + Dual-Octave Shore Foam ---
+        float steep = length(geoN.xz);
+        float crestFoam = smoothstep(0.16, 0.40, steep) * (0.45 + 0.55 * fl);
+
         float objProximity = 0.0;
         for(int i = 0; i < ${WATER_SYSTEM.MAX_FLOATING_OBJECTS}; i++) {
             vec4 op = uObjectPositions[i];
             if (op.w > 0.0) {
                 float dist = distance(vWorldPos.xz, op.xy);
-                float prox = 1.0 - smoothstep(op.z * 0.2, op.z * 1.5, dist);
+                float prox = 1.0 - smoothstep(op.z * 0.2, op.z * 1.55, dist);
                 objProximity += prox * op.w;
             }
         }
+        float edgeN1 = vnoise(vWorldPos.xz * 2.4 - vec2(uTime * 0.14, -uTime * 0.11) + vec2(fl * 0.6, flb * 0.6));
+        float edgeN2 = vnoise(vWorldPos.xz * 5.2 + vec2(uTime * 0.08, uTime * 0.10));
+        float foamNoise = edgeN1 * 0.68 + edgeN2 * 0.32;
 
-        // ONE single texture lookup for all foam (Objects + Shore)
-        float foamNoise = texture2D(uNoiseTexture, vWorldPos.xz * 0.15 - uTime * 0.05).r;
-        
-        // Calculate Object Foam
-        float objFoam = smoothstep(0.3, 0.7, objProximity * foamNoise);
+        float objFoam = smoothstep(0.26, 0.72, objProximity * (0.45 + 0.65 * foamNoise));
+        float breathe = sin(uTime * 0.85) * 0.22;
+        float shoreBand = 1.0 - smoothstep(0.0, 1.7 + breathe, distToEdge);
+        float shoreFoam = shoreBand * smoothstep(0.28, 0.78, foamNoise) * 0.85;
 
-        // Calculate Shoreline Foam
-        float breathe = sin(uTime * 0.8) * 0.2;
-        float shoreStroke = step(0.96, 1.0 - (distToEdge / (1.8 + breathe)));
-        float shoreFoam = shoreStroke * smoothstep(0.2, 0.8, foamNoise);
-        
-        // Combine and apply Foam
-        float finalFoam = clamp(shoreFoam + objFoam, 0.0, 1.0);
-        vec3 finalColor = mix(waterColor, uFoamColor, finalFoam);
-        
-        // Fixed Opacity mapping
-        float defaultOpacity = mix(0.3, 0.8, depthFactor);
-        
+        float finalFoam = clamp(shoreFoam + objFoam + crestFoam * 0.65, 0.0, 1.0);
+        vec3 finalColor = mix(waterColor, uFoamColor, finalFoam * 0.88);
+
+        float defaultOpacity = clamp(0.42 + 0.36 * depthFactor + fres * 0.20 + finalFoam * 0.26, 0.32, 0.92);
         gl_FragColor = vec4(finalColor, defaultOpacity);
     }
 `;
@@ -366,7 +419,9 @@ export function createWaterMaterial(
         uSkyLightColor: { value: new THREE.Color(0xffffff) },
         uSkyLightIntensity: { value: 1.0 },
         uWaterDirection: { value: _mkV2(1, 0) },
-        uNoiseTexture: { value: TEXTURES.water_ripple || dummyNoise }
+        uNoiseTexture: { value: TEXTURES.water_ripple || dummyNoise },
+        uFlashlightPos: { value: new THREE.Vector4(0, 2, 0, 26) },
+        uFlashlightDir: { value: new THREE.Vector4(0, 0, 1, 0) }
     };
     mat.uniforms = uniforms;
 

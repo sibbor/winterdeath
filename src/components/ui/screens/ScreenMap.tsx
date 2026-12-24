@@ -412,8 +412,11 @@ const LivePlayerCoordinates = React.memo(() => {
 const LONG_PRESS_DURATION = 600;
 
 export const ScreenMap: React.FC<ScreenMapProps> = ({ onClose, onSelectCoords, isMobileDevice }) => {
-    const { mapItems, mapItemsCount } = useHudStore(s => ({ mapItems: s.mapItems, mapItemsCount: s.mapItemsCount }), true);
-    const sectorName = t(useHudStore(s => s.sectorName));
+    // Subscribe only to primitive values so HudStore double-buffer swaps never trigger re-renders
+    const mapItemsCount = useHudStore(s => s.mapItemsCount);
+    const rawSectorName = useHudStore(s => s.sectorName);
+    const sectorName = t(rawSectorName);
+    const mapItems = useMemo(() => HudStore.getState().mapItems.slice(0, mapItemsCount), [mapItemsCount, rawSectorName]);
 
     const mouseCoordsTextRef = useRef<HTMLSpanElement>(null);
     const mouseCoordsCardRef = useRef<HTMLDivElement>(null);

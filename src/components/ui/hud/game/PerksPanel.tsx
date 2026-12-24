@@ -87,13 +87,13 @@ const PooledPerkBubble = forwardRef(({ isPassive, isMobileDevice, isLandscapeMod
 
             // Trigger Shimmer Visual (starts the linear gradient slide)
             if (containerRef.current) {
-                containerRef.current.classList.remove('hud-perk-shimmer');
-                void containerRef.current.offsetWidth; // Force Reflow
-                containerRef.current.classList.add('hud-perk-shimmer');
+                const el = containerRef.current;
+                el.classList.remove('hud-perk-shimmer');
+                requestAnimationFrame(() => el.classList.add('hud-perk-shimmer'));
 
                 // Add persistent hover border-glow class for PC
                 if (!isMobileDevice) {
-                    containerRef.current.classList.add('hud-perk-hovered');
+                    el.classList.add('hud-perk-hovered');
                 }
             }
 

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GEOMETRY, MATERIALS, ModelFactory, CAMP_PROP_PALETTE } from '../../utils/assets';
+import { WeaponID } from '../../entities/player/CombatTypes';
 import { VegetationGenerator } from '../../core/world/generators/VegetationGenerator';
 import { ChunkManager } from '../../core/world/ChunkManager';
 import { WinterEngine } from '../../core/engine/WinterEngine';
@@ -447,19 +448,13 @@ export const CampWorld = {
             slat.position.set(0, 0.8 + i * 0.7, -0.4); rackGroup.add(slat);
         }
 
-        const barrelGeo = stationGeometries.barrel || new THREE.CylinderGeometry(0.03, 0.03, 1.2);
-        stationGeometries.barrel = barrelGeo;
-        for (let i = 0; i < 4; i++) {
-            const gun = new THREE.Group();
-            const body = new THREE.Mesh(GEOMETRY.box, metalMat);
-            body.scale.set(0.2, 1.4, 0.15);
-            gun.add(body);
-            const barrel = new THREE.Mesh(barrelGeo, metalMat);
-            barrel.position.y = 1.3;
-            gun.add(barrel);
-            gun.position.set(-1.2 + i * 0.8, 0.7, 0.2);
-            gun.rotation.x = -0.25;
-            rackGroup.add(gun);
+        const rackWeapons = [WeaponID.RIFLE, WeaponID.SHOTGUN, WeaponID.SMG, WeaponID.FLAMETHROWER];
+        for (let i = 0; i < rackWeapons.length; i++) {
+            const wep = ModelFactory.createWeapon(rackWeapons[i]).mesh;
+            wep.scale.setScalar(1.65);
+            wep.position.set(-1.2 + i * 0.8, 0.95, 0.05);
+            wep.rotation.set(-Math.PI / 2 + 0.25, 0, 0);
+            rackGroup.add(wep);
         }
 
         const c1 = new THREE.Mesh(GEOMETRY.box, ammoGreenMat); c1.scale.set(0.8, 0.5, 0.6); c1.position.set(-2.0, 0.25, 0.6); c1.rotation.y = 0.3; rackGroup.add(c1);
@@ -830,14 +825,15 @@ export const CampWorld = {
             let angle = 0, radius = memberData.race === 'animal' ? 5.2 : 5.0;
 
             if (memberData.race === 'animal') {
-                angle = 1.2 + animals.indexOf(memberData) * 0.25;
+                angle = 1.25 + animals.indexOf(memberData) * 0.28;
             } else {
                 const idx = humans.indexOf(memberData);
-                angle = -(humans.length - 1) * 0.25 / 2 + idx * 0.25;
+                angle = -(humans.length - 1) * 0.36 / 2 + idx * 0.36;
             }
 
             member.position.set(Math.sin(angle) * radius, 0, Math.cos(angle) * radius);
-            member.lookAt(0, 0, 0);
+            // Use clean Y-only yaw facing the campfire (0, 0, 0) — avoids lookAt's (-PI, 0, -PI) Euler gimbal flip
+            member.rotation.set(0, Math.atan2(-member.position.x, -member.position.z), 0);
 
             // Zero-GC replacement for .find()
             let bodyMesh = null;
@@ -876,9 +872,12 @@ export const CampWorld = {
                         for (let i = 0; i < mats.length; i++) {
                             // [VINTERDÖD OPTIMIZATION] Avoid .clone() on materials unless strictly necessary
                             if ('emissive' in mats[i]) {
-                                const newMat = new THREE.MeshStandardMaterial().copy(mats[i] as THREE.MeshStandardMaterial);
+                                const srcMat = mats[i] as THREE.MeshStandardMaterial;
+                                const newMat = new THREE.MeshStandardMaterial().copy(srcMat);
                                 newMat.userData = newMat.userData || {};
                                 newMat.userData.isSharedAsset = true;
+                                newMat.userData.baseEmissiveHex = srcMat.emissive.getHex();
+                                newMat.userData.baseEmissiveIntensity = srcMat.emissiveIntensity;
                                 emissiveMaterials.push(newMat);
                                 clonedMats.push(newMat);
                             } else {
@@ -898,6 +897,7 @@ export const CampWorld = {
             const fmWrapper = {
                 id: memberData.id,
                 mesh: member,
+                bodyMesh: bodyMesh || member,
                 baseY: member.userData.baseY ?? 0,
                 phase: Math.random() * Math.PI * 2,
                 bounce: 0,

@@ -376,31 +376,42 @@ export const WeaponFX = {
     },
 
     updateFireZoneVisuals: (pos: THREE.Vector3, radius: number, delta: number, ctx: any) => {
-        const fireDensity = 6.0;
-        const targetFlameCount = Math.min(25, (radius * radius * fireDensity) * (delta * 1000));
+        // Camp-style volumetric fire pool for Molotov cocktails (flames + soft smoke + embers)
+        const fireDensity = 3.2;
+        const targetFlameCount = Math.min(14, (radius * radius * fireDensity) * delta);
         let flameCount = Math.floor(targetFlameCount);
         if (Math.random() < (targetFlameCount - flameCount)) flameCount++;
 
         for (let j = 0; j < flameCount; j++) {
-            // Sqrt Purge! 
-            // Using Math.max(rand, rand) as a fast approximation for uniform circular distribution.
-            const r = Math.max(Math.random(), Math.random()) * radius;
+            const r = Math.max(Math.random(), Math.random()) * radius * 0.92;
             const theta = Math.random() * Math.PI * 2;
             const fx = pos.x + r * Math.cos(theta);
             const fzZ = pos.z + r * Math.sin(theta);
             const norm = r / radius;
             const core = (1.0 - norm) * (1.0 - norm);
-            const scale = 0.8 + (core * 3.7);
-            const y = 0.3 + (core * 2.2);
-            const color = Math.random() > 0.6 ? COLORS.YELLOW.num : (Math.random() > 0.3 ? COLORS.FIRE_ORANGE.num : COLORS.FIRE_RED.num);
-            ctx.spawnParticle(fx, y, fzZ, FXParticleType.FIRE, 1, undefined, undefined, color, scale);
-
+            const scale = 0.75 + (core * 1.35);
+            const y = 0.25 + (core * 0.45);
+            ctx.spawnParticle(fx, y, fzZ, FXParticleType.FIRE, 1, undefined, undefined, undefined, scale);
         }
 
-        if (Math.random() < 0.1) {
+        // Rising soft billboard smoke from the Molotov fire pool
+        if (Math.random() < Math.min(0.6, delta * 9.0)) {
+            const r = Math.random() * radius * 0.65;
+            const theta = Math.random() * Math.PI * 2;
+            ctx.spawnParticle(pos.x + r * Math.cos(theta), 1.2, pos.z + r * Math.sin(theta), FXParticleType.SMOKE, 1, undefined, undefined, undefined, 1.2 + Math.random() * 0.6);
+        }
+
+        // Rising glowing embers
+        if (Math.random() < Math.min(0.8, delta * 18.0)) {
+            const r = Math.random() * radius * 0.85;
+            const theta = Math.random() * Math.PI * 2;
+            ctx.spawnParticle(pos.x + r * Math.cos(theta), 0.7, pos.z + r * Math.sin(theta), FXParticleType.SPARK, 1, undefined, undefined, undefined, 0.8);
+        }
+
+        if (Math.random() < 0.12) {
             _v1.copy(pos);
-            _v1.y += 1.0;
-            WeaponFX.spawnDynamicLight(ctx.scene, _v1, COLORS.FIRE_ORANGE.num, 2.5 + Math.random() * 2.0, radius * 3.5, 0.15, WeaponLightType.FIRE);
+            _v1.y += 1.2;
+            WeaponFX.spawnDynamicLight(ctx.scene, _v1, COLORS.FIRE_ORANGE.num, 6.0 + Math.random() * 4.0, radius * 4.0, 0.18, WeaponLightType.FIRE);
         }
     },
 

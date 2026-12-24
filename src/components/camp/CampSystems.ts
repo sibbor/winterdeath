@@ -67,6 +67,7 @@ export class CampFamilyAnimationSystem implements System {
                     isSpeaking: false,
                     isThinking: false,
                     isIdleLong: false,
+                    isCampfire: true,
                     seed: fm.seed,
                     renderTime: 0,
                     simTime: 0
@@ -75,18 +76,25 @@ export class CampFamilyAnimationSystem implements System {
 
             fm.animState.isSpeaking = isSpeaking;
             fm.animState.isIdleLong = renderTime > 5000;
+            fm.animState.isCampfire = true;
             fm.animState.renderTime = renderTime;
             fm.animState.simTime = simTime;
 
-            PlayerAnimator.update(fm.mesh as any, fm.animState, renderTime, dt);
+            // Pass bodyMesh (which holds userData.rig) so articulated arms, legs, torso & head animate cleanly!
+            PlayerAnimator.update((fm.bodyMesh || fm.mesh) as any, fm.animState, renderTime, dt);
 
             const isHov = hoveredId === (fm.mesh.userData.id);
-            const emissiveIntensity = isHov ? 0.5 + Math.sin(renderTime * 0.005) * 0.5 : 0;
+            const hoverIntensity = isHov ? 0.5 + Math.sin(renderTime * 0.005) * 0.5 : 0;
 
             for (let j = 0; j < fm.emissiveMaterials.length; j++) {
                 const mat = fm.emissiveMaterials[j];
-                mat.emissive.setHex(0xffffff);
-                mat.emissiveIntensity = emissiveIntensity;
+                if (isHov) {
+                    mat.emissive.setHex(0xffffff);
+                    mat.emissiveIntensity = hoverIntensity;
+                } else {
+                    mat.emissive.setHex(mat.userData?.baseEmissiveHex ?? 0x000000);
+                    mat.emissiveIntensity = mat.userData?.baseEmissiveIntensity ?? 0;
+                }
             }
         }
     }
@@ -199,7 +207,7 @@ export class CampChatterSystem implements System {
                 // 2. Positioning (Hardware accelerated & Zero-GC)
                 const vec = _v1;
                 c.mesh.getWorldPosition(vec);
-                vec.y += 2.2;
+                vec.y += 3.1;
                 vec.project(camera);
 
                 const px = Math.round((vec.x * 0.5 + 0.5) * screenWidth);
