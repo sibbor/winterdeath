@@ -19,6 +19,7 @@ interface CampHUDProps {
     onOpenSkills: () => void;
     onOpenAdventureLog: (tab?: DiscoveryType) => void;
     onOpenSettings: () => void;
+    onOpenModelViewer?: () => void;
     onStartSector: () => void;
 
     // Debug actions
@@ -47,7 +48,7 @@ const areEqual = (prevProps: CampHUDProps, nextProps: CampHUDProps) => {
 
 const CampHUD: React.FC<CampHUDProps> = React.memo(({
     stats, hoveredStation, currentSectorName, hasCheckpoint, isIdle, currentLoadoutNames,
-    onOpenStats, onOpenArmory, onOpenSkills, onOpenAdventureLog, onOpenSettings, onStartSector,
+    onOpenStats, onOpenArmory, onOpenSkills, onOpenAdventureLog, onOpenSettings, onOpenModelViewer, onStartSector,
     debugMode, onToggleDebug, onResetGame, onDebugScrap, onDebugSkill, onDebugCP, isMobileDevice
 }) => {
     const spRef = React.useRef<HTMLSpanElement>(null);
@@ -185,10 +186,16 @@ const CampHUD: React.FC<CampHUDProps> = React.memo(({
 
             {/* Bottom Actions */}
             <div className={`absolute bottom-10 left-1/2 -translate-x-1/2 z-40 pointer-events-auto flex flex-col items-center gap-4 ${uiFadeClass} ${isMobileDevice ? 'camp-hud-bottom-scale' : ''}`}>
-                <div className="flex gap-4">
+                <div className="flex flex-wrap justify-center gap-3 sm:gap-4">
                     <div onClick={onOpenSettings} className="flex items-center gap-2 cursor-pointer bg-black px-4 py-2 border border-gray-500 hover:border-white transition-colors">
                         <span className="text-xs uppercase text-gray-300 font-bold tracking-widest">{t('ui.settings')}</span>
                     </div>
+
+                    {onOpenModelViewer && (
+                        <div onClick={() => { UISounds.playClick(); onOpenModelViewer(); }} className="flex items-center gap-2 cursor-pointer bg-black px-4 py-2 border border-blue-500/70 hover:border-blue-400 hover:bg-blue-950/30 transition-colors">
+                            <span className="text-xs uppercase text-blue-300 font-bold tracking-widest">{t('ui.model_viewer')}</span>
+                        </div>
+                    )}
 
                     <div ref={debugBtnRef} onClick={() => {
                         UISounds.playClick();

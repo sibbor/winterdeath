@@ -73,32 +73,32 @@ export interface SkyKeyframe {
 }
 
 export const SKY_KEYFRAMES: SkyKeyframe[] = [
-    // Midnight start
-    { time: 0.0, atmosphereColor: 0x050510, celestialColor: 0xfff9e6, celestialType: CelestialType.MOON, lightIntensity: 0.4, lightColor: 0xaaccff, hemiIntensity: 0.5, hemiSkyColor: 0x111622 },
+    // Midnight start (Three.js 0.188 PBR/ACESFilmic calibrated crisp winter moonlight — readable, never pitch black!)
+    { time: 0.0, atmosphereColor: 0x0b1224, celestialColor: 0xfff9e6, celestialType: CelestialType.MOON, lightIntensity: 1.35, lightColor: 0x9ec4ff, hemiIntensity: 0.95, hemiSkyColor: 0x5c7ca8 },
     
-    // Late Night (stays completely dark until just before the sun breaches the horizon)
-    { time: 0.24, atmosphereColor: 0x050510, celestialColor: 0xfff9e6, celestialType: CelestialType.MOON, lightIntensity: 0.4, lightColor: 0xaaccff, hemiIntensity: 0.5, hemiSkyColor: 0x111622 },
+    // Late Night (stays moody moonlit blue until just before the sun breaches the horizon)
+    { time: 0.24, atmosphereColor: 0x0b1224, celestialColor: 0xfff9e6, celestialType: CelestialType.MOON, lightIntensity: 1.35, lightColor: 0x9ec4ff, hemiIntensity: 0.95, hemiSkyColor: 0x5c7ca8 },
     
     // Dawn / Sunrise (warm dawn color peaks just as the sun is clearing the horizon)
-    { time: 0.27, atmosphereColor: 0x8d4b38, celestialColor: 0xff5522, celestialType: CelestialType.SUN, lightIntensity: 0.6, lightColor: 0xff8844, hemiIntensity: 0.7, hemiSkyColor: 0x8d4b38 },
+    { time: 0.27, atmosphereColor: 0x8d4b38, celestialColor: 0xff5522, celestialType: CelestialType.SUN, lightIntensity: 1.45, lightColor: 0xff9955, hemiIntensity: 1.0, hemiSkyColor: 0x9e6350 },
     
     // Morning (rapid, vibrant clear blue sky build up)
-    { time: 0.35, atmosphereColor: 0x70bce8, celestialColor: 0xffffff, celestialType: CelestialType.SUN, lightIntensity: 1.0, lightColor: 0xffffff, hemiIntensity: 0.8, hemiSkyColor: 0x70bce8 },
+    { time: 0.35, atmosphereColor: 0x70bce8, celestialColor: 0xffffff, celestialType: CelestialType.SUN, lightIntensity: 1.85, lightColor: 0xffffff, hemiIntensity: 1.15, hemiSkyColor: 0x70bce8 },
     
     // Noon (bright clear day sky)
-    { time: 0.50, atmosphereColor: 0x7ac1eb, celestialColor: 0xffffff, celestialType: CelestialType.SUN, lightIntensity: 1.2, lightColor: 0xffffff, hemiIntensity: 0.9, hemiSkyColor: 0x7ac1eb },
+    { time: 0.50, atmosphereColor: 0x7ac1eb, celestialColor: 0xffffff, celestialType: CelestialType.SUN, lightIntensity: 2.1, lightColor: 0xffffff, hemiIntensity: 1.25, hemiSkyColor: 0x7ac1eb },
     
     // Afternoon (retains clear vibrant day sky much closer to sunset)
-    { time: 0.72, atmosphereColor: 0x70bce8, celestialColor: 0xffffff, celestialType: CelestialType.SUN, lightIntensity: 1.0, lightColor: 0xffffff, hemiIntensity: 0.8, hemiSkyColor: 0x70bce8 },
+    { time: 0.72, atmosphereColor: 0x70bce8, celestialColor: 0xffffff, celestialType: CelestialType.SUN, lightIntensity: 1.85, lightColor: 0xffffff, hemiIntensity: 1.15, hemiSkyColor: 0x70bce8 },
     
     // Dusk / Sunset (rich, warm sunset red peaks right on the horizon)
-    { time: 0.75, atmosphereColor: 0x943d3d, celestialColor: 0xff4422, celestialType: CelestialType.SUN, lightIntensity: 0.5, lightColor: 0xff5522, hemiIntensity: 0.5, hemiSkyColor: 0x943d3d },
+    { time: 0.75, atmosphereColor: 0x943d3d, celestialColor: 0xff4422, celestialType: CelestialType.SUN, lightIntensity: 1.35, lightColor: 0xff6633, hemiIntensity: 0.95, hemiSkyColor: 0x9e5353 },
     
-    // Early Night (quickly cools down to dark navy right after the sun drops)
-    { time: 0.77, atmosphereColor: 0x050510, celestialColor: 0xfff9e6, celestialType: CelestialType.MOON, lightIntensity: 0.4, lightColor: 0xaaccff, hemiIntensity: 0.5, hemiSkyColor: 0x111622 },
+    // Early Night (quickly cools down to moonlit winter navy right after the sun drops)
+    { time: 0.77, atmosphereColor: 0x0b1224, celestialColor: 0xfff9e6, celestialType: CelestialType.MOON, lightIntensity: 1.35, lightColor: 0x9ec4ff, hemiIntensity: 0.95, hemiSkyColor: 0x5c7ca8 },
     
     // Midnight end
-    { time: 1.0, atmosphereColor: 0x050510, celestialColor: 0xfff9e6, celestialType: CelestialType.MOON, lightIntensity: 0.4, lightColor: 0xaaccff, hemiIntensity: 0.5, hemiSkyColor: 0x111622 },
+    { time: 1.0, atmosphereColor: 0x0b1224, celestialColor: 0xfff9e6, celestialType: CelestialType.MOON, lightIntensity: 1.35, lightColor: 0x9ec4ff, hemiIntensity: 0.95, hemiSkyColor: 0x5c7ca8 },
 ];
 
 // ============================================================================

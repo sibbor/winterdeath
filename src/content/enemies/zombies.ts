@@ -49,6 +49,8 @@ export const ZOMBIE_TYPES: Partial<Record<EnemyType, ZombieTypeData>> & Record<s
             {
                 type: EnemyAttackType.HIT,
                 damage: 10,
+                chargeTime: 220,
+                activeTime: 260,
                 cooldown: 750
             },
             {
@@ -77,6 +79,8 @@ export const ZOMBIE_TYPES: Partial<Record<EnemyType, ZombieTypeData>> & Record<s
             {
                 type: EnemyAttackType.HIT,
                 damage: 5,
+                chargeTime: 160,
+                activeTime: 220,
                 cooldown: 500,
             },
             {
@@ -105,12 +109,15 @@ export const ZOMBIE_TYPES: Partial<Record<EnemyType, ZombieTypeData>> & Record<s
             {
                 type: EnemyAttackType.HIT,
                 damage: 20,
+                chargeTime: 300,
+                activeTime: 320,
                 cooldown: 1250,
             },
             {
                 type: EnemyAttackType.SMASH,
                 damage: 40,
                 chargeTime: 750,
+                activeTime: 480,
                 cooldown: 10000,
                 effect: StatusEffectID.DISORIENTED,
             }

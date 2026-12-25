@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
-const createFallbackTexture = (): THREE.CanvasTexture => {
+let _sharedFallbackImage: HTMLCanvasElement | null = null;
+const getFallbackImage = (): HTMLCanvasElement => {
+    if (_sharedFallbackImage) return _sharedFallbackImage;
     const canvas = typeof document !== 'undefined' ? document.createElement('canvas') : ({ width: 16, height: 16 } as any);
     if (canvas.getContext) {
         canvas.width = 16;
@@ -10,7 +12,12 @@ const createFallbackTexture = (): THREE.CanvasTexture => {
         ctx.fillStyle = '#888888';
         ctx.fillRect(0, 0, 16, 16);
     }
-    const tex = new THREE.CanvasTexture(canvas);
+    _sharedFallbackImage = canvas;
+    return canvas;
+};
+
+const createFallbackTexture = (): THREE.CanvasTexture => {
+    const tex = new THREE.CanvasTexture(getFallbackImage());
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.matrixAutoUpdate = false;
@@ -52,38 +59,31 @@ export class AssetLoader {
             return this.textureCacheSource.get(cacheKey)!;
         }
 
-        const fallback = createFallbackTexture();
-
+        let resolveLoad!: () => void;
         const loadPromise = new Promise<void>((resolve) => {
-            this.textureLoader.load(
-                path,
-                (tex) => {
-                    const img = tex.image;
-                    if (img && typeof img.decode === 'function') {
-                        img.decode()
-                            .then(() => resolve())
-                            .catch(() => resolve());
-                    } else {
-                        resolve();
-                    }
-                },
-                undefined,
-                (err) => {
-                    console.warn(`[AssetLoader] Texture load failed for "${path}", using fallback.`, err);
-                    resolve();
-                }
-            );
+            resolveLoad = resolve;
         });
         this.pendingPromises.push(loadPromise);
 
+        // Single network/decode pass per texture (eliminates duplicate loadTexture overhead on startup!)
         const texture = this.textureLoader.load(
             path,
+            (tex) => {
+                const img = tex.image;
+                if (img && typeof img.decode === 'function') {
+                    img.decode()
+                        .then(() => resolveLoad())
+                        .catch(() => resolveLoad());
+                } else {
+                    resolveLoad();
+                }
+            },
             undefined,
-            undefined,
-            () => {
-                // On 404 / load error, assign valid fallback image to prevent WebGL texImage2D crash
-                (texture as any).image = fallback.image;
+            (err) => {
+                console.warn(`[AssetLoader] Texture load failed for "${path}", using fallback.`, err);
+                (texture as any).image = getFallbackImage();
                 texture.needsUpdate = true;
+                resolveLoad();
             }
         );
         if (isColorTexture) texture.colorSpace = THREE.SRGBColorSpace;

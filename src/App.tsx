@@ -9,6 +9,7 @@ import { loadGameState, saveGameState, clearSave } from './utils/persistence';
 import { aggregateStats } from './game/progression/ProgressionManager';
 import GameSession, { GameSessionHandle } from './game/session/GameSession';
 import ScreenStartGame from './components/ui/screens/ScreenStartGame';
+import ScreenModelViewer from './components/ui/screens/ScreenModelViewer';
 import ScreenLoading from './components/ui/screens/ScreenLoading';
 import Prologue from './components/ui/screens/Prologue';
 import Camp from './components/camp/Camp';
@@ -52,6 +53,36 @@ import { useInput } from './game/session/useInput';
 // ============================================================================
 const EMPTY_SECTOR_STATE = {};
 const EMPTY_OVERRIDES = {};
+
+/**
+ * Time-budgeted yielder: only yields to the browser when >= 12ms of actual CPU work has elapsed
+ * (eliminating hundreds of artificial 20ms rAF sleeps during boot & sector loads on Desktop,
+ * while still protecting Mobile/iOS Watchdog!).
+ */
+const createBudgetedYield = (isMobile: boolean) => {
+    let lastYield = performance.now();
+    return (): Promise<void> => {
+        const now = performance.now();
+        if (now - lastYield < 12) {
+            return Promise.resolve();
+        }
+        return new Promise<void>(resolve => {
+            if (isMobile) {
+                requestAnimationFrame(() => {
+                    setTimeout(() => {
+                        lastYield = performance.now();
+                        resolve();
+                    }, 0);
+                });
+            } else {
+                setTimeout(() => {
+                    lastYield = performance.now();
+                    resolve();
+                }, 0);
+            }
+        });
+    };
+};
 
 const _FALLBACK_SESSION_STATS: SectorStats = {
     kills: 0,
@@ -333,7 +364,7 @@ const App: React.FC = () => {
         engine.isRenderingPaused = true;
         engine.isSimulationPaused = true;
 
-        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        await new Promise(resolve => requestAnimationFrame(resolve));
 
         try {
             await task();
@@ -355,11 +386,7 @@ const App: React.FC = () => {
         const warmup = async () => {
             const engine = WinterEngine.getInstance();
             const isCamp = gameState.screen === GameScreen.CAMP;
-            const yieldToMain = () => new Promise<void>(resolve => {
-                requestAnimationFrame(() => {
-                    setTimeout(resolve, 0);
-                });
-            });
+            const yieldToMain = createBudgetedYield(isMobileDevice);
 
             const sectorIndex = gameState.currentSector !== undefined ? gameState.currentSector : 0;
             await triggerLoadingTransition(isCamp ? 'CAMP' : 'SECTOR', async () => {
@@ -688,9 +715,7 @@ const App: React.FC = () => {
         await aggregatePendingStats();
 
         triggerLoadingTransition('CAMP', async () => {
-            const yieldToMain = () => new Promise<void>(resolve => {
-                requestAnimationFrame(() => setTimeout(resolve, 0));
-            });
+            const yieldToMain = createBudgetedYield(latestStateRef.current.isMobileDevice);
 
             await AssetPreloader.warmupAsync('CAMP', yieldToMain);
 
@@ -746,9 +771,7 @@ const App: React.FC = () => {
         }
 
         triggerLoadingTransition('SECTOR', async () => {
-            const yieldToMain = () => new Promise<void>(resolve => {
-                requestAnimationFrame(() => setTimeout(resolve, 0));
-            });
+            const yieldToMain = createBudgetedYield(latestStateRef.current.isMobileDevice);
             await AssetPreloader.warmupAsync('SECTOR', yieldToMain, nextSector);
 
             setTeleportTarget(null);
@@ -769,9 +792,7 @@ const App: React.FC = () => {
         const { gameState: currentGameState } = latestStateRef.current;
         const sectorIndex = currentGameState.currentSector;
 
-        const yieldToMain = () => new Promise<void>(resolve => {
-            requestAnimationFrame(() => setTimeout(resolve, 0));
-        });
+        const yieldToMain = createBudgetedYield(latestStateRef.current.isMobileDevice);
 
         await triggerLoadingTransition('SECTOR', async () => {
             await AssetPreloader.warmupAsync('SECTOR', yieldToMain, sectorIndex);
@@ -1099,6 +1120,13 @@ const App: React.FC = () => {
                             isMobileDevice={isMobileDevice}
                         />
                     </div>
+
+                    {gameState.screen === GameScreen.CAMP && activeOverlay === OverlayType.MODEL_VIEWER && (
+                        <ScreenModelViewer
+                            onClose={handleOverlayClose}
+                            isMobileDevice={isMobileDevice}
+                        />
+                    )}
 
                     <div className={activeOverlay === OverlayType.ADVENTURE_LOG ? "" : "hidden"}>
                         <ScreenAdventureLog

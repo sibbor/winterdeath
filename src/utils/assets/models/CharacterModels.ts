@@ -3,6 +3,7 @@ import { GEOMETRY } from '../geometry';
 import { PLAYER_CHARACTER, FLASHLIGHT, FamilyMemberID } from '../../../content/constants';
 import { HoldableID, ToolID, WeaponID } from '../../../entities/player/CombatTypes';
 import { WeaponHoldStyle, WeaponModels } from './WeaponModels';
+import { HairShader } from '../HairShader';
 
 export interface CharacterRig {
     hips: THREE.Group;
@@ -71,78 +72,687 @@ const getLaserAssets = () => {
     return cachedLaserAssets;
 };
 
+// --- SCULPTED LOW-POLY GEOMETRY HELPERS (Created once, Zero-GC reuse) ---
+
+type HeadVariant = 'robert' | 'esmeralda' | 'loke' | 'nathalie' | 'jordan';
+
+/**
+ * Builds a clean, symmetrical sculpted faceted low-poly human head tailored per character
+ * (matching docs/*.jpeg turnaround silhouettes).
+ * Facial features (eyes, brows, nose, lips, mustache) are built as real 3D geometry!
+ */
+function createSculptedHeadGeometry(variant: HeadVariant): THREE.BufferGeometry {
+    const isChild = variant === 'jordan';
+    const r = isChild ? 0.335 : 0.274;
+    const geo = new THREE.SphereGeometry(r, 14, 11);
+    const pos = geo.attributes.position;
+    const uvs = new Float32Array(pos.count * 2);
+
+    const xScale =
+        variant === 'jordan' ? 0.98 :
+        variant === 'robert' ? 0.91 :
+        variant === 'loke' ? 0.88 :
+        variant === 'esmeralda' ? 0.85 : 0.87;
+    const yScale = isChild ? 1.02 : 1.12;
+    const jawTaperX =
+        variant === 'jordan' ? 0.16 :
+        variant === 'robert' ? 0.22 :
+        variant === 'loke' ? 0.32 :
+        variant === 'esmeralda' ? 0.42 : 0.36;
+
+    for (let i = 0; i < pos.count; i++) {
+        let x = pos.getX(i);
+        let y = pos.getY(i);
+        let z = pos.getZ(i);
+
+        const ny = y / r; // -1 (chin) .. +1 (crown)
+        const nx = x / r; // -1 .. +1
+        const nz = z / r; // -1 (back) .. +1 (face)
+
+        y *= yScale;
+        x *= xScale;
+
+        // Taper jaw & chin cleanly below eye line (ny < -0.1)
+        if (ny < -0.1) {
+            const jawT = Math.min(1, (-0.1 - ny) / 0.9);
+            x *= (1.0 - jawT * jawTaperX);
+            if (nz < 0) z *= (1.0 - jawT * 0.34);
+            else z *= (1.0 - jawT * (isChild ? 0.12 : 0.16));
+
+            // Strong square masculine jaw corners on Robert
+            if (variant === 'robert' && ny < -0.25 && ny > -0.68 && Math.abs(nx) > 0.45 && nz > -0.15) {
+                x *= 1.07;
+            }
+            // Defined chin projection on adults
+            if (!isChild && nz > 0.25 && ny < -0.58) {
+                z += (variant === 'robert' ? 0.030 : 0.022) * jawT;
+            }
+        }
+
+        // Subtle sculpted brow ridge (ny ~ 0.18..0.38, front)
+        if (nz > 0.55 && ny > 0.18 && ny < 0.38 && Math.abs(nx) < 0.68) {
+            const browW = Math.sin(((ny - 0.18) / 0.20) * Math.PI);
+            z += browW * (variant === 'robert' || variant === 'loke' ? 0.015 : 0.008);
+        }
+
+        // Soft cheek fullness on Jordan & Nathalie
+        if ((isChild || variant === 'nathalie') && nz > 0.35 && ny > -0.45 && ny < 0.0 && Math.abs(nx) > 0.25 && Math.abs(nx) < 0.78) {
+            z += isChild ? 0.016 : 0.009;
+        }
+
+        // Fuller back-of-head cranium
+        if (nz < -0.2 && ny > -0.15) {
+            z *= 1.05;
+        }
+
+        pos.setXYZ(i, x, y, z);
+
+        // Front-centered spherical UV: u = 0.5 at (x=0, z>0), v = 0..1 bottom..top
+        const angle = Math.atan2(x, z);
+        const u = 0.5 + angle / (Math.PI * 2);
+        const v = Math.max(0.01, Math.min(0.99, 0.5 + ny * 0.5));
+        uvs[i * 2] = u;
+        uvs[i * 2 + 1] = v;
+    }
+
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geo.computeVertexNormals();
+    return geo;
+}
+
+/**
+ * Builds a clean faceted low-poly 3D nose (tapered bridge + tip).
+ */
+function createSculptedNoseGeometry(isChild: boolean): THREE.BufferGeometry {
+    const w = isChild ? 0.042 : 0.044;
+    const h = isChild ? 0.068 : 0.095;
+    const d = isChild ? 0.042 : 0.056;
+    const geo = new THREE.BoxGeometry(w, h, d, 2, 2, 1);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+        let x = pos.getX(i);
+        let y = pos.getY(i);
+        let z = pos.getZ(i);
+        const ty = (y + h * 0.5) / h; // 0 = bottom, 1 = top bridge
+        // Narrower at top bridge, slightly wider at nostrils/tip
+        x *= (1.15 - ty * 0.52);
+        // Project tip forward at bottom-front, taper into brow at top
+        if (z > 0) {
+            z *= (1.25 - ty * 0.75);
+        }
+        pos.setXYZ(i, x, y, z);
+    }
+    geo.computeVertexNormals();
+    return geo;
+}
+
+/**
+ * Builds a single seamless sculpted long-hair mesh that:
+ * 1) Covers the entire top & back of the skull smoothly (zero flat cylinder caps or bald spots),
+ * 2) Curves naturally over the rounded head shape and parts cleanly around the face/temples,
+ * 3) Drapes downward in soft wavy locks past the shoulders with uv.y = 1 at crown -> 0 at tips
+ *    so HairShader pins the crown calmly and flows naturally at the lower lengths.
+ */
+function createLongDrapedHairGeometry(): THREE.BufferGeometry {
+    const radialSegs = 36;
+    const heightSegs = 20;
+
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+
+    // Generous volumetric clearance over Esmeralda's skull (r=0.274 + brow=0.282) so skull NEVER pokes through!
+    const rx = 0.276;
+    const ry = 0.348;
+    const rzFront = 0.304;
+    const rzBack = 0.322;
+    const drapeLen = 0.54;
+    const skullCutoff = 0.44;
+
+    for (let iy = 0; iy <= heightSegs; iy++) {
+        const t = iy / heightSegs; // 0 = top center of crown, 1 = bottom curl tips
+
+        for (let ix = 0; ix <= radialSegs; ix++) {
+            const u = ix / radialSegs;
+            // Base azimuth: 0 = +Z (front center), +/-PI = -Z (back center)
+            let theta = (u - 0.5) * Math.PI * 2;
+            const absTheta = Math.abs(theta);
+            const signTheta = theta >= 0 ? 1 : -1;
+
+            // Natural forehead hairline: solid full crown down to t=0.26, then parts cleanly around face/temples!
+            const partT = Math.max(0, Math.min(1, (t - 0.24) / 0.24));
+            const smoothPart = partT * partT * (3 - 2 * partT);
+            const minFaceAngle = 0.84 * smoothPart;
+            if (absTheta < Math.PI && minFaceAngle > 0.001) {
+                const remapped = minFaceAngle + (absTheta / Math.PI) * (Math.PI - minFaceAngle);
+                theta = signTheta * remapped;
+            }
+
+            const sinT = Math.sin(theta);
+            const cosT = Math.cos(theta);
+            const rz = cosT >= 0 ? rzFront : rzBack;
+
+            let x = 0;
+            let y = 0;
+            let z = 0;
+            let shaderV = 1.0; // 1.0 = 100% pinned (ZERO motion on crown!)
+
+            if (t <= skullCutoff) {
+                // Upper skull dome: curves smoothly from crown apex (phi=0) down to ear/temple equator
+                const skullT = t / skullCutoff;
+                const phi = skullT * Math.PI * 0.50;
+                const sinP = Math.sin(phi);
+                const cosP = Math.cos(phi);
+
+                // Subtle sculpted wave ridges starting gently near temples
+                const templeRidge = Math.sin(theta * 9.0) * 0.008 * skullT * skullT;
+                const partDip = (1.0 - Math.min(1, absTheta / 0.40)) * 0.008 * Math.sin(skullT * Math.PI);
+                x = sinP * sinT * (rx + templeRidge);
+                y = cosP * ry - partDip;
+                z = sinP * cosT * (rz + templeRidge);
+                // Keep crown 100% locked to the skull (ZERO shader sway on top of head!)
+                shaderV = 1.0;
+            } else {
+                // Hanging wavy & curly locks below the skull equator!
+                const hangT = (t - skullCutoff) / (1.0 - skullCutoff); // 0 = ear level, 1 = bottom tips
+                const eqPhi = Math.PI * 0.50;
+                const sinEq = Math.sin(eqPhi);
+                const cosEq = Math.cos(eqPhi);
+
+                // Distinct sculpted 3D wavy/curly lock ridges + S-curve spiral bounce!
+                const lockId = Math.floor(((theta + Math.PI) / (Math.PI * 2)) * 11.0);
+                const lockPhase = lockId * 1.35;
+                const lockRidge = Math.abs(Math.sin(theta * 5.5)) * 0.036 * Math.sin(hangT * Math.PI * 0.85);
+                const curlWaveX = Math.sin(hangT * Math.PI * 3.2 + lockPhase) * 0.044 * hangT;
+                const curlWaveZ = Math.cos(hangT * Math.PI * 3.2 + lockPhase) * 0.036 * hangT;
+
+                // Scalloped natural lock lengths
+                const lockLenMod = 0.86 + 0.16 * Math.sin(theta * 5.5) + 0.08 * Math.cos(theta * 11.0);
+                // Soft outward fullness so curls frame shoulders & never clip into neck/chin
+                const flare = 1.04 + hangT * 0.22;
+
+                const radX = (sinEq * rx * flare) + lockRidge;
+                const radZ = (sinEq * rz * flare) + lockRidge;
+
+                x = sinT * radX + curlWaveX;
+                y = (cosEq * ry) - (hangT * drapeLen * lockLenMod);
+                z = cosT * radZ - hangT * 0.028 + curlWaveZ;
+                // Only hanging lengths flex in HairShader (0 at ears -> 1 at bottom tips!)
+                shaderV = 1.0 - hangT;
+            }
+
+            positions.push(x, y, z);
+            uvs.push(u * 4.0, shaderV);
+        }
+    }
+
+    const rowStride = radialSegs + 1;
+    const frontPartCol = (radialSegs / 2) - 1;
+    for (let iy = 0; iy < heightSegs; iy++) {
+        for (let ix = 0; ix < radialSegs; ix++) {
+            // Leave the center-part face opening cleanly open below the forehead hairline
+            if (ix === frontPartCol && iy >= 5) continue;
+            const a = iy * rowStride + ix;
+            const b = a + 1;
+            const c = (iy + 1) * rowStride + ix;
+            const d = c + 1;
+            indices.push(a, c, b);
+            indices.push(b, c, d);
+        }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+}
+
+/**
+ * Builds a true 3D helical corkscrew curl ("korkskruvslock") that starts WIDE & VOLUMINOUS
+ * at the crown/root (y=0, uv.y=1 pinned) to cover the head richly, and tapers smoothly narrower
+ * down to a crisp springy ringlet tip (y=-length, uv.y=0 flowing).
+ */
+function createCorkscrewCurlGeometry(length = 0.56, helixRadius = 0.064, tubeRadius = 0.042, turns = 3.5): THREE.BufferGeometry {
+    const tubularSegs = 28;
+    const radialSegs = 6;
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i <= 20; i++) {
+        const t = i / 20;
+        const angle = t * turns * Math.PI * 2;
+        // Wide & lush near the crown (t ~ 0.05..0.3), then gracefully tapering narrower toward the bottom tip!
+        const rootBlend = Math.min(1.0, 0.45 + t * 5.0);
+        const downTaper = 1.0 - t * 0.56;
+        const r = helixRadius * rootBlend * downTaper;
+        pts.push(new THREE.Vector3(Math.cos(angle) * r, -t * length, Math.sin(angle) * r));
+    }
+    const curve = new THREE.CatmullRomCurve3(pts);
+    const geo = new THREE.TubeGeometry(curve, tubularSegs, tubeRadius, radialSegs, false);
+
+    // Thick, lush volume at the top/crown -> smoothly tapered ringlet tips at the bottom!
+    const pos = geo.attributes.position;
+    const uv = geo.attributes.uv;
+    const ringSize = radialSegs + 1;
+    for (let i = 0; i <= tubularSegs; i++) {
+        const t = i / tubularSegs;
+        const center = curve.getPointAt(t);
+        const taper = 1.08 - t * 0.72; // 1.08x wide at top -> 0.36x sleek tip at bottom
+        for (let j = 0; j < ringSize; j++) {
+            const idx = i * ringSize + j;
+            const px = center.x + (pos.getX(idx) - center.x) * taper;
+            const py = center.y + (pos.getY(idx) - center.y) * taper;
+            const pz = center.z + (pos.getZ(idx) - center.z) * taper;
+            pos.setXYZ(idx, px, py, pz);
+            uv.setXY(idx, j / radialSegs, 1.0 - t);
+        }
+    }
+    geo.computeVertexNormals();
+    return geo;
+}
+
+/**
+ * Builds an anatomical elliptical tapered torso with front-centered UVs for painted parka/puffer textures.
+ */
+function createTorsoGeometry(topRx: number, topRz: number, botRx: number, botRz: number, height: number): THREE.BufferGeometry {
+    const geo = new THREE.CylinderGeometry(1, 1, height, 12, 3);
+    const pos = geo.attributes.position;
+    const uvs = new Float32Array(pos.count * 2);
+    const halfH = height * 0.5;
+    for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const z = pos.getZ(i);
+        const t = (y + halfH) / height; // 0 = bottom, 1 = top
+        const rx = botRx + (topRx - botRx) * t;
+        const rz = botRz + (topRz - botRz) * t;
+        const chestBoost = (z > 0 && t > 0.45 && t < 0.88) ? 1.08 : 1.0;
+        const fx = x * rx;
+        const fz = z * rz * chestBoost;
+        pos.setXYZ(i, fx, y, fz);
+
+        const angle = Math.atan2(fx, fz);
+        uvs[i * 2] = 0.5 + angle / (Math.PI * 2);
+        uvs[i * 2 + 1] = t;
+    }
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geo.computeVertexNormals();
+    return geo;
+}
+
+/**
+ * Builds a clean low-poly hand (palm + tapered fingers + angled thumb) matching Tripo3D silhouette.
+ */
+function createSculptedHandGeometry(isMitten: boolean): THREE.BufferGeometry {
+    const geo = new THREE.BoxGeometry(isMitten ? 0.13 : 0.105, isMitten ? 0.16 : 0.17, isMitten ? 0.085 : 0.065, 2, 2, 1);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+        let x = pos.getX(i);
+        let y = pos.getY(i);
+        let z = pos.getZ(i);
+        // Taper fingertips slightly downward (-Y)
+        if (y < -0.02) {
+            x *= 0.84;
+            z *= 0.78;
+        }
+        // Subtle inward palm curl (+Z)
+        if (y < 0) z += 0.015;
+        pos.setXYZ(i, x, y, z);
+    }
+    geo.computeVertexNormals();
+    return geo;
+}
+
+/**
+ * Cached procedural CanvasTextures for crisp low-poly details
+ * (512x512 painted faces, 512x512 winter outerwear + snow flecks, name patches, knit beanie, camo bandana)
+ */
+const textureCache = new Map<string, THREE.CanvasTexture>();
+
+function hexToRgbStr(hex: number, mult = 1.0): string {
+    const r = Math.min(255, Math.max(0, Math.round(((hex >> 16) & 255) * mult)));
+    const g = Math.min(255, Math.max(0, Math.round(((hex >> 8) & 255) * mult)));
+    const b = Math.min(255, Math.max(0, Math.round((hex & 255) * mult)));
+    return `rgb(${r},${g},${b})`;
+}
+
+/**
+ * Generates a clean skin & hairline texture for the sculpted head mesh.
+ * All facial features (eyes, eyebrows, nose, lips, mustache) are real 3D geometry —
+ * NO stretched photo projections!
+ * For Loke ('buzz'), paints his clean buzzcut fade flush onto the skull (zero floating eggshell!).
+ */
+function getHeadSkinTexture(style: CharacterStyle): THREE.CanvasTexture | null {
+    if (typeof document === 'undefined') return null;
+    const key = `head_skin_v3_${style.id}`;
+    const existing = textureCache.get(key);
+    if (existing) return existing;
+
+    const W = 256;
+    const H = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    // 1. Clean base skin tone
+    ctx.fillStyle = hexToRgbStr(style.skin, 1.0);
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle soft cheek warmth & chin shading
+    const cx = W * 0.5;
+    if (style.isChild) {
+        for (const side of [-1, 1]) {
+            const cg = ctx.createRadialGradient(cx + side * 24, H * 0.56, 2, cx + side * 24, H * 0.56, 16);
+            cg.addColorStop(0, 'rgba(225,115,105,0.26)');
+            cg.addColorStop(1, 'rgba(225,115,105,0)');
+            ctx.fillStyle = cg;
+            ctx.beginPath();
+            ctx.arc(cx + side * 24, H * 0.56, 16, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+
+    // 2. Loke's flush buzzcut fade directly on the skull (matches Loke.jpeg — zero eggshell!)
+    if (style.hairStyle === 'buzz') {
+        // Tapered fade gradient along sides & back
+        const fadeGrad = ctx.createLinearGradient(0, H * 0.24, 0, H * 0.56);
+        fadeGrad.addColorStop(0.0, hexToRgbStr(style.hair, 1.0));
+        fadeGrad.addColorStop(0.55, hexToRgbStr(style.hair, 0.85));
+        fadeGrad.addColorStop(1.0, hexToRgbStr(style.skin, 1.0));
+
+        // Full back & sides faded buzz
+        ctx.fillStyle = fadeGrad;
+        ctx.fillRect(0, H * 0.24, W * 0.34, H * 0.38);
+        ctx.fillRect(W * 0.66, H * 0.24, W * 0.34, H * 0.38);
+
+        // Crisp dark crown + clean squared-off hairline across forehead
+        ctx.fillStyle = hexToRgbStr(style.hair, 1.0);
+        ctx.beginPath();
+        ctx.moveTo(0, H * 0.36);
+        ctx.lineTo(W * 0.35, H * 0.35);
+        ctx.lineTo(W * 0.39, H * 0.25);
+        ctx.lineTo(W * 0.61, H * 0.25);
+        ctx.lineTo(W * 0.65, H * 0.35);
+        ctx.lineTo(W, H * 0.36);
+        ctx.lineTo(W, 0);
+        ctx.lineTo(0, 0);
+        ctx.closePath();
+        ctx.fill();
+    }
+
+    // 3. Subtle beard stubble tint on Robert's jaw/chin
+    if (style.hasStubble) {
+        const stubGrad = ctx.createLinearGradient(0, H * 0.58, 0, H * 0.90);
+        stubGrad.addColorStop(0, 'rgba(92,66,44,0)');
+        stubGrad.addColorStop(0.4, 'rgba(92,66,44,0.18)');
+        stubGrad.addColorStop(1, 'rgba(78,54,36,0.22)');
+        ctx.fillStyle = stubGrad;
+        ctx.beginPath();
+        ctx.ellipse(cx, H * 0.72, 38, 30, 0, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    textureCache.set(key, tex);
+    return tex;
+}
+
+/**
+ * Generates a clean faceted winter outerwear texture (parka seams, quilted puffer baffles,
+ * subtle fabric weave — NO raw photo smear!).
+ */
+function getJacketTexture(style: CharacterStyle): THREE.CanvasTexture | null {
+    if (typeof document === 'undefined') return null;
+    const key = `jacket_v3_${style.id}`;
+    const existing = textureCache.get(key);
+    if (existing) return existing;
+
+    const W = 256;
+    const H = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    // Base jacket color
+    ctx.fillStyle = hexToRgbStr(style.jacket, 1.0);
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle matte fabric grain
+    for (let y = 0; y < H; y += 6) {
+        ctx.fillStyle = y % 12 === 0 ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.025)';
+        ctx.fillRect(0, y, W, 2);
+    }
+
+    // Horizontal quilted puffer seams for Nathalie & Jordan
+    if (style.hasPufferBands) {
+        for (let row = 1; row <= 5; row++) {
+            const sy = (H / 6) * row;
+            ctx.fillStyle = 'rgba(0,0,0,0.30)';
+            ctx.fillRect(0, sy - 2, W, 3);
+            ctx.fillStyle = 'rgba(255,255,255,0.06)';
+            ctx.fillRect(0, sy + 1, W, 2);
+        }
+    }
+
+    // Parka vertical storm-flap & panel seams for Robert & Esmeralda
+    if (style.hasParkaSkirt) {
+        const cx = W * 0.5;
+        ctx.fillStyle = hexToRgbStr(style.jacketAccent, 0.90);
+        ctx.fillRect(cx - 7, 0, 14, H);
+        ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(cx - 7, 0, 14, H);
+        ctx.fillStyle = 'rgba(0,0,0,0.18)';
+        ctx.fillRect(0, H * 0.58, W, 2);
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    textureCache.set(key, tex);
+    return tex;
+}
+
+function getNamePatchTexture(label: string, bgHex: string, textHex: string): THREE.CanvasTexture | null {
+    if (typeof document === 'undefined') return null;
+    const key = `patch_${label}_${bgHex}_${textHex}`;
+    const existing = textureCache.get(key);
+    if (existing) return existing;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 44;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.fillStyle = bgHex;
+    ctx.fillRect(0, 0, 128, 44);
+    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(2, 2, 124, 40);
+
+    ctx.fillStyle = textHex;
+    ctx.font = 'bold 20px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, 64, 23);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    textureCache.set(key, tex);
+    return tex;
+}
+
+function getRibbedKnitTexture(baseHex: string, stripeHex: string): THREE.CanvasTexture | null {
+    if (typeof document === 'undefined') return null;
+    const key = `knit_${baseHex}_${stripeHex}`;
+    const existing = textureCache.get(key);
+    if (existing) return existing;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.fillStyle = baseHex;
+    ctx.fillRect(0, 0, 64, 64);
+    ctx.fillStyle = stripeHex;
+    for (let x = 0; x < 64; x += 8) {
+        ctx.fillRect(x, 0, 4, 64);
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(3, 1);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    textureCache.set(key, tex);
+    return tex;
+}
+
+function getCamoBandanaTexture(): THREE.CanvasTexture | null {
+    if (typeof document === 'undefined') return null;
+    const key = 'camo_bandana';
+    const existing = textureCache.get(key);
+    if (existing) return existing;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.fillStyle = '#4a524c';
+    ctx.fillRect(0, 0, 64, 64);
+    const patches = [
+        { c: '#2f3632', x: 4, y: 8, w: 18, h: 12 },
+        { c: '#656e67', x: 26, y: 4, w: 20, h: 14 },
+        { c: '#383f3b', x: 42, y: 24, w: 18, h: 16 },
+        { c: '#6c756d', x: 8, y: 30, w: 22, h: 14 },
+        { c: '#292e2b', x: 22, y: 46, w: 24, h: 14 },
+        { c: '#5c645e', x: 48, y: 46, w: 14, h: 14 },
+    ];
+    for (const p of patches) {
+        ctx.fillStyle = p.c;
+        ctx.fillRect(p.x, p.y, p.w, p.h);
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(2, 2);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    textureCache.set(key, tex);
+    return tex;
+}
+
 // --- SHARED LOW-POLY GEOMETRIES FOR ARTICULATED CHARACTERS (Zero-GC reuse) ---
 const CHAR_GEO = {
-    // Head & facial features (faceted low-poly matching docs/*.png)
-    head: new THREE.IcosahedronGeometry(0.28, 1),
-    headChild: new THREE.IcosahedronGeometry(0.35, 1),
-    jaw: new THREE.CylinderGeometry(0.17, 0.12, 0.14, 6),
-    neck: new THREE.CylinderGeometry(0.11, 0.125, 0.16, 7),
-    eye: new THREE.SphereGeometry(0.036, 6, 6),
-    iris: new THREE.SphereGeometry(0.022, 6, 6),
-    pupil: new THREE.SphereGeometry(0.013, 6, 6),
-    brow: new THREE.BoxGeometry(0.088, 0.024, 0.028),
-    nose: new THREE.ConeGeometry(0.036, 0.085, 4),
-    mouth: new THREE.BoxGeometry(0.095, 0.026, 0.028),
-    mustache: new THREE.BoxGeometry(0.135, 0.042, 0.042),
-    ear: new THREE.DodecahedronGeometry(0.045, 0),
+    // Per-character sculpted faceted low-poly heads (matching docs/*.jpeg silhouettes!)
+    headRobert: createSculptedHeadGeometry('robert'),
+    headEsmeralda: createSculptedHeadGeometry('esmeralda'),
+    headLoke: createSculptedHeadGeometry('loke'),
+    headNathalie: createSculptedHeadGeometry('nathalie'),
+    headJordan: createSculptedHeadGeometry('jordan'),
+    neck: new THREE.CylinderGeometry(0.105, 0.12, 0.17, 8),
+    ear: new THREE.DodecahedronGeometry(0.042, 0),
+    earringHoop: new THREE.TorusGeometry(0.018, 0.005, 5, 10),
 
-    // Torso & winter outerwear
-    pelvis: new THREE.CylinderGeometry(0.29, 0.27, 0.22, 8),
-    torso: new THREE.CylinderGeometry(0.36, 0.30, 0.80, 8),
-    parkaSkirt: new THREE.CylinderGeometry(0.33, 0.39, 0.42, 8),
-    pufferBand: new THREE.CylinderGeometry(0.37, 0.37, 0.15, 8),
-    collar: new THREE.CylinderGeometry(0.21, 0.25, 0.16, 8),
-    highCollar: new THREE.CylinderGeometry(0.24, 0.27, 0.22, 8),
-    hood: new THREE.DodecahedronGeometry(0.26, 0),
-    shirtV: new THREE.BoxGeometry(0.20, 0.64, 0.06),
-    ribbedHem: new THREE.CylinderGeometry(0.31, 0.30, 0.10, 8),
+    // Real 3D sculpted facial features (eyes, brows, nose, lips, mustache!)
+    eyeSclera: new THREE.SphereGeometry(0.036, 8, 6),
+    eyeIris: new THREE.SphereGeometry(0.024, 8, 6),
+    eyePupil: new THREE.SphereGeometry(0.013, 6, 5),
+    eyeGlint: new THREE.SphereGeometry(0.006, 5, 4),
+    eyeLid: new THREE.BoxGeometry(0.078, 0.015, 0.022),
+    eyebrow: new THREE.BoxGeometry(0.086, 0.022, 0.024),
+    noseAdult: createSculptedNoseGeometry(false),
+    noseChild: createSculptedNoseGeometry(true),
+    lipUpper: new THREE.BoxGeometry(0.082, 0.016, 0.022),
+    lipLower: new THREE.BoxGeometry(0.072, 0.018, 0.022),
+    mustacheWing: new THREE.DodecahedronGeometry(0.044, 0),
+    mustacheCenter: new THREE.BoxGeometry(0.048, 0.036, 0.038),
 
-    // Limbs (pivoted from top joints — with shoulder/elbow caps for organic silhouette)
-    shoulderCap: new THREE.DodecahedronGeometry(0.148, 0),
-    elbowCap: new THREE.DodecahedronGeometry(0.105, 0),
-    upperArm: new THREE.CylinderGeometry(0.125, 0.105, 0.40, 8),
-    forearm: new THREE.CylinderGeometry(0.102, 0.085, 0.38, 8),
-    iceForearm: new THREE.CylinderGeometry(0.112, 0.092, 0.40, 6),
-    hand: new THREE.DodecahedronGeometry(0.082, 0),
-    mitten: new THREE.DodecahedronGeometry(0.095, 0),
-    cuff: new THREE.CylinderGeometry(0.098, 0.098, 0.075, 7),
-    ring: new THREE.TorusGeometry(0.022, 0.008, 4, 6),
+    // Anatomical elliptical torso & winter outerwear
+    pelvis: createTorsoGeometry(0.28, 0.21, 0.26, 0.19, 0.22),
+    torsoAdult: createTorsoGeometry(0.35, 0.23, 0.28, 0.20, 0.80),
+    torsoSlim: createTorsoGeometry(0.31, 0.21, 0.25, 0.18, 0.78),
+    torsoChild: createTorsoGeometry(0.32, 0.24, 0.30, 0.23, 0.76),
+    parkaSkirt: createTorsoGeometry(0.29, 0.21, 0.35, 0.26, 0.40),
+    pufferBand: createTorsoGeometry(0.35, 0.25, 0.35, 0.25, 0.155),
+    pufferBandSlim: createTorsoGeometry(0.32, 0.23, 0.32, 0.23, 0.145),
+    collar: new THREE.CylinderGeometry(0.16, 0.19, 0.14, 8),
+    highCollar: new THREE.CylinderGeometry(0.21, 0.24, 0.21, 9, 1, true, Math.PI * 0.22, Math.PI * 1.56),
+    hoodRim: new THREE.TorusGeometry(0.21, 0.065, 6, 10, Math.PI * 1.45),
+    hoodBack: new THREE.DodecahedronGeometry(0.21, 0),
+    shirtFront: new THREE.BoxGeometry(0.17, 0.68, 0.05),
+    zipperTrim: new THREE.BoxGeometry(0.024, 0.74, 0.03),
+    placket: new THREE.BoxGeometry(0.055, 1.08, 0.025),
+    ribbedHem: createTorsoGeometry(0.29, 0.21, 0.28, 0.20, 0.10),
 
-    thigh: new THREE.CylinderGeometry(0.145, 0.12, 0.58, 7),
-    shin: new THREE.CylinderGeometry(0.118, 0.10, 0.50, 7),
-    boot: new THREE.BoxGeometry(0.20, 0.22, 0.33),
-    bootCuff: new THREE.CylinderGeometry(0.115, 0.115, 0.09, 7),
-    bootSole: new THREE.BoxGeometry(0.22, 0.06, 0.36),
+    // Limbs (clean anatomical taper with sculpted hands + thumbs)
+    shoulderCap: new THREE.DodecahedronGeometry(0.128, 0),
+    elbowCap: new THREE.DodecahedronGeometry(0.092, 0),
+    upperArm: new THREE.CylinderGeometry(0.112, 0.095, 0.40, 8),
+    forearm: new THREE.CylinderGeometry(0.094, 0.078, 0.38, 8),
+    iceForearm: new THREE.CylinderGeometry(0.112, 0.090, 0.40, 6),
+    hand: createSculptedHandGeometry(false),
+    mitten: createSculptedHandGeometry(true),
+    thumb: new THREE.BoxGeometry(0.034, 0.075, 0.034),
+    cuff: new THREE.CylinderGeometry(0.090, 0.090, 0.07, 8),
+    ring: new THREE.TorusGeometry(0.020, 0.007, 4, 6),
 
-    // Accessories & clothes details
-    backpack: new THREE.BoxGeometry(0.46, 0.58, 0.24),
-    strap: new THREE.BoxGeometry(0.08, 0.64, 0.055),
-    pocket: new THREE.BoxGeometry(0.17, 0.19, 0.055),
-    tag: new THREE.BoxGeometry(0.16, 0.06, 0.025),
-    fannyPack: new THREE.BoxGeometry(0.34, 0.14, 0.15),
-    fannyBelt: new THREE.CylinderGeometry(0.32, 0.32, 0.06, 8),
-    zipper: new THREE.BoxGeometry(0.036, 0.78, 0.04),
+    thigh: new THREE.CylinderGeometry(0.138, 0.112, 0.58, 8),
+    thighSlim: new THREE.CylinderGeometry(0.122, 0.098, 0.58, 8),
+    shin: new THREE.CylinderGeometry(0.110, 0.092, 0.50, 8),
+    shinSlim: new THREE.CylinderGeometry(0.096, 0.080, 0.50, 8),
+    // Sculpted footwear (anatomical ankle shaft, vamp, rounded toe cap, sole, heel & laces — NO boxy bricks!)
+    bootShaft: new THREE.CylinderGeometry(0.088, 0.096, 0.15, 8),
+    bootVamp: new THREE.BoxGeometry(0.155, 0.105, 0.19),
+    bootToe: new THREE.SphereGeometry(0.078, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.55),
+    bootCuff: new THREE.CylinderGeometry(0.102, 0.102, 0.075, 8),
+    bootSole: new THREE.BoxGeometry(0.172, 0.044, 0.295),
+    bootHeel: new THREE.BoxGeometry(0.165, 0.052, 0.11),
+    bootLace: new THREE.BoxGeometry(0.088, 0.014, 0.016),
+    sneakerMidsole: new THREE.BoxGeometry(0.170, 0.050, 0.295),
+    sneakerToe: new THREE.SphereGeometry(0.076, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.52),
 
-    // Hair & Headwear
-    beanie: new THREE.SphereGeometry(0.305, 10, 7, 0, Math.PI * 2, 0, Math.PI * 0.64),
-    beanieRim: new THREE.TorusGeometry(0.285, 0.048, 6, 12),
-    pomPom: new THREE.DodecahedronGeometry(0.09, 0),
-    hairCap: new THREE.SphereGeometry(0.295, 9, 6, 0, Math.PI * 2, 0, Math.PI * 0.58),
-    hairTuft: new THREE.DodecahedronGeometry(0.11, 0),
-    hairCurl: new THREE.DodecahedronGeometry(0.10, 0),
-    hairStrand: new THREE.ConeGeometry(0.065, 0.24, 5),
-    hairLongBack: new THREE.BoxGeometry(0.48, 0.66, 0.14),
-    hairLongSide: new THREE.BoxGeometry(0.11, 0.56, 0.16),
-    bandanaKnot: new THREE.ConeGeometry(0.07, 0.22, 5),
-    iceShard: new THREE.ConeGeometry(0.045, 0.16, 4),
+    // Accessories (hugging body cleanly)
+    backpack: new THREE.BoxGeometry(0.42, 0.56, 0.21),
+    backpackTop: new THREE.BoxGeometry(0.38, 0.12, 0.18),
+    strapFront: new THREE.BoxGeometry(0.068, 0.56, 0.028),
+    strapTop: new THREE.BoxGeometry(0.068, 0.028, 0.28),
+    pocket: new THREE.BoxGeometry(0.16, 0.18, 0.042),
+    pocketFlap: new THREE.BoxGeometry(0.17, 0.055, 0.052),
+    tag: new THREE.BoxGeometry(0.17, 0.062, 0.018),
+    fannyPack: new THREE.BoxGeometry(0.30, 0.13, 0.12),
+    fannyBelt: createTorsoGeometry(0.28, 0.21, 0.28, 0.21, 0.055),
+
+    // Hair & Headwear (sculpted per character to match docs/*.jpeg!)
+    hairCap: new THREE.SphereGeometry(0.284, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.44),
+    hairBack: new THREE.SphereGeometry(0.282, 12, 7, Math.PI * 1.05, Math.PI * 0.90, Math.PI * 0.25, Math.PI * 0.54),
+    hairCurl: new THREE.DodecahedronGeometry(0.068, 0),
+    hairCorkscrewL: createCorkscrewCurlGeometry(0.66, 0.066, 0.042, 4.0),
+    hairCorkscrewM: createCorkscrewCurlGeometry(0.54, 0.060, 0.040, 3.5),
+    hairCorkscrewTop: createCorkscrewCurlGeometry(0.28, 0.068, 0.046, 2.2),
+    hairPixieTuft: new THREE.DodecahedronGeometry(0.088, 0),
+    hairBangTuft: new THREE.ConeGeometry(0.046, 0.12, 5),
+    beanieCrown: new THREE.SphereGeometry(0.300, 12, 7, 0, Math.PI * 2, 0, Math.PI * 0.52),
+    beanieCuff: new THREE.CylinderGeometry(0.294, 0.302, 0.115, 12),
+    pomPom: new THREE.DodecahedronGeometry(0.086, 0),
+    iceShard: new THREE.ConeGeometry(0.042, 0.15, 4),
 };
 
-function makeMat(color: number, roughness = 0.72, metalness = 0.05): THREE.MeshStandardMaterial {
+function makeMat(color: number, roughness = 0.72, metalness = 0.05, map?: THREE.Texture | null): THREE.MeshStandardMaterial {
     return new THREE.MeshStandardMaterial({
         color,
         roughness,
         metalness,
+        map: map || null,
         flatShading: true
     });
 }
@@ -173,6 +783,9 @@ function addPart(
 
 interface CharacterStyle {
     id: FamilyMemberID | 'generic';
+    patchLabel: string;
+    patchBg: string;
+    patchText: string;
     skin: number;
     hair: number;
     eyeColor: number;
@@ -185,130 +798,166 @@ interface CharacterStyle {
     bootCuff?: number;
     gloves: number;
     gloveCuff?: number;
+    isSlim?: boolean;
+    hasSneakers?: boolean;
     hasBackpack?: boolean;
     backpackColor?: number;
+    hasHoodCollar?: boolean;
     hasParkaSkirt?: boolean;
     hasPufferBands?: boolean;
     hasOpenJacket?: boolean;
     hasHighCollar?: boolean;
     hasFannyPack?: boolean;
-    hasZipper?: boolean;
+    hasZipperTrim?: boolean;
     hasBeanie?: boolean;
     beanieColor?: number;
+    beanieStripeHex?: string;
+    beanieBaseHex?: string;
     hasPomPom?: boolean;
     hasBandana?: boolean;
-    bandanaColor?: number;
-    hairStyle: 'messy' | 'buzz' | 'curly' | 'long' | 'bangs';
+    hairStyle: 'curly_top' | 'buzz' | 'wavy_long' | 'pixie' | 'bangs';
+    headVariant: HeadVariant;
     hasMustache?: boolean;
+    mustacheColor?: number;
     hasStubble?: boolean;
-    hasRedLips?: boolean;
+    hasEarrings?: boolean;
+    lipColor?: number;
     hasRings?: boolean;
     isChild?: boolean;
     hasIceArm?: boolean;
     hasWalkie?: boolean;
 }
 
-// Albedo colors are carefully tuned to match docs/*.png while staying clearly readable under camp firelight & winter night lighting.
+// Colors & sculpted traits matched to docs/{Robert,Esmeralda,Loke,Nathalie,Jordan}.jpeg
 const CHARACTER_STYLES: Record<string, CharacterStyle> = {
     [FamilyMemberID.ROBERT]: {
         id: FamilyMemberID.ROBERT,
+        headVariant: 'robert',
+        patchLabel: 'WALKER',
+        patchBg: '#c8cfd6',
+        patchText: '#1c2026',
         skin: 0xe0b292,
-        hair: 0x916e47,
-        eyeColor: 0x4580b5,
-        jacket: 0x6e5139,          // Warm medium brown winter parka (Robban.jpg)
-        jacketAccent: 0x543c29,
-        shirt: 0x505a42,           // Olive turtleneck
-        pants: 0x3a4759,           // Dark slate-blue winter pants
-        boots: 0x5e3f2b,
-        bootSole: 0x26211e,
-        gloves: 0x333840,
-        gloveCuff: 0xb32b2b,       // Signature red glove cuffs
+        hair: 0x735135,            // Curly medium-brown hair (Robert.jpeg)
+        mustacheColor: 0x8c572c,   // Warm golden-brown bushy mustache (Robert.jpeg)
+        eyeColor: 0x427cb2,        // Steel-blue eyes
+        jacket: 0x664c36,          // Warm brown winter parka (Robert.jpeg)
+        jacketAccent: 0x4f3a28,
+        shirt: 0x4b5444,           // Olive inner turtleneck
+        pants: 0x2c3948,           // Dark slate-navy pants
+        boots: 0x5c3e28,           // Brown laced winter boots
+        bootSole: 0x1e1a18,
+        gloves: 0x2c343e,          // Dark charcoal gloves
+        gloveCuff: 0xb22a2a,       // Red inner sleeve cuff
         hasBackpack: true,
-        backpackColor: 0x38485c,
+        backpackColor: 0x384350,
+        hasHoodCollar: true,
         hasParkaSkirt: true,
-        hairStyle: 'messy',
+        hairStyle: 'curly_top',
         hasMustache: true,
         hasStubble: true,
-        hasWalkie: true,
+        lipColor: 0xb07660,
+        hasWalkie: false,
     },
     [FamilyMemberID.ESMERALDA]: {
         id: FamilyMemberID.ESMERALDA,
-        skin: 0xebbfa0,
-        hair: 0xd46b2c,            // Vibrant copper-ginger curly hair (Esmeralda.png)
-        eyeColor: 0x3c8a4b,
-        jacket: 0x363c44,          // Charcoal-slate winter parka (readable in night lighting)
-        jacketAccent: 0x272c33,
-        shirt: 0x545944,           // Olive-brown turtleneck
-        pants: 0x3d4854,
-        boots: 0x61422c,
-        bootSole: 0x25201d,
-        gloves: 0x353b42,
-        gloveCuff: 0xb02a2a,       // Red glove cuffs
+        headVariant: 'esmeralda',
+        patchLabel: 'ESMERALDA',
+        patchBg: '#b8c0c8',
+        patchText: '#1a1e24',
+        skin: 0xe8bea6,
+        hair: 0x482f5c,            // Dark purple wavy hair (per user request!)
+        eyeColor: 0x4a82a8,        // Expressive blue-grey eyes (Esmeralda.jpeg)
+        jacket: 0x22262a,          // Long charcoal-black winter parka
+        jacketAccent: 0x181c20,
+        shirt: 0x484434,           // Dark olive-brown turtleneck
+        pants: 0x333c46,           // Dark slate pants
+        boots: 0x4c3728,           // Dark brown laced boots
+        bootSole: 0x1e1a18,
+        gloves: 0x2c333c,          // Dark grey gloves
+        gloveCuff: 0x383e46,
+        isSlim: true,
         hasBackpack: true,
-        backpackColor: 0x4b525c,
+        backpackColor: 0x404852,
         hasParkaSkirt: true,
-        hasBeanie: true,
-        beanieColor: 0x454c54,     // Dark ribbed knit beanie
-        hairStyle: 'curly',
-        hasRedLips: true,
+        hasBeanie: false,
+        hairStyle: 'wavy_long',
+        lipColor: 0xa6484c,        // Sculpted berry-rose lips
     },
     [FamilyMemberID.LOKE]: {
         id: FamilyMemberID.LOKE,
-        skin: 0xe0b090,
-        hair: 0x9e805d,            // Sandy-brown buzz cut (Loke.png)
-        eyeColor: 0x38944c,
-        jacket: 0x2f353f,          // Dark bomber jacket with popped collar & silver zipper
-        jacketAccent: 0x22262e,
-        shirt: 0x3b4048,
-        pants: 0x2e4d7a,           // Baggy medium-navy blue jeans
-        boots: 0x3262a8,           // Blue & white sneakers
-        bootSole: 0xf0f4fa,        // Crisp white sneaker soles
-        gloves: 0xe0b090,          // Bare left hand
-        hasZipper: true,
+        headVariant: 'loke',
+        patchLabel: 'LOKE',
+        patchBg: '#3b424c',
+        patchText: '#d6dde6',
+        skin: 0xe0b69a,
+        hair: 0x4a382b,            // Short dark-brown flush buzzcut (Loke.jpeg)
+        eyeColor: 0x2e8e48,        // Sharp bright green eyes (Loke.jpeg)
+        jacket: 0x20242a,          // Black zip-up hoodie/bomber jacket
+        jacketAccent: 0x161a20,
+        shirt: 0x3c424a,           // Dark charcoal inner tee
+        pants: 0x273f64,           // Relaxed navy-blue pants
+        boots: 0x29528c,           // Navy & white athletic sneakers
+        bootSole: 0xedf1f7,        // Crisp white soles
+        gloves: 0xe0b69a,          // Bare hands
+        hasSneakers: true,
+        hasOpenJacket: true,
+        hasZipperTrim: true,
         hasHighCollar: true,
         hairStyle: 'buzz',
-        hasIceArm: true,           // Crystalline glowing ice right forearm & hand
+        lipColor: 0xb6826e,
+        hasIceArm: false,
     },
     [FamilyMemberID.NATHALIE]: {
         id: FamilyMemberID.NATHALIE,
-        skin: 0xd49c6e,            // Warm olive-tan skin (Nathalie.png)
-        hair: 0x1b1d22,            // Long straight jet-black hair
-        eyeColor: 0x422f22,
-        jacket: 0x4e6c3b,          // Forest-green cropped puffer jacket
-        jacketAccent: 0x3b532c,
-        shirt: 0x9da3a8,           // Light grey inner t-shirt
-        pants: 0x282b32,           // Slim black pants
-        boots: 0x734029,           // Reddish-brown winter boots
-        bootSole: 0x241e1b,
-        bootCuff: 0xdce2e8,        // White snow/fur boot cuffs
-        gloves: 0xd49c6e,          // Bare hands with silver rings
+        headVariant: 'nathalie',
+        patchLabel: 'W. SVENS.',
+        patchBg: '#b8c0c6',
+        patchText: '#1a1e22',
+        skin: 0xd4a276,            // Warm olive-tan skin (Nathalie.jpeg)
+        hair: 0x26201c,            // Short cropped dark-brown/black pixie cut (Nathalie.jpeg)
+        eyeColor: 0x4a301e,        // Warm dark-brown eyes
+        jacket: 0x4a633c,          // Cropped quilted olive-green puffer jacket
+        jacketAccent: 0x384d2d,
+        shirt: 0x949ba2,           // Heather-grey inner shirt
+        pants: 0x1e2126,           // Fitted black pants
+        boots: 0x764026,           // Chestnut-brown lace-up boots
+        bootSole: 0x201a17,
+        gloves: 0xd4a276,          // Bare hands with silver rings
+        isSlim: true,
         hasPufferBands: true,
         hasOpenJacket: true,
         hasFannyPack: true,
-        hasBandana: true,
-        bandanaColor: 0x5c6368,    // Grey camo bandana
-        hairStyle: 'long',
-        hasRedLips: true,
+        hasBandana: false,
+        hasEarrings: true,         // Small gold hoop earrings (Nathalie.jpeg)
+        hairStyle: 'pixie',
+        lipColor: 0xa84d4a,        // Warm smiling rose lips
         hasRings: true,
     },
     [FamilyMemberID.JORDAN]: {
         id: FamilyMemberID.JORDAN,
-        skin: 0xedc3a6,
-        hair: 0x9c784e,            // Sandy-blonde bangs (Jordan.png)
-        eyeColor: 0x697a42,
-        jacket: 0x2c4060,          // Dark navy quilted puffer jacket
-        jacketAccent: 0x20304a,
-        shirt: 0x3b5070,
-        pants: 0x30363f,           // Dark charcoal pants
-        boots: 0x635043,
-        bootSole: 0x9ca4ad,
-        bootCuff: 0xaab2bc,        // Light grey boot cuffs
-        gloves: 0x2d4468,          // Navy mittens
+        headVariant: 'jordan',
+        patchLabel: 'JORDAN',
+        patchBg: '#cfd6de',
+        patchText: '#1c222b',
+        skin: 0xecc4aa,
+        hair: 0x9c7b46,            // Sandy-brown bangs peeking under beanie (Jordan.jpeg)
+        eyeColor: 0x727d3b,        // Big cute hazel-olive eyes (Jordan.jpeg)
+        jacket: 0x202c44,          // Deep navy quilted puffer jacket
+        jacketAccent: 0x172032,
+        shirt: 0x2c3b54,
+        pants: 0x252a32,           // Dark charcoal snow pants
+        boots: 0x5c483c,           // Brown winter snow boots
+        bootSole: 0x282422,
+        bootCuff: 0x9098a2,        // Light grey ankle cuffs
+        gloves: 0x243b5c,          // Navy mittens
         hasPufferBands: true,
         hasBeanie: true,
-        beanieColor: 0x485260,     // Chunky slate-grey knit beanie
-        hasPomPom: true,           // Signature pom-pom
+        beanieColor: 0x46515c,
+        beanieBaseHex: '#424c58',
+        beanieStripeHex: '#54606e',
+        hasPomPom: true,
         hairStyle: 'bangs',
+        lipColor: 0xc48b7a,
         isChild: true,
     }
 };
@@ -316,27 +965,35 @@ const CHARACTER_STYLES: Record<string, CharacterStyle> = {
 function buildArticulatedHuman(style: CharacterStyle, isPlayer: boolean): { body: THREE.Group; rig: CharacterRig } {
     const body = new THREE.Group();
 
-    const matSkin = makeMat(style.skin, 0.68, 0.02);
-    const matHair = makeMat(style.hair, 0.82, 0.02);
-    const matEye = makeMat(style.eyeColor, 0.25, 0.12);
-    const matEyeWhite = makeMat(0xf7f7f7, 0.25, 0.0);
-    const matPupil = makeMat(0x111216, 0.2, 0.1);
+    const matSkin = makeMat(style.skin, 0.66, 0.02);
+    const matFace = makeMat(0xffffff, 0.66, 0.02, getHeadSkinTexture(style));
+    const isFlowingHair = style.hairStyle === 'wavy_long';
+    const matHair = isFlowingHair
+        ? HairShader.createMaterial({
+            color: style.hair,
+            roughness: 0.56,
+            swayAmp: 0.085,
+        })
+        : makeMat(style.hair, 0.80, 0.02);
     const matJacket = makeMat(style.jacket, 0.76, 0.05);
-    const matJacketAccent = makeMat(style.jacketAccent, 0.80, 0.05);
+    const matJacketTex = makeMat(0xffffff, 0.76, 0.05, getJacketTexture(style));
+    const matJacketAccent = makeMat(style.jacketAccent, 0.82, 0.04);
     const matShirt = makeMat(style.shirt, 0.82, 0.02);
     const matPants = makeMat(style.pants, 0.82, 0.02);
-    const matBoots = makeMat(style.boots, 0.70, 0.06);
-    const matBootSole = makeMat(style.bootSole, 0.82, 0.02);
+    const matBoots = makeMat(style.boots, 0.68, 0.08);
+    const matBootSole = makeMat(style.bootSole, 0.80, 0.02);
     const matGloves = makeMat(style.gloves, 0.74, 0.05);
-    const matTag = makeMat(0xdce2e8, 0.45, 0.12);
+
+    const patchTex = getNamePatchTexture(style.patchLabel, style.patchBg, style.patchText);
+    const matTag = makeMat(0xffffff, 0.55, 0.05, patchTex);
 
     const matIce = style.hasIceArm
         ? new THREE.MeshStandardMaterial({
-            color: 0x9ce6ff,
-            emissive: 0x2277a8,
-            emissiveIntensity: 0.55,
-            roughness: 0.18,
-            metalness: 0.22,
+            color: 0xa6e0ff,
+            emissive: 0x246e9e,
+            emissiveIntensity: 0.42,
+            roughness: 0.20,
+            metalness: 0.18,
             flatShading: true
         })
         : null;
@@ -347,35 +1004,53 @@ function buildArticulatedHuman(style: CharacterStyle, isPlayer: boolean): { body
     hips.position.set(0, -0.12, 0);
     body.add(hips);
 
-    addPart(hips, CHAR_GEO.pelvis, matPants, 0, -0.02, 0);
+    addPart(hips, CHAR_GEO.pelvis, matPants, 0, -0.02, 0, 0, 0, 0, style.isSlim ? 0.90 : 1.0, 1.0, 1.0);
+
+    const matBootCuff = style.bootCuff ? makeMat(style.bootCuff, 0.82) : null;
+    const matLace = makeMat(style.hasSneakers ? 0xf2f4f8 : 0x261e1a, 0.85, 0.0);
+    const matGloveCuff = style.gloveCuff ? makeMat(style.gloveCuff, 0.75) : null;
+    const matSilver = style.hasRings ? makeMat(0xd4dce4, 0.22, 0.85) : null;
 
     // --- 1. ARTICULATED LEGS & BOOTS ---
     const buildLeg = (side: -1 | 1): { hip: THREE.Group; knee: THREE.Group } => {
         const hip = new THREE.Group();
         hip.name = side === 1 ? 'leftHip' : 'rightHip';
-        hip.position.set(side * 0.16, -0.02, 0);
+        hip.position.set(side * (style.isSlim ? 0.135 : 0.155), -0.02, 0);
         hips.add(hip);
 
-        // Thigh (extends down from hip pivot)
-        addPart(hip, CHAR_GEO.thigh, matPants, 0, -0.29, 0);
+        addPart(hip, style.isSlim ? CHAR_GEO.thighSlim : CHAR_GEO.thigh, matPants, 0, -0.29, 0);
 
-        // Knee pivot
         const knee = new THREE.Group();
         knee.name = side === 1 ? 'leftKnee' : 'rightKnee';
         knee.position.set(0, -0.58, 0);
         hip.add(knee);
 
-        // Shin
-        addPart(knee, CHAR_GEO.shin, matPants, 0, -0.25, 0);
+        addPart(knee, style.isSlim ? CHAR_GEO.shinSlim : CHAR_GEO.shin, matPants, 0, -0.25, 0);
 
-        // Optional light boot cuff (Jordan / Nathalie)
-        if (style.bootCuff) {
-            addPart(knee, CHAR_GEO.bootCuff, makeMat(style.bootCuff, 0.82), 0, -0.44, 0);
+        if (matBootCuff) {
+            addPart(knee, CHAR_GEO.bootCuff, matBootCuff, 0, -0.44, 0);
         }
-
-        // Boot & Sole (sole bottom at y = -0.655 -> total -1.375)
-        addPart(knee, CHAR_GEO.boot, matBoots, 0, -0.525, 0.05);
-        addPart(knee, CHAR_GEO.bootSole, matBootSole, 0, -0.625, 0.05);
+        if (style.hasSneakers) {
+            // Loke's sculpted navy & white athletic sneakers (Loke.jpeg)
+            addPart(knee, CHAR_GEO.bootShaft, matBoots, 0, -0.50, -0.01, 0, 0, 0, 0.96, 0.65, 1.0);
+            addPart(knee, CHAR_GEO.bootVamp, matBoots, 0, -0.565, 0.045, 0.12, 0, 0, 1.0, 0.85, 0.96);
+            addPart(knee, CHAR_GEO.sneakerToe, matBootSole, 0, -0.605, 0.135, 0, 0, 0, 1.02, 0.95, 1.15);
+            addPart(knee, CHAR_GEO.sneakerMidsole, matBootSole, 0, -0.628, 0.048);
+            // Crisp white sneaker laces
+            addPart(knee, CHAR_GEO.bootLace, matLace, 0, -0.525, 0.095, 0.4, 0, 0);
+            addPart(knee, CHAR_GEO.bootLace, matLace, 0, -0.550, 0.120, 0.4, 0, 0);
+        } else {
+            // Sculpted lace-up winter hiking boots (Robert, Esmeralda, Nathalie, Jordan)
+            addPart(knee, CHAR_GEO.bootShaft, matBoots, 0, -0.495, -0.005);
+            addPart(knee, CHAR_GEO.bootVamp, matBoots, 0, -0.565, 0.055, 0.10, 0, 0);
+            addPart(knee, CHAR_GEO.bootToe, matBoots, 0, -0.605, 0.145, 0, 0, 0, 1.02, 1.05, 1.18);
+            addPart(knee, CHAR_GEO.bootSole, matBootSole, 0, -0.628, 0.055);
+            addPart(knee, CHAR_GEO.bootHeel, matBootSole, 0, -0.625, -0.035);
+            // Three laced eyelets climbing the front of the boot
+            addPart(knee, CHAR_GEO.bootLace, matLace, 0, -0.465, 0.082, 0.25, 0, 0);
+            addPart(knee, CHAR_GEO.bootLace, matLace, 0, -0.502, 0.095, 0.30, 0, 0);
+            addPart(knee, CHAR_GEO.bootLace, matLace, 0, -0.538, 0.115, 0.35, 0, 0);
+        }
 
         return { hip, knee };
     };
@@ -389,55 +1064,80 @@ function buildArticulatedHuman(style: CharacterStyle, isPlayer: boolean): { body
     torso.position.set(0, 0.02, 0);
     hips.add(torso);
 
-    addPart(torso, CHAR_GEO.torso, matJacket, 0, 0.40, 0);
+    const torsoGeo = style.isChild ? CHAR_GEO.torsoChild : (style.isSlim ? CHAR_GEO.torsoSlim : CHAR_GEO.torsoAdult);
+    addPart(torso, torsoGeo, matJacketTex, 0, 0.40, 0);
 
+    // Parka lower skirt, front storm placket & buttoned flap pockets (Robert, Esmeralda)
     if (style.hasParkaSkirt) {
-        addPart(torso, CHAR_GEO.parkaSkirt, matJacket, 0, -0.02, 0);
-        addPart(torso, CHAR_GEO.pocket, matJacketAccent, -0.18, 0.06, 0.35);
-        addPart(torso, CHAR_GEO.pocket, matJacketAccent, 0.18, 0.06, 0.35);
+        addPart(torso, CHAR_GEO.parkaSkirt, matJacketTex, 0, -0.02, 0, 0, 0, 0, style.isSlim ? 0.92 : 1.0, 1.0, 1.0);
+        addPart(torso, CHAR_GEO.placket, matJacketAccent, 0, 0.28, style.isSlim ? 0.215 : 0.235);
+        const px = style.isSlim ? 0.16 : 0.175;
+        const pz = style.isSlim ? 0.22 : 0.245;
+        for (const s of [-1, 1]) {
+            addPart(torso, CHAR_GEO.pocket, matJacketAccent, s * px, 0.05, pz, 0, s * 0.12, 0);
+            addPart(torso, CHAR_GEO.pocketFlap, matJacket, s * px, 0.135, pz + 0.008, 0, s * 0.12, 0);
+        }
     }
 
+    // Horizontal quilted puffer baffles (Nathalie, Jordan)
     if (style.hasPufferBands) {
-        addPart(torso, CHAR_GEO.pufferBand, matJacket, 0, 0.62, 0);
-        addPart(torso, CHAR_GEO.pufferBand, matJacketAccent, 0, 0.42, 0);
-        addPart(torso, CHAR_GEO.pufferBand, matJacket, 0, 0.22, 0);
-        addPart(torso, CHAR_GEO.pufferBand, matJacketAccent, 0, 0.04, 0);
+        const bandGeo = style.isSlim ? CHAR_GEO.pufferBandSlim : CHAR_GEO.pufferBand;
+        addPart(torso, bandGeo, matJacket, 0, 0.62, 0);
+        addPart(torso, bandGeo, matJacketAccent, 0, 0.44, 0, 0, 0, 0, 0.99, 0.92, 0.99);
+        addPart(torso, bandGeo, matJacket, 0, 0.26, 0, 0, 0, 0, 0.97, 0.92, 0.97);
+        addPart(torso, bandGeo, matJacketAccent, 0, 0.09, 0, 0, 0, 0, 0.95, 0.90, 0.95);
     }
 
+    // Open front jacket showing inner shirt (Nathalie, Loke)
     if (style.hasOpenJacket) {
-        // Light grey inner t-shirt visible in front opening (Nathalie)
-        addPart(torso, CHAR_GEO.shirtV, matShirt, 0, 0.36, 0.365);
+        const frontZ = style.isSlim ? 0.215 : 0.225;
+        addPart(torso, CHAR_GEO.shirtFront, matShirt, 0, 0.39, frontZ);
+        if (style.hasZipperTrim) {
+            const matZip = makeMat(0xbfc8d4, 0.35, 0.55);
+            addPart(torso, CHAR_GEO.zipperTrim, matZip, -0.09, 0.39, frontZ + 0.018);
+            addPart(torso, CHAR_GEO.zipperTrim, matZip, 0.09, 0.39, frontZ + 0.018);
+            addPart(torso, CHAR_GEO.ribbedHem, matJacketAccent, 0, 0.01, 0);
+        }
     }
 
+    // Nathalie's waist fanny pack
     if (style.hasFannyPack) {
-        const matFanny = makeMat(0x282c33, 0.7, 0.1);
+        const matFanny = makeMat(0x20242a, 0.70, 0.10);
         addPart(torso, CHAR_GEO.fannyBelt, matFanny, 0, -0.02, 0);
-        addPart(torso, CHAR_GEO.fannyPack, matFanny, 0, -0.03, 0.36);
+        addPart(torso, CHAR_GEO.fannyPack, matFanny, 0, -0.03, 0.235);
     }
 
-    if (style.hasZipper) {
-        addPart(torso, CHAR_GEO.zipper, makeMat(0xc5cdd6, 0.3, 0.65), 0, 0.38, 0.36, -0.06, 0, 0);
-        addPart(torso, CHAR_GEO.ribbedHem, matJacketAccent, 0, 0.01, 0);
-    }
-
-    // Collar / High Popped Collar / Inner Turtleneck
+    // Collar / Popped Bomber Collar / Folded Parka Hood Collar
     if (style.hasHighCollar) {
-        addPart(torso, CHAR_GEO.highCollar, matJacketAccent, 0, 0.80, -0.02);
-        addPart(torso, CHAR_GEO.collar, matShirt, 0, 0.78, 0.03);
+        addPart(torso, CHAR_GEO.highCollar, matJacketAccent, 0, 0.82, -0.01);
+        addPart(torso, CHAR_GEO.collar, matShirt, 0, 0.79, 0.01);
+    } else if (style.hasHoodCollar) {
+        // Robert's sculpted winter parka hood OPEN in front (V-neck showing olive turtleneck, wrapping around sides & back!)
+        addPart(torso, CHAR_GEO.collar, matShirt, 0, 0.80, 0.01);
+        addPart(torso, CHAR_GEO.hoodRim, matJacket, 0, 0.84, -0.04, Math.PI * 0.52, 0, Math.PI * 0.775, 1.18, 1.08, 1.05);
+        addPart(torso, CHAR_GEO.hoodBack, matJacketAccent, 0, 0.78, -0.22, 0.25, 0, 0, 1.18, 0.76, 0.88);
     } else {
-        addPart(torso, CHAR_GEO.collar, matShirt, 0, 0.80, 0.02);
+        addPart(torso, CHAR_GEO.collar, matShirt, 0, 0.80, 0.01);
     }
 
-    // Name Tag on left chest (+X side)
-    addPart(torso, CHAR_GEO.tag, matTag, 0.19, 0.60, 0.33, 0, 0.22, 0);
+    // Crisp Name Patch on left chest (+X side)
+    const tagZ = style.isSlim ? 0.235 : (style.isChild ? 0.255 : 0.252);
+    addPart(torso, CHAR_GEO.tag, matTag, 0.165, 0.58, tagZ, 0, 0.18, 0);
 
-    // Backpack & Hood (Robert, Esmeralda)
+    // Backpack with cleanly hugging shoulder straps (Robert, Esmeralda)
     if (style.hasBackpack) {
-        const matPack = makeMat(style.backpackColor ?? 0x38485c, 0.78, 0.06);
-        addPart(torso, CHAR_GEO.backpack, matPack, 0, 0.44, -0.35);
-        addPart(torso, CHAR_GEO.strap, matPack, -0.21, 0.44, 0.32, -0.06, 0, 0);
-        addPart(torso, CHAR_GEO.strap, matPack, 0.21, 0.44, 0.32, -0.06, 0, 0);
-        addPart(torso, CHAR_GEO.hood, matJacketAccent, 0, 0.79, -0.24, 0.2, 0, 0, 1.05, 0.75, 0.92);
+        const matPack = makeMat(style.backpackColor ?? 0x334152, 0.78, 0.06);
+        const packZ = style.isSlim ? -0.27 : -0.29;
+        addPart(torso, CHAR_GEO.backpack, matPack, 0, 0.43, packZ);
+        addPart(torso, CHAR_GEO.backpackTop, matPack, 0, 0.71, packZ + 0.01);
+        const sx = style.isSlim ? 0.195 : 0.225;
+        const frontStrapZ = style.isSlim ? 0.205 : 0.222;
+        for (const s of [-1, 1]) {
+            // Top strap hugging over shoulder
+            addPart(torso, CHAR_GEO.strapTop, matPack, s * sx, 0.79, -0.02, 0.08, 0, 0);
+            // Front strap curving cleanly outward toward armpit (matching Robban.jpg!)
+            addPart(torso, CHAR_GEO.strapFront, matPack, s * (sx + 0.02), 0.56, frontStrapZ, -0.08, s * 0.22, s * -0.14, 1.0, 0.78, 1.0);
+        }
     }
 
     // --- 3. ARTICULATED ARMS & HANDS ---
@@ -448,37 +1148,34 @@ function buildArticulatedHuman(style: CharacterStyle, isPlayer: boolean): { body
         const shoulder = new THREE.Group();
         shoulder.name = isRightArm ? 'rightShoulder' : 'leftShoulder';
         shoulder.rotation.order = 'YXZ';
-        shoulder.position.set(side * 0.42, 0.72, 0);
+        shoulder.position.set(side * (style.isSlim ? 0.35 : 0.39), 0.72, 0);
         torso.add(shoulder);
 
-        // Sculpted shoulder cap + upper arm (always jacket)
-        addPart(shoulder, CHAR_GEO.shoulderCap, matJacket, 0, 0.0, 0, 0, 0, 0, 1.0, 0.92, 1.0);
-        addPart(shoulder, CHAR_GEO.upperArm, matJacket, 0, -0.20, 0);
+        addPart(shoulder, CHAR_GEO.shoulderCap, matJacket, 0, 0.0, 0, 0, 0, 0, 0.96, 0.88, 0.96);
+        addPart(shoulder, CHAR_GEO.upperArm, matJacket, 0, -0.20, 0, 0, 0, 0, style.isSlim ? 0.88 : 1.0, 1.0, style.isSlim ? 0.88 : 1.0);
 
-        // Elbow pivot + joint cap
         const elbow = new THREE.Group();
         elbow.name = isRightArm ? 'rightElbow' : 'leftElbow';
         elbow.position.set(0, -0.39, 0);
         shoulder.add(elbow);
 
-        // Forearm
         const forearmGeo = useIce ? CHAR_GEO.iceForearm : CHAR_GEO.forearm;
         const forearmMat = useIce ? matIce! : matJacket;
-        addPart(elbow, CHAR_GEO.elbowCap, forearmMat, 0, 0.0, 0);
-        addPart(elbow, forearmGeo, forearmMat, 0, -0.19, 0);
+        const armScale = style.isSlim ? 0.88 : 1.0;
+        addPart(elbow, CHAR_GEO.elbowCap, forearmMat, 0, 0.0, 0, 0, 0, 0, armScale, armScale, armScale);
+        addPart(elbow, forearmGeo, forearmMat, 0, -0.19, 0, 0, 0, 0, armScale, 1.0, armScale);
 
         if (useIce) {
-            // Faceted crystalline ice spikes on Loke's right arm!
-            addPart(elbow, CHAR_GEO.iceShard, matIce!, -0.09, -0.12, 0.04, 0.3, 0, 0.85);
-            addPart(elbow, CHAR_GEO.iceShard, matIce!, -0.07, -0.24, -0.06, -0.3, 0, 0.7);
-            addPart(elbow, CHAR_GEO.iceShard, matIce!, 0.06, -0.18, 0.07, 0.4, 0, -0.6);
+            // Loke's frosted crystalline ice forearm shards (Loke.png)
+            addPart(elbow, CHAR_GEO.iceShard, matIce!, -0.085, -0.10, 0.04, 0.25, 0, 0.85);
+            addPart(elbow, CHAR_GEO.iceShard, matIce!, -0.075, -0.24, -0.05, -0.25, 0, 0.75);
+            addPart(elbow, CHAR_GEO.iceShard, matIce!, 0.055, -0.18, 0.065, 0.35, 0, -0.6);
         }
 
-        if (style.gloveCuff && !useIce) {
-            addPart(elbow, CHAR_GEO.cuff, makeMat(style.gloveCuff, 0.75), 0, -0.34, 0);
+        if (matGloveCuff && !useIce) {
+            addPart(elbow, CHAR_GEO.cuff, matGloveCuff, 0, -0.34, 0, 0, 0, 0, armScale, 1.0, armScale);
         }
 
-        // Hand pivot
         const hand = new THREE.Group();
         hand.name = isRightArm ? 'rightHand' : 'leftHand';
         hand.position.set(0, -0.39, 0);
@@ -486,12 +1183,13 @@ function buildArticulatedHuman(style: CharacterStyle, isPlayer: boolean): { body
 
         const handGeo = style.isChild ? CHAR_GEO.mitten : CHAR_GEO.hand;
         const handMat = useIce ? matIce! : matGloves;
-        addPart(hand, handGeo, handMat, 0, -0.04, 0);
+        addPart(hand, handGeo, handMat, 0, -0.06, 0);
+        // Sculpted angled thumb
+        addPart(hand, CHAR_GEO.thumb, handMat, -side * 0.062, -0.045, 0.022, 0.15, 0, side * 0.45);
 
-        if (style.hasRings && !useIce) {
-            const matSilver = makeMat(0xd0d8e0, 0.25, 0.85);
-            addPart(hand, CHAR_GEO.ring, matSilver, 0, -0.05, 0.065);
-            addPart(hand, CHAR_GEO.ring, matSilver, side * 0.03, -0.06, 0.06);
+        if (matSilver && !useIce) {
+            addPart(hand, CHAR_GEO.ring, matSilver, 0, -0.045, 0.062);
+            addPart(hand, CHAR_GEO.ring, matSilver, side * 0.028, -0.055, 0.056);
         }
 
         return { shoulder, elbow, hand };
@@ -500,118 +1198,258 @@ function buildArticulatedHuman(style: CharacterStyle, isPlayer: boolean): { body
     const leftArm = buildArm(1);
     const rightArm = buildArm(-1);
 
-    // Weapon mount inside rightHand (rotated +90° X so when arm points forward along +Z, weapon +Z points straight ahead!)
     const weaponMount = new THREE.Group();
     weaponMount.name = 'weaponMount';
     weaponMount.position.set(0, -0.05, 0.03);
     weaponMount.rotation.set(Math.PI / 2, 0, 0);
     rightArm.hand.add(weaponMount);
 
-    // Optional Walkie-Talkie for Robert in Camp (when not player-controlled)
     if (style.hasWalkie && !isPlayer) {
         const walkie = WeaponModels.createWeapon(ToolID.RADIO);
         walkie.mesh.scale.setScalar(1.05);
         weaponMount.add(walkie.mesh);
     }
 
-    // --- 4. NECK & HEAD ---
+    // --- 4. NECK, SCULPTED HEAD & REAL 3D FACIAL FEATURES ---
     addPart(torso, CHAR_GEO.neck, matSkin, 0, 0.88, 0);
 
     const head = new THREE.Group();
     head.name = 'head';
-    head.position.set(0, style.isChild ? 1.15 : 1.13, 0.02);
+    head.position.set(0, style.isChild ? 1.16 : 1.14, 0.02);
     torso.add(head);
 
-    const headGeo = style.isChild ? CHAR_GEO.headChild : CHAR_GEO.head;
-    addPart(head, headGeo, matSkin, 0, 0, 0, 0, 0, 0, 0.94, 1.06, 0.96);
+    const headGeo =
+        style.headVariant === 'robert' ? CHAR_GEO.headRobert :
+        style.headVariant === 'esmeralda' ? CHAR_GEO.headEsmeralda :
+        style.headVariant === 'loke' ? CHAR_GEO.headLoke :
+        style.headVariant === 'nathalie' ? CHAR_GEO.headNathalie :
+        CHAR_GEO.headJordan;
+    addPart(head, headGeo, matFace, 0, 0, 0);
 
-    // Subtle angular chin/jaw for adults
-    if (!style.isChild) {
-        const jawMat = style.hasStubble ? makeMat(0xba8d70, 0.82, 0.02) : matSkin;
-        addPart(head, CHAR_GEO.jaw, jawMat, 0, -0.17, 0.05);
+    // Sculpted 3D Ears (+ gold hoop earrings for Nathalie)
+    const earX = style.isChild ? 0.312 : (style.headVariant === 'robert' ? 0.246 : 0.232);
+    addPart(head, CHAR_GEO.ear, matSkin, -earX, -0.008, -0.015, 0, 0, 0, 0.55, 1.32, 0.90);
+    addPart(head, CHAR_GEO.ear, matSkin, earX, -0.008, -0.015, 0, 0, 0, 0.55, 1.32, 0.90);
+    if (style.hasEarrings) {
+        const matGold = makeMat(0xe5b848, 0.22, 0.88);
+        addPart(head, CHAR_GEO.earringHoop, matGold, -earX - 0.006, -0.058, -0.010, 0, Math.PI * 0.45, 0);
+        addPart(head, CHAR_GEO.earringHoop, matGold, earX + 0.006, -0.058, -0.010, 0, -Math.PI * 0.45, 0);
     }
 
-    // Ears
-    const earX = style.isChild ? 0.31 : 0.255;
-    addPart(head, CHAR_GEO.ear, matSkin, -earX, -0.01, -0.01);
-    addPart(head, CHAR_GEO.ear, matSkin, earX, -0.01, -0.01);
+    // --- 4B. REAL 3D EYES, EYEBROWS, NOSE, LIPS & MUSTACHE ---
+    const isChild = !!style.isChild;
+    const isFemale = style.headVariant === 'esmeralda' || style.headVariant === 'nathalie';
+    const matSclera = makeMat(0xf7f7f5, 0.28, 0.0);
+    const matIris = makeMat(style.eyeColor, 0.22, 0.05);
+    const matPupil = makeMat(0x111318, 0.15, 0.05);
+    const matGlint = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const matLash = makeMat(isFemale ? 0x181416 : 0x32221a, 0.72, 0.0);
+    const matBrow = makeMat(style.headVariant === 'esmeralda' ? 0x35253f : style.hair, 0.78, 0.02);
+    const matLip = makeMat(style.lipColor ?? 0xa86c5c, 0.58, 0.04);
 
-    // Eyes, Brows, Nose, Mouth
-    const eyeY = style.isChild ? 0.01 : 0.035;
-    const eyeZ = style.isChild ? 0.30 : 0.245;
-    const eyeX = style.isChild ? 0.115 : 0.095;
-    const eyeScale = style.isChild ? 1.45 : 1.0;
+    const eyeX = isChild ? 0.106 : 0.082;
+    const eyeY = isChild ? 0.018 : 0.028;
+    const eyeZ = isChild ? 0.306 : 0.246;
+    const eyeScale = isChild ? 1.24 : (isFemale ? 1.04 : 0.94);
 
     for (const side of [-1, 1]) {
-        addPart(head, CHAR_GEO.eye, matEyeWhite, side * eyeX, eyeY, eyeZ, 0, 0, 0, eyeScale * 1.18, eyeScale, eyeScale * 0.55);
-        addPart(head, CHAR_GEO.iris, matEye, side * eyeX, eyeY, eyeZ + 0.014 * eyeScale, 0, 0, 0, eyeScale, eyeScale, eyeScale * 0.7);
-        addPart(head, CHAR_GEO.pupil, matPupil, side * eyeX, eyeY, eyeZ + 0.022 * eyeScale, 0, 0, 0, eyeScale, eyeScale, eyeScale * 0.6);
-        addPart(head, CHAR_GEO.brow, matHair, side * eyeX, eyeY + 0.068 * (style.isChild ? 1.2 : 1), eyeZ + 0.008, 0, 0, side * -0.1);
+        const eyeGroup = new THREE.Group();
+        eyeGroup.position.set(side * eyeX, eyeY, eyeZ);
+        eyeGroup.rotation.y = side * 0.24;
+        head.add(eyeGroup);
+
+        // White sclera nestled cleanly onto the face curve
+        addPart(eyeGroup, CHAR_GEO.eyeSclera, matSclera, 0, 0, -0.004, 0, 0, 0, 1.18 * eyeScale, (isChild ? 1.02 : 0.80) * eyeScale, 0.42);
+        // Colored iris
+        addPart(eyeGroup, CHAR_GEO.eyeIris, matIris, 0, -0.001, 0.008, 0, 0, 0, eyeScale, eyeScale, 0.36);
+        // Dark pupil
+        addPart(eyeGroup, CHAR_GEO.eyePupil, matPupil, 0, -0.001, 0.015, 0, 0, 0, eyeScale, eyeScale, 0.32);
+        // Specular catchlight glint
+        addPart(eyeGroup, CHAR_GEO.eyeGlint, matGlint, -0.008 * eyeScale, 0.008 * eyeScale, 0.019, 0, 0, 0, eyeScale, eyeScale, 0.4);
+        // Upper eyelid / lash arch
+        addPart(eyeGroup, CHAR_GEO.eyeLid, matLash, 0, (isChild ? 0.033 : 0.027) * eyeScale, 0.008, 0.12, 0, side * (isFemale ? -0.10 : -0.04), eyeScale * 1.08, isFemale ? 1.15 : 0.82, 0.9);
+
+        // 3D Sculpted Eyebrow positioned cleanly above eye
+        const browTilt =
+            style.headVariant === 'loke' ? side * 0.16 :
+            style.headVariant === 'robert' ? side * 0.08 :
+            isFemale ? side * -0.10 :
+            side * -0.06;
+        const browY = eyeY + (isChild ? 0.072 : 0.058);
+        const browZ = eyeZ + (isChild ? 0.012 : 0.014);
+        addPart(
+            head,
+            CHAR_GEO.eyebrow,
+            matBrow,
+            side * eyeX,
+            browY,
+            browZ,
+            -0.08,
+            side * 0.24,
+            browTilt,
+            isChild ? 1.06 : (isFemale ? 0.96 : 1.08),
+            isFemale ? 0.72 : (style.headVariant === 'robert' ? 1.15 : 0.98),
+            0.95
+        );
     }
 
-    addPart(head, CHAR_GEO.nose, matSkin, 0, -0.025, eyeZ + 0.02, Math.PI * 0.45, 0, 0);
+    // 3D Sculpted Nose
+    addPart(
+        head,
+        isChild ? CHAR_GEO.noseChild : CHAR_GEO.noseAdult,
+        matSkin,
+        0,
+        isChild ? -0.036 : -0.024,
+        isChild ? 0.328 : 0.268,
+        0.08,
+        0,
+        0
+    );
 
+    // 3D Sculpted Mouth / Lips
+    const mouthY = isChild ? -0.118 : -0.128;
+    const mouthZ = isChild ? 0.304 : 0.244;
+    const lipScaleX = isChild ? 0.82 : (style.headVariant === 'nathalie' ? 1.12 : (isFemale ? 0.98 : 0.94));
+    const lipScaleY = isFemale ? 1.08 : 0.78;
+    addPart(head, CHAR_GEO.lipUpper, matLip, 0, mouthY + 0.006, mouthZ, 0.10, 0, 0, lipScaleX, lipScaleY, 0.9);
+    addPart(head, CHAR_GEO.lipLower, matLip, 0, mouthY - 0.008, mouthZ - 0.002, -0.10, 0, 0, lipScaleX * 0.92, lipScaleY, 0.9);
+
+    // Robert's signature 3D sculpted bushy golden-brown mustache (Robert.jpeg!)
     if (style.hasMustache) {
-        addPart(head, CHAR_GEO.mustache, matHair, 0, -0.092, eyeZ + 0.012);
-        addPart(head, CHAR_GEO.mouth, makeMat(0x9c6552, 0.7), 0, -0.125, eyeZ - 0.006, 0, 0, 0, 0.85, 0.8, 1);
-    } else if (style.hasRedLips) {
-        addPart(head, CHAR_GEO.mouth, makeMat(0xb82e30, 0.48), 0, -0.105, eyeZ - 0.002);
-    } else {
-        addPart(head, CHAR_GEO.mouth, makeMat(0xb07c68, 0.68), 0, -0.105, eyeZ - 0.004);
-    }
-
-    // --- 5. HAIR & HEADWEAR (Faithful to docs/*.png) ---
-    if (style.hairStyle === 'buzz') {
-        addPart(head, CHAR_GEO.hairCap, matHair, 0, 0.03, -0.015, -0.1, 0, 0, 1.01, 1.03, 1.01);
-    } else if (style.hairStyle === 'messy') {
-        // Robert's sculpted wavy/spiky dirty-blonde hair
-        addPart(head, CHAR_GEO.hairCap, matHair, 0, 0.04, -0.015, -0.12, 0, 0, 1.06, 1.08, 1.05);
-        addPart(head, CHAR_GEO.hairTuft, matHair, -0.09, 0.27, 0.10, 0.25, 0.2, 0.35, 1.15, 0.95, 1.0);
-        addPart(head, CHAR_GEO.hairTuft, matHair, 0.08, 0.29, 0.07, -0.1, 0.4, -0.25, 1.2, 1.0, 1.0);
-        addPart(head, CHAR_GEO.hairTuft, matHair, 0.0, 0.26, -0.12, -0.2, 0, 0, 1.2, 1.0, 1.1);
-        addPart(head, CHAR_GEO.hairTuft, matHair, -0.17, 0.18, 0.02, 0, 0, 0.4, 0.85, 0.9, 0.9);
-        addPart(head, CHAR_GEO.hairTuft, matHair, 0.17, 0.18, 0.02, 0, 0, -0.4, 0.85, 0.9, 0.9);
-    } else if (style.hairStyle === 'curly') {
-        // Esmeralda's wild cascading copper-ginger curls bursting from under beanie
-        addPart(head, CHAR_GEO.hairCap, matHair, 0, 0.03, -0.02, -0.1, 0, 0, 1.05, 1.05, 1.05);
+        const matStache = makeMat(style.mustacheColor ?? style.hair, 0.82, 0.02);
+        const my = -0.098;
+        const mz = 0.258;
+        addPart(head, CHAR_GEO.mustacheCenter, matStache, 0, my + 0.006, mz + 0.004, 0, 0, 0, 1.15, 0.88, 0.92);
         for (const side of [-1, 1]) {
-            addPart(head, CHAR_GEO.hairCurl, matHair, side * 0.27, 0.04, 0.04, 0.2, 0, side * 0.3);
-            addPart(head, CHAR_GEO.hairCurl, matHair, side * 0.32, -0.08, 0.02, 0.1, 0, side * 0.5);
-            addPart(head, CHAR_GEO.hairCurl, matHair, side * 0.30, -0.20, -0.03, -0.1, 0, side * 0.35);
-            addPart(head, CHAR_GEO.hairStrand, matHair, side * 0.36, -0.14, 0.06, 0.1, 0, side * 0.65);
-            addPart(head, CHAR_GEO.hairStrand, matHair, side * 0.24, -0.28, 0.04, 0.2, 0, side * 0.25);
+            addPart(head, CHAR_GEO.mustacheWing, matStache, side * 0.044, my - 0.003, mz - 0.002, 0.08, side * 0.22, side * -0.34, 1.25, 0.72, 0.75);
+            addPart(head, CHAR_GEO.mustacheWing, matStache, side * 0.080, my - 0.018, mz - 0.018, 0.12, side * 0.36, side * -0.58, 0.88, 0.56, 0.62);
         }
-        addPart(head, CHAR_GEO.hairLongBack, matHair, 0, -0.15, -0.20, 0.12, 0, 0, 1.05, 0.72, 1.1);
-    } else if (style.hairStyle === 'long') {
-        // Nathalie's long straight jet-black hair framing face & back
-        addPart(head, CHAR_GEO.hairCap, matHair, 0, 0.03, -0.015, -0.1, 0, 0, 1.04, 1.04, 1.04);
-        addPart(head, CHAR_GEO.hairLongBack, matHair, 0, -0.26, -0.20, 0.08, 0, 0);
-        addPart(head, CHAR_GEO.hairLongSide, matHair, -0.24, -0.21, 0.04, 0, 0, 0.08);
-        addPart(head, CHAR_GEO.hairLongSide, matHair, 0.24, -0.21, 0.04, 0, 0, -0.08);
+    }
+
+    // --- 5. HAIR & HEADWEAR (Faithful 3D silhouettes matching docs/*.jpeg!) ---
+    if (style.hairStyle === 'buzz') {
+        // Loke: 100% flush buzzcut fade baked onto the sculpted head mesh — ZERO floating eggshell!
+    } else if (style.hairStyle === 'curly_top') {
+        // Robert: tight brown sides/back + rich cluster of sculpted 3D curly locks on crown (Robert.jpeg!)
+        const matHairDark = makeMat(0x5e4028, 0.84, 0.02);
+        addPart(head, CHAR_GEO.hairCap, matHairDark, 0, 0.045, -0.015, -0.22, 0, 0, 0.92, 1.06, 1.00);
+        addPart(head, CHAR_GEO.hairBack, matHairDark, 0, 0.015, -0.012, 0, 0, 0, 0.92, 1.06, 1.00);
+        // Sculpted curly mop locks across the top & front forehead hairline
+        const curls: [number, number, number, number, number][] = [
+            [0.00, 0.315, 0.08, 1.12, 0],
+            [-0.085, 0.305, 0.10, 1.04, 1],
+            [0.085, 0.305, 0.10, 1.04, 0],
+            [-0.155, 0.255, 0.06, 0.95, 1],
+            [0.155, 0.255, 0.06, 0.95, 0],
+            [-0.045, 0.275, 0.17, 0.92, 0],
+            [0.055, 0.270, 0.17, 0.90, 1],
+            [-0.125, 0.235, 0.14, 0.86, 0],
+            [0.125, 0.235, 0.14, 0.86, 1],
+            [0.00, 0.335, -0.02, 1.18, 1],
+            [-0.105, 0.315, -0.03, 1.06, 0],
+            [0.105, 0.315, -0.03, 1.06, 1],
+            [-0.185, 0.225, -0.04, 0.92, 1],
+            [0.185, 0.225, -0.04, 0.92, 0],
+            [0.00, 0.295, -0.14, 1.10, 0],
+            [-0.105, 0.265, -0.14, 0.98, 1],
+            [0.105, 0.265, -0.14, 0.98, 0],
+        ];
+        for (let i = 0; i < curls.length; i++) {
+            const [cx, cy, cz, cs, alt] = curls[i];
+            addPart(head, CHAR_GEO.hairCurl, alt ? matHairDark : matHair, cx, cy, cz, i * 0.7, i * 1.1, i * 0.5, cs, cs * 0.88, cs);
+        }
+    } else if (style.hairStyle === 'wavy_long') {
+        // Esmeralda: LUSH FULL HEAD OF DARK-PURPLE CORKSCREW CURLS ("massor av korkskruvslockar")!
+        // 1. Solid STATIC dark-purple scalp base (NO HairShader -> 0% clipping into skull!)
+        const matPurpleBase = new THREE.MeshStandardMaterial({
+            color: style.hair,
+            roughness: 0.62,
+            metalness: 0.04,
+            flatShading: false
+        });
+        const matPurpleRich = new THREE.MeshStandardMaterial({
+            color: 0x573870, // Subtle lighter violet-purple highlight curls for depth
+            roughness: 0.56,
+            metalness: 0.04,
+            flatShading: false
+        });
+        addPart(head, CHAR_GEO.hairCap, matPurpleBase, 0, 0.052, -0.015, -0.22, 0, 0, 0.90, 1.12, 1.04);
+        addPart(head, CHAR_GEO.hairBack, matPurpleBase, 0, 0.012, -0.015, 0.04, 0, 0, 0.92, 1.14, 1.06);
+
+        // 2. Crown & upper-head corkscrew curls (STATIC, anchored solidly over top/sides/forehead hairline — ZERO skull clipping!)
+        const crownCurls: [number, number, number, number, number, number, number][] = [
+            // Front-crown parting curls framing forehead cleanly above brows
+            [-0.10, 0.33, 0.13, 0.20, 0.3, -0.45, 0],
+            [0.10, 0.33, 0.13, 0.20, -0.3, 0.45, 1],
+            [-0.18, 0.28, 0.11, 0.12, 0.8, -0.58, 1],
+            [0.18, 0.28, 0.11, 0.12, -0.8, 0.58, 0],
+            // Top apex crown volume curls
+            [0.00, 0.35, 0.05, -0.15, 0.5, 0.10, 1],
+            [-0.09, 0.35, -0.02, -0.10, 1.4, -0.35, 0],
+            [0.09, 0.35, -0.02, -0.10, -1.4, 0.35, 1],
+            [-0.19, 0.27, -0.04, -0.05, 2.0, -0.52, 0],
+            [0.19, 0.27, -0.04, -0.05, -2.0, 0.52, 1],
+            // Upper-back crown curls
+            [0.00, 0.32, -0.15, -0.35, 0.9, 0.0, 0],
+            [-0.13, 0.28, -0.16, -0.28, 2.5, -0.30, 1],
+            [0.13, 0.28, -0.16, -0.28, -2.5, 0.30, 0],
+        ];
+        for (let i = 0; i < crownCurls.length; i++) {
+            const [cx, cy, cz, rx, ry, rz, alt] = crownCurls[i];
+            addPart(head, CHAR_GEO.hairCorkscrewTop, alt ? matPurpleRich : matPurpleBase, cx, cy, cz, rx, ry, rz);
+        }
+
+        // 3. Outer & lower cascading 3D corkscrew ringlets (18 lush corkscrews starting HIGH & WIDE on crown/temples,
+        // tapering smoothly narrower down past her shoulders — zero skull clipping!)
+        for (const side of [-1, 1]) {
+            // Front-side temple corkscrews framing her face cleanly from high up
+            addPart(head, CHAR_GEO.hairCorkscrewM, matHair, side * 0.245, 0.22, 0.105, 0.04, side * 0.4, side * -0.14);
+            addPart(head, CHAR_GEO.hairCorkscrewL, matHair, side * 0.285, 0.21, 0.035, 0.05, side * 1.5, side * -0.16);
+            addPart(head, CHAR_GEO.hairCorkscrewM, matHair, side * 0.265, 0.11, 0.085, 0.04, side * 2.7, side * -0.12);
+            // Mid-side & behind-ear corkscrews
+            addPart(head, CHAR_GEO.hairCorkscrewL, matHair, side * 0.295, 0.19, -0.055, 0.08, side * 0.9, side * -0.14);
+            addPart(head, CHAR_GEO.hairCorkscrewL, matHair, side * 0.265, 0.18, -0.155, 0.10, side * 2.2, side * -0.10);
+            addPart(head, CHAR_GEO.hairCorkscrewM, matHair, side * 0.245, 0.08, -0.105, 0.08, side * 3.8, side * -0.10);
+            // Back-side corkscrews
+            addPart(head, CHAR_GEO.hairCorkscrewL, matHair, side * 0.185, 0.20, -0.245, 0.14, side * 1.1, side * -0.06);
+            addPart(head, CHAR_GEO.hairCorkscrewL, matHair, side * 0.105, 0.21, -0.285, 0.15, side * 2.9, side * -0.04);
+        }
+        // Center-back cascading corkscrews
+        addPart(head, CHAR_GEO.hairCorkscrewL, matHair, 0.0, 0.22, -0.305, 0.16, 0.5, 0);
+        addPart(head, CHAR_GEO.hairCorkscrewM, matHair, 0.0, 0.11, -0.285, 0.14, 3.3, 0);
+    } else if (style.hairStyle === 'pixie') {
+        // Nathalie: stylish short cropped side-parted dark-brown/black pixie cut (Nathalie.jpeg — ZERO horns!)
+        const matPixieHighlight = makeMat(0x362d27, 0.72, 0.03);
+        addPart(head, CHAR_GEO.hairCap, matHair, 0, 0.050, -0.015, -0.24, 0, 0, 0.90, 1.08, 1.02);
+        addPart(head, CHAR_GEO.hairBack, matHair, 0, 0.015, -0.016, 0.04, 0, 0, 0.91, 1.10, 1.04);
+        // Sculpted side-parted crown volume sweeping softly across top & back (no spiky cones!)
+        addPart(head, CHAR_GEO.hairPixieTuft, matPixieHighlight, -0.03, 0.285, 0.055, 0.15, 0.1, 0.18, 1.65, 0.72, 1.35);
+        addPart(head, CHAR_GEO.hairPixieTuft, matHair, 0.085, 0.265, 0.035, 0.12, -0.2, -0.28, 1.35, 0.68, 1.28);
+        addPart(head, CHAR_GEO.hairPixieTuft, matHair, 0.00, 0.265, -0.095, -0.18, 0, 0, 1.75, 0.85, 1.45);
+        addPart(head, CHAR_GEO.hairPixieTuft, matHair, -0.175, 0.155, -0.035, 0, 0, 0.22, 0.72, 1.05, 1.15);
+        addPart(head, CHAR_GEO.hairPixieTuft, matHair, 0.175, 0.155, -0.035, 0, 0, -0.22, 0.72, 1.05, 1.15);
     } else if (style.hairStyle === 'bangs') {
-        // Jordan's sandy-blonde bangs peeking out from under the beanie
-        addPart(head, CHAR_GEO.hairTuft, matHair, -0.09, 0.16, 0.26, 0.25, 0, 0.3, 1.0, 0.55, 0.7);
-        addPart(head, CHAR_GEO.hairTuft, matHair, 0.07, 0.16, 0.26, 0.25, 0, -0.3, 0.95, 0.55, 0.7);
-        addPart(head, CHAR_GEO.hairTuft, matHair, 0.0, 0.17, 0.27, 0.2, 0, 0.1, 0.85, 0.5, 0.65);
+        // Jordan: cute sandy-brown bangs peeking cleanly under front brim of beanie + side tufts (Jordan.jpeg)
+        addPart(head, CHAR_GEO.hairBangTuft, matHair, -0.055, 0.175, 0.295, 2.55, 0.15, 0.35, 1.05, 0.85, 0.62);
+        addPart(head, CHAR_GEO.hairBangTuft, matHair, 0.015, 0.182, 0.302, 2.50, -0.05, -0.18, 1.12, 0.92, 0.62);
+        addPart(head, CHAR_GEO.hairBangTuft, matHair, 0.082, 0.172, 0.288, 2.58, -0.20, -0.42, 0.95, 0.80, 0.60);
+        // Small sandy-brown side hair tufts peeking near ears under beanie
+        addPart(head, CHAR_GEO.hairBangTuft, matHair, -0.285, 0.085, 0.04, 2.8, 0, 0.18, 0.85, 0.95, 0.85);
+        addPart(head, CHAR_GEO.hairBangTuft, matHair, 0.285, 0.085, 0.04, 2.8, 0, -0.18, 0.85, 0.95, 0.85);
     }
 
+    // Ribbed knit beanie (Esmeralda & Jordan)
     if (style.hasBeanie) {
-        const matBeanie = makeMat(style.beanieColor ?? 0x454c54, 0.86, 0.02);
-        const beanieScale = style.isChild ? 1.22 : 1.04;
-        addPart(head, CHAR_GEO.beanie, matBeanie, 0, 0.08, -0.015, -0.18, 0, 0, beanieScale, beanieScale * 1.12, beanieScale);
-        addPart(head, CHAR_GEO.beanieRim, matBeanie, 0, 0.11, 0.0, Math.PI * 0.44, 0, 0, beanieScale, beanieScale, beanieScale);
+        const knitTex = getRibbedKnitTexture(style.beanieBaseHex ?? '#424a52', style.beanieStripeHex ?? '#555e68');
+        const matBeanie = makeMat(0xffffff, 0.86, 0.02, knitTex);
+        const bx = style.isChild ? 1.14 : 0.90;
+        const by = style.isChild ? 1.16 : 1.08;
+        const bz = style.isChild ? 1.12 : 0.98;
+        addPart(head, CHAR_GEO.beanieCrown, matBeanie, 0, style.isChild ? 0.11 : 0.10, -0.016, -0.22, 0, 0, bx, by, bz);
+        addPart(head, CHAR_GEO.beanieCuff, matBeanie, 0, style.isChild ? 0.18 : 0.16, -0.004, -0.22, 0, 0, bx, 1.0, bz);
         if (style.hasPomPom) {
-            addPart(head, CHAR_GEO.pomPom, matBeanie, 0, 0.44, -0.08, 0, 0, 0, 1.15, 1.15, 1.15);
+            addPart(head, CHAR_GEO.pomPom, makeMat(style.beanieColor ?? 0x46515c, 0.88, 0.02), 0, 0.45, -0.075, 0, 0, 0, 1.15, 1.15, 1.15);
         }
-    }
-
-    if (style.hasBandana) {
-        const matBandana = makeMat(style.bandanaColor ?? 0x5c6368, 0.84, 0.02);
-        addPart(head, CHAR_GEO.beanie, matBandana, 0, 0.06, -0.015, -0.18, 0, 0, 1.05, 0.94, 1.05);
-        addPart(head, CHAR_GEO.beanieRim, matBandana, 0, 0.10, 0.0, Math.PI * 0.44, 0, 0, 1.04, 1.04, 0.85);
-        // Knotted bandana tails at back of head
-        addPart(head, CHAR_GEO.bandanaKnot, matBandana, -0.06, 0.02, -0.33, -0.6, 0, 0.35);
-        addPart(head, CHAR_GEO.bandanaKnot, matBandana, 0.06, 0.02, -0.33, -0.6, 0, -0.35);
     }
 
     const rig: CharacterRig = {
@@ -756,6 +1594,10 @@ export const CharacterModels = {
             }
         } else {
             rig.activeHoldStyle = WeaponHoldStyle.NONE;
+            if (nodes?.laserSight) {
+                nodes.laserSight.visible = false;
+                nodes.laserSight.userData.weaponSupportsLaser = false;
+            }
         }
     },
 

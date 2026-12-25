@@ -29,10 +29,11 @@ export class PerformanceMonitor {
     private startTimes: Float32Array;
 
     private _lastFrameTotal: number = 0;
+    private _lastHeavyWarnTime: number = 0;
 
-    private _consoleLoggingEnabled: boolean = true;
-    private _aiLoggingEnabled: boolean = true;
-    private _shaderLoggingEnabled: boolean = true;
+    private _consoleLoggingEnabled: boolean = false;
+    private _aiLoggingEnabled: boolean = false;
+    private _shaderLoggingEnabled: boolean = false;
     private _logHijackEnabled: boolean = false;
 
     // ZERO-GC: Pre-allocated ring-buffer for logs (100 slots reused, no Array.push)
@@ -133,13 +134,12 @@ export class PerformanceMonitor {
     public silenceWarnings: boolean = false; // Prevent console spam during heavy loads
 
     public startFrame() {
-        // Relaxed Guard: Enable if in session OR if debug mode is active.
-        // This allows capturing preloader and menu metrics when the developer opts-in.
+        // Strict Performance Guard: Only run profiler overhead when debugMode or explicit recording is active!
+        // Prevents unnecessary performance.now() / memory / shader polling & console spam during normal gameplay.
         const hudState = (window as any).HudStore?.getState();
-        const hudVisible = hudState ? !!hudState.hudVisible : false;
         const debugMode = hudState ? !!hudState.debugMode : false;
 
-        this.enabled = hudVisible || debugMode;
+        this.enabled = debugMode || this._isRecording;
 
         if (!this.enabled) {
             this._lastRenderFpsUpdate = 0;
@@ -635,7 +635,12 @@ export class PerformanceMonitor {
         this._lastFrameTotal = totalTime;
 
         if (totalTime > threshold && this._consoleLoggingEnabled) {
-            console.warn(`[${context}] HEAVY FRAME: ${Math.round(totalTime)} ms. Check Performance Tab.`);
+            // Rate-limit to max 1 warning per 5 seconds so console formatting never creates an FPS death spiral
+            const now = performance.now();
+            if (now - this._lastHeavyWarnTime > 5000) {
+                this._lastHeavyWarnTime = now;
+                console.warn(`[${context}] HEAVY FRAME: ${Math.round(totalTime)} ms. Check Performance Tab.`);
+            }
         }
     }
 }

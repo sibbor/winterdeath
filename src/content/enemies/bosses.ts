@@ -43,6 +43,8 @@ export const BOSSES: Record<number, { id: number; name: string; story: string; d
             {
                 type: EnemyAttackType.HIT,
                 damage: 30,
+                chargeTime: 280,
+                activeTime: 340,
                 cooldown: 500
             },
             {
@@ -50,8 +52,8 @@ export const BOSSES: Record<number, { id: number; name: string; story: string; d
                 damage: 25,
                 range: 25.0,
                 radius: 5,
-                activeTime: 3000,
-                chargeTime: 250,
+                activeTime: 1050,
+                chargeTime: 520,
                 cooldown: 10000,
                 effect: StatusEffectID.FREEZING,
             },
@@ -73,6 +75,8 @@ export const BOSSES: Record<number, { id: number; name: string; story: string; d
             {
                 type: EnemyAttackType.HIT,
                 damage: 30,
+                chargeTime: 280,
+                activeTime: 340,
                 cooldown: 500
             },
             {
@@ -102,6 +106,8 @@ export const BOSSES: Record<number, { id: number; name: string; story: string; d
             {
                 type: EnemyAttackType.HIT,
                 damage: 35,
+                chargeTime: 280,
+                activeTime: 340,
                 cooldown: 500
             },
             {
@@ -131,13 +137,16 @@ export const BOSSES: Record<number, { id: number; name: string; story: string; d
             {
                 type: EnemyAttackType.HIT,
                 damage: 30,
+                chargeTime: 280,
+                activeTime: 340,
                 cooldown: 500
             },
             {
                 type: EnemyAttackType.MAGNETIC_CHAIN,
                 damage: 15,
                 range: 20.0,
-                activeTime: 2500,
+                chargeTime: 550,
+                activeTime: 2600,
                 cooldown: 15000,
                 effect: StatusEffectID.SLOWED,
             }

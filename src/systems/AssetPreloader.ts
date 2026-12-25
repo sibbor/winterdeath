@@ -25,6 +25,7 @@ import { registerSoundGenerators } from '../utils/audio/AudioLib';
 import { audioEngine } from '../utils/audio/AudioEngine';
 import { FXSystem } from './FXSystem';
 import { ZombieRenderer } from '../core/renderers/ZombieRenderer';
+import { warmupProceduralTextures, isProceduralTexturesReady } from '../utils/assets/procedural';
 import { COLLECTIBLES } from '../content/collectibles';
 import { WEAPONS } from '../content/weapons';
 import { FXParticleType } from '../types/FXTypes';
@@ -78,6 +79,50 @@ const TREE_TYPES = [VEGETATION_TYPE.PINE, VEGETATION_TYPE.SPRUCE, VEGETATION_TYP
 
 // Reusable dummy scene for compilation
 const _dummyScene = new THREE.Scene();
+
+/**
+ * Computes the actual WebGL shader-program permutation key for a material.
+ * Collapses hundreds of standard colored MeshStandardMaterials into a handful of true
+ * GPU shader programs instead of compiling once per material.uuid!
+ */
+function getMaterialShaderKey(mat: any): string {
+    if (!mat) return 'null';
+    const customKey = typeof mat.customProgramCacheKey === 'function' ? mat.customProgramCacheKey() : '';
+    const hasCustomObc = mat.onBeforeCompile && mat.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile;
+    // ShaderMaterials and unkeyed onBeforeCompile materials keep their uuid so no custom shader is ever skipped
+    if (mat.isShaderMaterial || (hasCustomObc && !customKey)) {
+        return `${mat.type}_${mat.uuid}`;
+    }
+    const flags =
+        (mat.map ? 1 : 0) |
+        (mat.bumpMap ? 2 : 0) |
+        (mat.normalMap ? 4 : 0) |
+        (mat.roughnessMap ? 8 : 0) |
+        (mat.alphaMap ? 16 : 0) |
+        (mat.emissiveMap ? 32 : 0) |
+        (mat.vertexColors ? 64 : 0) |
+        (mat.flatShading ? 128 : 0) |
+        (mat.transparent ? 256 : 0) |
+        (mat.alphaTest > 0 ? 512 : 0) |
+        (mat.fog === false ? 1024 : 0) |
+        ((mat.side ?? 0) << 11) |
+        ((mat.blending ?? 1) << 13);
+    return `${mat.type}_${customKey}_${flags}`;
+}
+
+function getMeshProgramSignature(mesh: any): string {
+    const mat = mesh.material;
+    let matKey = '';
+    if (Array.isArray(mat)) {
+        for (let m = 0; m < mat.length; m++) {
+            matKey += getMaterialShaderKey(mat[m]);
+            if (m < mat.length - 1) matKey += ',';
+        }
+    } else {
+        matKey = getMaterialShaderKey(mat);
+    }
+    return `${matKey}_${mesh.isInstancedMesh ? 1 : 0}_${mesh.isSkinnedMesh ? 1 : 0}_${mesh.castShadow ? 1 : 0}_${mesh.receiveShadow ? 1 : 0}`;
+}
 
 export const AssetPreloader = {
     systemId: SystemID.ASSET_PRELOADER,
@@ -305,61 +350,75 @@ export const AssetPreloader = {
             const isMobile = checkIsMobileDevice();
 
             // =========================================================
-            // iOS WATCHDOG BYPASS (Time-Slicer)
+            // SMART SHADER-SIGNATURE COMPILE (Fast on Desktop, Safe Time-Slicing on Mobile)
             // =========================================================
             const safeCompileAsync = async (rootNode: THREE.Object3D, logName: string) => {
-                // Calculate size of compilation batch
-                let objCount = 0;
+                // Deduplicate meshes by true WebGL shader-program signature so we only compile each
+                // unique GPU program once (reduces ~1,200 meshes down to ~15-35 unique programs!)
+                _compileTargets.length = 0;
+                const seenPrograms = new Set<string>();
+                const hiddenDuplicates: THREE.Object3D[] = [];
+
                 _traverseStack.length = 0;
                 _traverseStack.push(rootNode);
+
                 while (_traverseStack.length > 0) {
                     const obj = _traverseStack.pop() as any;
-                    if (obj.isMesh || obj.isSkinnedMesh) objCount++;
-                    for (let i = 0; i < obj.children.length; i++) _traverseStack.push(obj.children[i]);
-                }
-
-                // If the batch is small and we are on desktop, use the fast path.
-                // Otherwise, use time-slicing to prevent UI freezes.
-                if (!isMobile && objCount < 50) {
-                    engine.renderer.compile(_dummyScene, engine.camera.threeCamera);
-                    return;
-                }
-
-                console.log(`📱 [AssetPreloader] Time-slicing ${logName} to bypass iOS Watchdog...`);
-                _compileTargets.length = 0;
-
-                _traverseStack.length = 0;
-                _traverseStack.push(rootNode);
-
-                while (_traverseStack.length > 0) {
-                    const obj = _traverseStack.pop() as THREE.Object3D;
-                    // Fast array approach instead of Map. We only push visible objects!
-                    if (((obj as any).isMesh || (obj as any).isSkinnedMesh) && obj.visible) {
-                        obj.visible = false;
-                        _compileTargets.push(obj);
+                    if ((obj.isMesh || obj.isSkinnedMesh) && obj.visible) {
+                        const sig = getMeshProgramSignature(obj);
+                        if (!seenPrograms.has(sig)) {
+                            seenPrograms.add(sig);
+                            _compileTargets.push(obj);
+                        } else {
+                            // Temporarily hide duplicate-program meshes so renderer.compile skips them!
+                            obj.visible = false;
+                            hiddenDuplicates.push(obj);
+                        }
                     }
                     for (let i = 0; i < obj.children.length; i++) _traverseStack.push(obj.children[i]);
                 }
 
-                const CHUNK_SIZE = 15;
-                for (let i = 0; i < _compileTargets.length; i += CHUNK_SIZE) {
-                    const chunkEnd = Math.min(i + CHUNK_SIZE, _compileTargets.length);
-                    for (let c = i; c < chunkEnd; c++) _compileTargets[c].visible = true;
-
-                    engine.renderer.compile(_dummyScene, engine.camera.threeCamera);
-
-                    for (let c = i; c < chunkEnd; c++) _compileTargets[c].visible = false;
-
-                    if (yieldToMain) {
-                        await yieldToMain();
+                // Desktop fast path: compile all unique shader permutations cleanly without 20ms rAF sleeps
+                if (!isMobile) {
+                    if (_compileTargets.length <= 60) {
+                        engine.renderer.compile(_dummyScene, engine.camera.threeCamera);
                     } else {
-                        await new Promise<void>(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+                        for (let i = 0; i < _compileTargets.length; i++) _compileTargets[i].visible = false;
+                        const DESKTOP_CHUNK = 35;
+                        for (let i = 0; i < _compileTargets.length; i += DESKTOP_CHUNK) {
+                            const chunkEnd = Math.min(i + DESKTOP_CHUNK, _compileTargets.length);
+                            for (let c = i; c < chunkEnd; c++) _compileTargets[c].visible = true;
+                            engine.renderer.compile(_dummyScene, engine.camera.threeCamera);
+                            for (let c = i; c < chunkEnd; c++) _compileTargets[c].visible = false;
+                            if (yieldToMain) await yieldToMain();
+                        }
+                        for (let i = 0; i < _compileTargets.length; i++) _compileTargets[i].visible = true;
                     }
+                } else {
+                    // Mobile / iOS Watchdog protection: time-slice unique shader compilations
+                    console.log(`📱 [AssetPreloader] Time-slicing ${logName} (${_compileTargets.length} unique shaders)...`);
+                    for (let i = 0; i < _compileTargets.length; i++) _compileTargets[i].visible = false;
+                    const CHUNK_SIZE = 12;
+                    for (let i = 0; i < _compileTargets.length; i += CHUNK_SIZE) {
+                        const chunkEnd = Math.min(i + CHUNK_SIZE, _compileTargets.length);
+                        for (let c = i; c < chunkEnd; c++) _compileTargets[c].visible = true;
+
+                        engine.renderer.compile(_dummyScene, engine.camera.threeCamera);
+
+                        for (let c = i; c < chunkEnd; c++) _compileTargets[c].visible = false;
+
+                        if (yieldToMain) {
+                            await yieldToMain();
+                        } else {
+                            await new Promise<void>(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+                        }
+                    }
+                    for (let i = 0; i < _compileTargets.length; i++) _compileTargets[i].visible = true;
                 }
 
-                // Fast restore. We know all objects in _compileTargets started as visible=true.
-                for (let i = 0; i < _compileTargets.length; i++) {
-                    _compileTargets[i].visible = true;
+                // Restore visibility of duplicate-program meshes
+                for (let i = 0; i < hiddenDuplicates.length; i++) {
+                    hiddenDuplicates[i].visible = true;
                 }
             };
 
@@ -387,21 +446,7 @@ export const AssetPreloader = {
                         }
 
                         if (current.isMesh && current.material) {
-                            const isInstanced = !!current.isInstancedMesh;
-                            const isSkinned = !!current.isSkinnedMesh;
-
-                            let matIds = '';
-                            if (Array.isArray(current.material)) {
-                                for (let m = 0; m < current.material.length; m++) {
-                                    matIds += current.material[m].uuid;
-                                    if (m < current.material.length - 1) matIds += ',';
-                                }
-                            } else {
-                                matIds = current.material.uuid;
-                            }
-
-                            const signature = `${matIds}_${isInstanced}_${isSkinned}_${current.castShadow}_${current.receiveShadow}`;
-
+                            const signature = getMeshProgramSignature(current);
                             if (!compiledSignatures.has(signature)) {
                                 compiledSignatures.add(signature);
                                 isUniquePermutation = true;
@@ -424,43 +469,31 @@ export const AssetPreloader = {
                 sharedPoolCompiled = true;
             }
 
-            // 4. COMPILE SCENE SPECIFICS & WARMUP FRAME
+            // 4. LIGHTWEIGHT SECTOR SHADER WARMUP (Eliminates building the entire sector twice!)
+            // Instead of running full SectorBuilder.build() and throwing the whole world away right
+            // before GameSessionSetup builds it live, we only warm up the sector's unique GPU shaders:
+            // ground, procedural textures, boss, and GPU-instanced ZombieRenderer!
             let warmupZombieRenderer: ZombieRenderer | null = null;
             if (isSector) {
-                // --- FULL SECTOR POPULATION [WARMUP] ---
-                // We build the full world here so all meshes are present during the final compile call
                 beginInternal('sector_build');
-                const sectorDef = SectorSystem.getSector(sectorId ?? 0);
-                if (sectorDef) {
-                    const warmupCtx = SectorBuilder.createWarmupContext(_dummyScene, sectorId ?? 0, yieldToMain);
-                    await SectorBuilder.build(warmupCtx, sectorDef);
+                if (!isProceduralTexturesReady()) {
+                    await warmupProceduralTextures();
                 }
 
-                // Boss
+                const sectorDef = SectorSystem.getSector(sectorId ?? 0);
+                if (sectorDef && sectorDef.ground !== undefined && sectorDef.ground !== null) {
+                    const warmupCtx = SectorBuilder.createWarmupContext(_dummyScene, sectorId ?? 0, yieldToMain);
+                    await SectorBuilder.generateGround(warmupCtx, sectorDef.ground, { width: 1, depth: 1 });
+                }
+
+                // Boss unique materials/shaders (chains, ice, necrotic textures, HairShader)
                 const bossData = BOSSES[sectorId ?? 0];
                 if (bossData) {
                     _dummyScene.add(ModelFactory.createBoss('Boss', bossData));
                 }
 
-                // Zombies (including GPU instanced ZombieRenderer shader warmup so first spawn never stalls)
+                // GPU instanced ZombieRenderer shader warmup (all 6 variants share 1 compiled program)
                 warmupZombieRenderer = new ZombieRenderer(_dummyScene, 4);
-                const zombieKeys = Object.keys(ZOMBIE_TYPES);
-                for (let i = 0; i < zombieKeys.length; i++) {
-                    const typeKey = zombieKeys[i];
-                    const zData = ZOMBIE_TYPES[typeKey];
-                    const z = ModelFactory.createZombie(`warmup_zombie_${typeKey}`, zData);
-                    z.position.set(0, -1000, 0);
-                    _dummyScene.add(z);
-                }
-
-                // Cleanup loose lights created by SectorBuilder before compilation
-                _toRemoveObjs.length = 0;
-                _dummyScene.traverse(obj => {
-                    if ((obj as any).isPointLight || (obj as any).isSpotLight) {
-                        if (!obj.userData.isProxy && obj.name !== 'flashlight') _toRemoveObjs.push(obj);
-                    }
-                });
-                for (let i = 0; i < _toRemoveObjs.length; i++) _toRemoveObjs[i].removeFromParent();
 
                 endInternal('sector_build');
             }
@@ -551,17 +584,17 @@ export const AssetPreloader = {
 
         const matSignatureSet = new Set<string>();
 
-        const add = (obj: THREE.Object3D, createInstanced: boolean = true, forceShadow: boolean = false) => {
-            // Fast signature check to prevent adding 100 versions of the same material mesh
+        // Fast shader-program deduplication while populating shared pool
+        const add = (obj: THREE.Object3D, createInstanced: boolean = false, forceShadow: boolean = false) => {
             let hasUniqueMat = false;
             _traverseStack.length = 0;
             _traverseStack.push(obj);
             while (_traverseStack.length > 0) {
                 const curr = _traverseStack.pop() as any;
                 if (curr.isMesh && curr.material) {
-                    const uuid = Array.isArray(curr.material) ? curr.material[0].uuid : curr.material.uuid;
-                    if (!matSignatureSet.has(uuid)) {
-                        matSignatureSet.add(uuid);
+                    const sig = getMeshProgramSignature(curr);
+                    if (!matSignatureSet.has(sig)) {
+                        matSignatureSet.add(sig);
                         hasUniqueMat = true;
                     }
                 }
@@ -648,7 +681,7 @@ export const AssetPreloader = {
         const dummyFogMat = MATERIALS_FOG.getMaterial();
         add(new THREE.InstancedMesh(GEOMETRY.plane, dummyFogMat, 1), false);
 
-        // FX
+        // FX (no per-item rAF sleep — creating 32 single-instance meshes takes < 2ms!)
         for (let f = 0; f < ALL_FX.length; f++) {
             const fxType = ALL_FX[f];
             const fxMesh = FXSystem._getInstancedMesh(null as any, fxType);
@@ -663,8 +696,8 @@ export const AssetPreloader = {
             dummy.receiveShadow = isSolid;
 
             add(dummy, false);
-            if (yieldToMain) await yieldToMain();
         }
+        if (yieldToMain) await yieldToMain();
 
         // Weather materials (instanced volumetric custom ShaderMaterials)
         const weatherTypes = [WeatherType.RAIN, WeatherType.SNOW, WeatherType.ASH, WeatherType.EMBER];
@@ -679,38 +712,36 @@ export const AssetPreloader = {
         }
 
         // --- COMMON GAME ASSETS ---
-        add(ObjectGenerator.createChest(ChestType.BIG), true, true);
-        add(ObjectGenerator.createChest(ChestType.STANDARD), true, true);
+        // Only pass createInstanced=true for props actually rendered as InstancedMeshes!
+        add(ObjectGenerator.createChest(ChestType.BIG), false, true);
+        add(ObjectGenerator.createChest(ChestType.STANDARD), false, true);
         add(ObjectGenerator.createBarrel(false), true, true);
         add(ObjectGenerator.createStreetLamp(), true, true);
         add(ObjectGenerator.createFence(), true, true);
 
-        // POI - Only Church as a representative complex building
-        add(PoiGenerator.createChurch(), true, true);
-        add(PoiGenerator.createCampfire(), true, true);
+        // POI - Representative complex building & campfire
+        add(PoiGenerator.createChurch(), false, true);
+        add(PoiGenerator.createCampfire(), false, true);
 
+        // Zombie corpse material warmup (1 representative corpse shares shader with all types)
+        add(ObjectGenerator.createDeadBody(DEAD_BODY_TYPES[0]), false, true);
 
-        // Zombies corpse
-        for (let i = 0; i < DEAD_BODY_TYPES.length; i++) add(ObjectGenerator.createDeadBody(DEAD_BODY_TYPES[i]), true, true);
+        // Representative vehicle shaders (standard car + boat)
+        add(VehicleGenerator.createVehicle(VehicleID.STATION_WAGON as any), false, true);
+        add(VehicleGenerator.createBoat(), false, true);
 
-        // Vehicles models
-        for (const v in VEHICLES) {
-            const vId = Number(v) as VehicleType;
-            add(vId === VehicleID.BOAT ? VehicleGenerator.createBoat() : VehicleGenerator.createVehicle(vId), true, true);
+        // Player (includes all 12 weapons + laserSight + standard flat-shaded materials)
+        // & Esmeralda (includes HairShader GPU material) — NEVER instanced!
+        add(ModelFactory.createPlayer(), false, true);
+        const esmeraldaData = FAMILY_MEMBERS.find((fm) => fm.id === 2) || FAMILY_MEMBERS[0];
+        if (esmeraldaData) {
+            add(ModelFactory.createFamilyMember(esmeraldaData), false, true);
         }
 
-        // Player & family models
-        add(ModelFactory.createPlayer(), true, true);
-        for (let i = 0; i < FAMILY_MEMBERS.length; i++) add(ModelFactory.createFamilyMember(FAMILY_MEMBERS[i]), true, true);
-
-        // Collectible models
-        const warmedModels: string[] = [];
-        for (const key in COLLECTIBLES) {
-            const mType = (COLLECTIBLES as any)[key].modelType;
-            if (mType && warmedModels.indexOf(mType) === -1) {
-                warmedModels.push(mType);
-                add(ModelFactory.createCollectible(mType), true, true);
-            }
+        // Collectible models (1 representative — all share standard shader)
+        const firstCollectibleKey = Object.keys(COLLECTIBLES)[0];
+        if (firstCollectibleKey && (COLLECTIBLES as any)[firstCollectibleKey]?.modelType) {
+            add(ModelFactory.createCollectible((COLLECTIBLES as any)[firstCollectibleKey].modelType), false, true);
         }
 
         await VegetationGenerator.initNaturePrototypes(yieldToMain);

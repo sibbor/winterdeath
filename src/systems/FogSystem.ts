@@ -63,14 +63,12 @@ export class FogSystem implements System {
         const engine = WinterEngine.getInstance();
 
         // 1. BASELINE FOG (FogExp2)
-        // VINTERDÖD FIX: Smart Density Normalization.
-        // High values (e.g. 200) are treated as "Atmospheric Distance" and scaled down.
-        // Low values (< 1.0) are treated as raw coefficients.
-        let fallbackDensity = density <= 0 ? 0 : (density < 1.0 ? density : density * 0.0001);
+        // VINTERDÖD FIX: Smart Density Normalization for top-down camera (50m–80m ground distance).
+        // High values (e.g. 200) are treated as "Atmospheric Distance" and scaled down gently so fog never swallows the ground in black.
+        let fallbackDensity = density <= 0 ? 0 : (density < 1.0 ? density * 0.45 : density * 0.000045);
 
-        // Safety cap: Even at 100% density, we must allow light to penetrate slightly.
-        // 0.04 is very thick but not pitch black.
-        fallbackDensity = Math.min(fallbackDensity, 0.04);
+        // Safety cap: Keeps moody winter mist visible without turning the whole sector pitch black.
+        fallbackDensity = Math.min(fallbackDensity, 0.011);
 
         if (color) {
             this.targetColor.copy(color);

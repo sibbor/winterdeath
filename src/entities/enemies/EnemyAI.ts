@@ -404,26 +404,34 @@ export const EnemyAI = {
             }
         }
 
-        // --- 6. DROWNING ---
+        // --- 6. DROWNING (Zombies thrash, roll/list violently & flail arms while splashing) ---
         if ((enemy.statusFlags & EnemyFlags.DROWNING) !== 0 && enemy.deathState === EnemyDeathState.ALIVE) {
             enemy.drownTimer += delta;
+            const dPhase = enemy.drownTimer * 9.5 + (enemy.id ? enemy.id.charCodeAt(enemy.id.length - 1) : 0);
 
             if (water) {
-                const targetY = _buoyancyResult.waterLevel - 0.2;
-                enemy.mesh.position.y = THREE.MathUtils.lerp(enemy.mesh.position.y, targetY, 3 * delta);
+                // Bob frantically up and down in the water as they struggle
+                const bob = Math.sin(dPhase * 1.15) * 0.22;
+                const targetY = _buoyancyResult.waterLevel - 0.32 + bob;
+                enemy.mesh.position.y = THREE.MathUtils.lerp(enemy.mesh.position.y, targetY, Math.min(1.0, 6 * delta));
             }
 
+            // Dramatic listing/rolling body thrash ("kränga med kroppen")
+            const targetRollZ = Math.sin(dPhase) * 0.56 + Math.cos(dPhase * 1.7) * 0.18;
+            const targetPitchX = -0.32 + Math.sin(dPhase * 0.78) * 0.42;
+            enemy.mesh.rotation.z = THREE.MathUtils.lerp(enemy.mesh.rotation.z, targetRollZ, Math.min(1.0, 12 * delta));
+            enemy.mesh.rotation.x = THREE.MathUtils.lerp(enemy.mesh.rotation.x, targetPitchX, Math.min(1.0, 12 * delta));
+            enemy.mesh.rotation.y += Math.sin(dPhase * 0.6) * 2.2 * delta;
+
             const dj = delta * 60;
-            enemy.mesh.position.x += (Math.random() - 0.5) * 0.18 * dj;
-            enemy.mesh.position.z += (Math.random() - 0.5) * 0.18 * dj;
-            enemy.mesh.rotation.x += (Math.random() - 0.5) * 0.3 * dj;
-            enemy.mesh.rotation.z += (Math.random() - 0.5) * 0.3 * dj;
+            enemy.mesh.position.x += Math.sin(dPhase * 1.3) * 0.045 * dj;
+            enemy.mesh.position.z += Math.cos(dPhase * 1.1) * 0.045 * dj;
 
             enemy.drownDmgTimer += delta;
-            if (enemy.drownDmgTimer >= 0.15) {
+            if (enemy.drownDmgTimer >= 0.16) {
                 enemy.drownDmgTimer = 0;
-                if (water) water.spawnRipple(enemy.mesh.position.x, enemy.mesh.position.z, 0.9, 1.2);
-                callbacks.spawnParticle(enemy.mesh.position.x, _buoyancyResult.waterLevel, enemy.mesh.position.z, FXParticleType.SPLASH, 4);
+                if (water) water.spawnRipple(enemy.mesh.position.x, enemy.mesh.position.z, 1.0, 1.35);
+                callbacks.spawnParticle(enemy.mesh.position.x, _buoyancyResult.waterLevel, enemy.mesh.position.z, FXParticleType.SPLASH, 6);
 
                 const tickDmg = enemy.maxHp * 0.05;
                 enemy.hp -= tickDmg;
@@ -836,8 +844,8 @@ export const EnemyAI = {
                     if (enemy.attackTimer <= 0) {
                         if (att && att.type === EnemyAttackType.JUMP) {
                             if (distSq < (att.range || 6) * (att.range || 6)) {
-                                callbacks.handlePlayerHit(att.damage, enemy, DamageType.PHYSICAL, DamageID.PHYSICAL, false, att.effect, att.effectDuration, att.effectDamage, att.type);
-                                if (enemy.type === EnemyType.RUNNER) {
+                                const hitLanded = callbacks.handlePlayerHit(att.damage, enemy, DamageType.PHYSICAL, DamageID.PHYSICAL, false, att.effect, att.effectDuration, att.effectDamage, att.type);
+                                if (hitLanded && enemy.type === EnemyType.RUNNER) {
                                     logStateChange(simTime, enemy, AIState.GRAPPLE, 'JUMP_LANDED');
                                     enemy.state = AIState.GRAPPLE;
                                     enemy.statusFlags |= EnemyFlags.GRAPPLING;
@@ -845,6 +853,9 @@ export const EnemyAI = {
                                     enemy.attackTimer = -1;
                                     enemy.attackCooldowns[att.type] = att.cooldown;
                                     break;
+                                } else if (!hitLanded && callbacks.spawnParticle) {
+                                    // Runner pounce was dodged/parried — recoil past player
+                                    callbacks.spawnParticle(playerPos.x, playerPos.y + 1.1, playerPos.z, FXParticleType.SPARK, 6, undefined, undefined, 0xa8e6ff, 0.85);
                                 }
                             }
                         }

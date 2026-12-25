@@ -576,9 +576,10 @@ export class SectorSystem implements System {
 
         // --- Ambient Light Sync ---
         // SkySystem owns the lights, but SectorSystem drives the intensity for zones
+        // Calibrated for Three.js 0.188 PBR/ACESFilmic so dark zones stay moody without going pitch black
         if (engine.systems.sky) {
             const hemi = engine.scene.getObjectByName(SKY_SYSTEM.HEMI_LIGHT) as THREE.HemisphereLight;
-            if (hemi) hemi.intensity = this._currAmbient;
+            if (hemi) hemi.intensity = Math.max(0.55, this._currAmbient * 1.65);
         }
 
         // --- Ground Color Sync (lazy cache) ---

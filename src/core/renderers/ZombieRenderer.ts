@@ -1,15 +1,29 @@
 import * as THREE from 'three';
-import { ZombieModels } from '../../utils/assets/models/ZombieModels';
+import { ZombieModels, ZombieGender, ZombieTexturePreset } from '../../utils/assets/models/ZombieModels';
 import { ZOMBIE_TYPES, POOL_ZOMBIE_PER_TYPE_MAX } from '../../content/constants';
-import { Enemy, AIState, EnemyDeathState, EnemyType } from '../../entities/enemies/EnemyTypes';
-import { WeaponID } from '../../entities/player/CombatTypes';
+import { Enemy, AIState, EnemyDeathState, EnemyType, EnemyFlags } from '../../entities/enemies/EnemyTypes';
+import { WeaponID, EnemyAttackType } from '../../entities/player/CombatTypes';
 import { COLORS, ENEMY_COLORS } from '../../utils/ui/ColorUtils';
+
+// Subtle per-zombie clothing & necrotic skin tint palette (Zero-GC instanced variety)
+const ZOMBIE_TINT_PALETTE = [
+    0xffffff,
+    0xeadcd4,
+    0xd6e2dc,
+    0xded6ca,
+    0xcfd8e4,
+    0xe8d4d0,
+    0xdadcc6,
+    0xd2ccc8,
+];
 
 export class ZombieRenderer {
     private meshes: Record<string, THREE.InstancedMesh> = {};
     private _animAttrs: Record<string, THREE.InstancedBufferAttribute> = {};
+    private _animExtraAttrs: Record<string, THREE.InstancedBufferAttribute> = {};
     private _meshList: THREE.InstancedMesh[] = []; // Cached list for fast O(1) iteration
     private _animAttrList: THREE.InstancedBufferAttribute[] = [];
+    private _animExtraAttrList: THREE.InstancedBufferAttribute[] = [];
     private scene: THREE.Scene;
     private maxInstances: number;
 
@@ -24,28 +38,35 @@ export class ZombieRenderer {
         this.scene = scene;
         this.maxInstances = maxInstances;
 
-        // Initialize InstancedMeshes for each type (each gets its own cloned geometry so aAnimParams attribute is per-type)
-        this.createInstances(EnemyType.WALKER, this.getMat(0));
-        this.createInstances(EnemyType.RUNNER, this.getMat(1));
-        this.createInstances(EnemyType.TANK, this.getMat(2));
-        this.createInstances(EnemyType.BLOATER, this.getMat(3));
+        // Initialize InstancedMeshes for each type + male/female variants for Walker & Runner
+        this.createInstances(`${EnemyType.WALKER}_male`, EnemyType.WALKER, 'male', ZombieRenderer.createZombieMaterial(0, 0));
+        this.createInstances(`${EnemyType.WALKER}_female`, EnemyType.WALKER, 'female', ZombieRenderer.createZombieMaterial(0, 1));
+        this.createInstances(`${EnemyType.RUNNER}_male`, EnemyType.RUNNER, 'male', ZombieRenderer.createZombieMaterial(1, 2));
+        this.createInstances(`${EnemyType.RUNNER}_female`, EnemyType.RUNNER, 'female', ZombieRenderer.createZombieMaterial(1, 0));
+        this.createInstances(`${EnemyType.TANK}_male`, EnemyType.TANK, 'male', ZombieRenderer.createZombieMaterial(2, 1));
+        this.createInstances(`${EnemyType.BLOATER}_male`, EnemyType.BLOATER, 'male', ZombieRenderer.createZombieMaterial(3, 3));
 
         this._updateMeshList();
     }
 
-    private getMat(styleId: number) {
-        // Vertex-colored flat-shaded zombie material with true pivot-rotated GPU zombie articulation
+    /**
+     * Shared GPU-articulated zombie material used by BOTH live gameplay (ZombieRenderer)
+     * and the 3D Model Viewer so every animation tweak applies 1:1 everywhere.
+     */
+    public static createZombieMaterial(styleId: number, texPreset: ZombieTexturePreset = 0): THREE.MeshStandardMaterial {
+        // Vertex-colored + flesh-wound textured flat-shaded zombie material with GPU articulation
         const m = new THREE.MeshStandardMaterial({
             color: 0xffffff,
             vertexColors: true,
-            roughness: 0.78,
-            metalness: 0.06,
+            map: ZombieModels.getTexture(texPreset),
+            roughness: 0.82,
+            metalness: 0.04,
             flatShading: true
         });
         m.userData.uTime = { value: 0 };
         m.userData.uStyle = { value: styleId };
-        // Share a single compiled WebGL program across all 4 zombie styles (uStyle is a uniform)
-        m.customProgramCacheKey = () => 'zombie_instanced_v1';
+        // Share a single compiled WebGL program across all zombie styles (uStyle is a uniform)
+        m.customProgramCacheKey = () => 'zombie_instanced_v2';
         m.onBeforeCompile = (shader) => {
             shader.uniforms.uTime = m.userData.uTime;
             shader.uniforms.uStyle = m.userData.uStyle;
@@ -53,42 +74,114 @@ export class ZombieRenderer {
                 uniform float uTime;
                 uniform float uStyle;
                 attribute vec4 aAnimParams;
+                attribute vec4 aAnimExtra;
                 ${shader.vertexShader}
             `.replace(
                 '#include <begin_vertex>',
                 `
                 #include <begin_vertex>
                 // aAnimParams: x = stable phase, y = moveWeight (0..1.4), z = attackLunge (-0.5..1.0), w = seed
+                // aAnimExtra:  x = reachWeight (0=unaware/idle, 1=alert/chasing/attacking), y = attackTypeId (0..5), z = attackSignedProg (-1..0 charge, 0..1 strike), w = shambleRoll
                 float zPhase = aAnimParams.x;
                 float moveW = aAnimParams.y;
                 float atkLunge = aAnimParams.z;
                 float zSeed = aAnimParams.w;
+                float reachW = aAnimExtra.x;
+                float atkId = aAnimExtra.y;
+                float atkProg = aAnimExtra.z;
+                float shambleRoll = aAnimExtra.w;
                 float idleWave = sin(uTime * 2.1 + zSeed);
                 float absX = abs(transformed.x);
 
-                // --- 1. LEGS: TRUE HIP & KNEE PIVOT ROTATION (No rubber shearing!) ---
-                if (transformed.y < -0.14 && transformed.z < 0.42) {
-                    float legMask = smoothstep(0.14, 0.24, -transformed.y)
+                // --- 0. UNIQUE ATTACK / DROWNING / RAGDOLL / FLOATING DROWNED BODY DEFORMATION ---
+                float isFloatDrowned = step(7.5, atkId);
+                float isRagdoll = step(6.5, atkId) * (1.0 - isFloatDrowned);
+                float ragT = clamp(atkProg, 0.0, 1.5);
+                // Damped impact bounce after hitting ground around t = 0.42s
+                float ragFall = clamp(ragT / 0.42, 0.0, 1.0);
+                float ragBounce = ragT > 0.42 ? exp(-(ragT - 0.42) * 5.2) * sin((ragT - 0.42) * 18.0) : 0.0;
+                float ragDir = moveW >= 0.0 ? 1.0 : -1.0;
+
+                if (isFloatDrowned > 0.5) {
+                    // Gently bobbing spine on water surface
+                    float sway = sin(uTime * 1.8 + zSeed) * 0.05;
+                    transformed.x += sway * smoothstep(-0.2, 0.8, transformed.y);
+                } else if (isRagdoll > 0.5) {
+                    // Limp spine slump on impact
+                    float slump = smoothstep(-0.1, 0.7, transformed.y);
+                    transformed.x += sin(zSeed * 3.1) * 0.10 * ragFall * slump;
+                    transformed.z += ragDir * (-0.06 * ragFall + ragBounce * 0.08) * slump;
+                } else if (atkId > 5.5) {
+                    // DROWNING: violent side-to-side body wrenching & frantic kicking
+                    float thrash = sin(uTime * 11.5 + zSeed);
+                    float thrash2 = cos(uTime * 8.2 + zSeed * 1.7);
+                    transformed.x += thrash * 0.16 * smoothstep(-0.3, 0.8, transformed.y);
+                    transformed.z += thrash2 * 0.12 * smoothstep(-0.3, 0.8, transformed.y);
+                } else if (atkId > 4.5) {
+                    // EXPLODE (Bloater): violent pulsing belly/torso inflation + frantic shudder
+                    float chargeT = clamp(-atkProg, 0.0, 1.0);
+                    float pulse = sin(uTime * 28.0 + zSeed) * 0.08 * chargeT;
+                    float swell = 1.0 + chargeT * 0.34 + pulse;
+                    if (transformed.y > -0.25 && transformed.y < 0.78) {
+                        transformed.x *= swell;
+                        transformed.z *= swell;
+                    }
+                    transformed.x += sin(uTime * 42.0 + zSeed) * 0.04 * chargeT;
+                } else if (atkId > 2.5 && atkId < 3.5) {
+                    // JUMP (Runner): crouch coil during charge (<0), spring stretch during leap (>0)
+                    if (atkProg < 0.0) {
+                        float coil = clamp(-atkProg, 0.0, 1.0);
+                        transformed.y = mix(transformed.y, transformed.y * 0.72 - 0.18, coil);
+                        transformed.z += coil * 0.14 * smoothstep(-0.3, 0.7, transformed.y);
+                    } else if (atkProg > 0.0) {
+                        float leap = sin(clamp(atkProg, 0.0, 1.0) * 3.14159);
+                        transformed.z += leap * 0.22 * smoothstep(-0.2, 0.8, transformed.y);
+                    }
+                }
+
+                // --- 1. LEGS: TRUE HIP & VISIBLE KNEE PIVOT ROTATION + SHAMBLING STRIDE ---
+                if (transformed.y < -0.12 && transformed.z < 0.45) {
+                    float legMask = smoothstep(0.12, 0.22, -transformed.y)
                         * smoothstep(0.04, 0.11, absX)
-                        * (1.0 - smoothstep(0.30, 0.42, transformed.z));
+                        * (1.0 - smoothstep(0.32, 0.45, transformed.z));
                     float sideSign = transformed.x >= 0.0 ? 1.0 : -1.0;
 
-                    // Style-specific stride: Walker drags right leg (asymmetric limp), Runner high feral pump, Tank stomp, Bloater waddle
-                    float limpScale = (uStyle < 0.5 && sideSign > 0.0) ? 0.58 : 1.0;
-                    float strideAmp = (uStyle > 0.5 && uStyle < 1.5) ? 0.82 : (uStyle > 1.5 ? 0.45 : 0.62);
+                    // Style-specific stride: Walker drags right leg (asymmetric limp), Runner high feral pump, Tank heavy stomp, Bloater waddle
+                    float limpScale = (uStyle < 0.5 && sideSign > 0.0) ? 0.62 : 1.0;
+                    float strideAmp = (uStyle > 0.5 && uStyle < 1.5) ? 0.88 : (uStyle > 1.5 ? 0.54 : 0.68);
                     float hipAngle = sin(zPhase) * sideSign * strideAmp * limpScale * moveW;
+                    // Real knee bending on every step: high knee lift during forward swing-through (-sin(zPhase - 0.85) * sideSign > 0)
+                    // plus subtle stance-phase weight-bearing knee flex!
+                    float swingKnee = max(0.0, -sin(zPhase - 0.85) * sideSign) * (uStyle > 1.5 ? 0.96 : 1.18);
+                    float stanceKnee = max(0.0, cos(zPhase) * sideSign) * 0.22;
+                    float kneeBend = (0.12 + swingKnee + stanceKnee) * limpScale * moveW;
+                    float legSplayX = 0.0;
 
-                    // Rotate leg around hip pivot (y = -0.15)
-                    vec2 hipRel = vec2(transformed.y + 0.15, transformed.z);
+                    if (isFloatDrowned > 0.5) {
+                        // FLOATING DROWNED (face-down +PI/2, ragDir = +1): local +Z points straight DOWN into water -> hipAngle = -1.28 hangs legs straight down!
+                        float waterSway = sin(uTime * 1.9 + zSeed + sideSign * 1.2) * 0.14;
+                        hipAngle = -ragDir * 1.28 + waterSway;
+                        kneeBend = 0.35 + abs(waterSway) * 0.6;
+                        legSplayX = sideSign * 0.08;
+                    } else if (isRagdoll > 0.5) {
+                        // RAGDOLL LEGS: knees buckle under gravity, legs flop heavily toward ground & splay out!
+                        float rSeed = sin(zSeed * 4.7 + sideSign * 2.1);
+                        float buckle = sin(ragFall * 3.14159);
+                        hipAngle = (-0.22 * ragDir + rSeed * 0.32) * ragFall + ragBounce * 0.24 * sideSign;
+                        kneeBend = (buckle * 1.15 + (0.28 + abs(rSeed) * 0.42) * ragFall + abs(ragBounce) * 0.25);
+                        legSplayX = sideSign * (0.14 + abs(rSeed) * 0.18) * ragFall * smoothstep(0.14, 0.75, -transformed.y);
+                    }
+
+                    // Rotate leg around hip pivot (y = -0.14)
+                    vec2 hipRel = vec2(transformed.y + 0.14, transformed.z);
                     float ch = cos(hipAngle);
                     float sh = sin(hipAngle);
                     vec2 hipRot = vec2(hipRel.x * ch - hipRel.y * sh, hipRel.x * sh + hipRel.y * ch);
 
-                    // Knee flexion below y = -0.56 around the HIP-ROTATED knee joint (-0.41*ch, -0.41*sh)
-                    if (transformed.y < -0.56) {
-                        float kneeMask = smoothstep(0.56, 0.68, -transformed.y);
-                        float kneeBend = max(0.0, sin(zPhase - 1.1) * sideSign) * 0.72 * limpScale * moveW;
-                        vec2 rotatedKnee = vec2(-0.41 * ch, -0.41 * sh);
+                    // Visible knee flexion below y = -0.46 around the HIP-ROTATED knee joint (y = -0.48)
+                    if (transformed.y < -0.46) {
+                        float kneeMask = smoothstep(0.46, 0.58, -transformed.y);
+                        vec2 rotatedKnee = vec2(-0.34 * ch, -0.34 * sh);
                         vec2 kneeRel = hipRot - rotatedKnee;
                         float ck = cos(kneeBend);
                         float sk = sin(kneeBend);
@@ -96,49 +189,184 @@ export class ZombieRenderer {
                         hipRot = mix(hipRot, rotatedKnee + kneeRot, kneeMask);
                     }
 
-                    transformed.y = mix(transformed.y, hipRot.x - 0.15, legMask);
+                    transformed.x += legSplayX * legMask;
+                    transformed.y = mix(transformed.y, hipRot.x - 0.14, legMask);
                     transformed.z = mix(transformed.z, hipRot.y, legMask);
                 }
 
-                // --- 2. UPPER TORSO HUNCH, TWIST & LURCH ---
-                if (transformed.y > -0.08) {
-                    float torsoMask = smoothstep(-0.08, 0.45, transformed.y);
-                    float twistAngle = (sin(zPhase) * 0.18 * moveW) + (idleWave * 0.06);
+                // --- 2. UPPER TORSO: SOLID RIGID STOMP/ROLL (NO JELLY WOBBLE!), ANATOMICAL LEAN & TWIST ---
+                if (transformed.y > -0.14 && isRagdoll < 0.5 && isFloatDrowned < 0.5) {
+                    // Tight waist hinge (-0.14 -> 0.06) so Tank/Bloater belly & chest move as ONE rigid body (ZERO jelly shear!)
+                    float torsoMask = smoothstep(-0.14, 0.06, transformed.y);
+                    float isHeavy = step(1.5, uStyle);
+
+                    // Rigid waist-pivot side roll (replaces soft sideways jelly shear!)
+                    float rollAmp = mix(0.085, 0.048, isHeavy);
+                    float rollAngle = sin(zPhase) * rollAmp * shambleRoll * moveW;
+                    vec2 rollRel = vec2(transformed.x, transformed.y + 0.08);
+                    float cr = cos(rollAngle);
+                    float sr = sin(rollAngle);
+                    vec2 rollRot = vec2(rollRel.x * cr - rollRel.y * sr, rollRel.x * sr + rollRel.y * cr);
+                    transformed.x = mix(transformed.x, rollRot.x, torsoMask);
+                    transformed.y = mix(transformed.y, rollRot.y - 0.08, torsoMask);
+
+                    // Controlled rigid upper-body twist (restrained on Tank/Bloater so belly never twists like Jell-O!)
+                    float twistAmp = mix(0.18, 0.075, isHeavy);
+                    float twistAngle = (sin(zPhase) * twistAmp * moveW) + (idleWave * mix(0.05, 0.02, isHeavy));
+                    if (atkId > 0.5 && atkId < 1.5) {
+                        // HIT: strong windup twist right (-), then forceful haymaker cleave twist left (+)
+                        twistAngle += (atkProg < 0.0) ? (atkProg * 0.78) : (sin(atkProg * 3.14159) * 0.88);
+                    }
                     float ct = cos(twistAngle);
                     float st = sin(twistAngle);
                     vec2 xzRot = vec2(transformed.x * ct - transformed.z * st, transformed.x * st + transformed.z * ct);
-                    transformed.x = mix(transformed.x, xzRot.x, torsoMask * 0.65);
-                    transformed.z = mix(transformed.z, xzRot.y, torsoMask * 0.65);
+                    transformed.x = mix(transformed.x, xzRot.x, torsoMask * mix(0.75, 0.65, isHeavy));
+                    transformed.z = mix(transformed.z, xzRot.y, torsoMask * mix(0.75, 0.65, isHeavy));
 
-                    // Forward hunch + attack lunge thrust
-                    float hunchZ = (0.08 * moveW + max(0.0, atkLunge) * 0.24) * torsoMask;
-                    transformed.z += hunchZ;
+                    // Clean waist-pivot forward/backward lean (rotates torso around waist y = -0.06 — ZERO butt-shear!)
+                    float leanAngle = (mix(0.08, 0.05, isHeavy) * moveW + mix(0.10, 0.07, isHeavy) * reachW);
+                    if (atkId > 1.5 && atkId < 2.5) {
+                        // BITE: lean torso slightly back during charge, then lunge cleanly forward from the waist to bite!
+                        leanAngle += (atkProg < 0.0) ? (atkProg * 0.22) : (sin(atkProg * 3.14159) * 0.36);
+                    } else {
+                        leanAngle += max(0.0, atkLunge) * 0.22;
+                    }
+                    vec2 waistRel = vec2(transformed.y + 0.06, transformed.z);
+                    float cl = cos(leanAngle);
+                    float sl = sin(leanAngle);
+                    vec2 waistRot = vec2(waistRel.x * cl - waistRel.y * sl, waistRel.x * sl + waistRel.y * cl);
+                    transformed.y = mix(transformed.y, waistRot.x - 0.06, torsoMask);
+                    transformed.z = mix(transformed.z, waistRot.y, torsoMask);
                 }
 
-                // --- 3. HEAD LOLL & BOB (Asynchronous undead twitch) ---
-                if (transformed.y > 0.65 && absX < 0.30) {
+                // --- 3. HEAD LOLL, BOB & BITE SNAP ---
+                if (transformed.y > 0.65 && absX < 0.32) {
                     float headMask = smoothstep(0.65, 0.88, transformed.y);
-                    float headLoll = sin(zPhase * 0.5 + zSeed) * 0.08 + idleWave * 0.05;
-                    float headNod = sin(zPhase * 2.0 + 0.7) * 0.06 * moveW;
-                    transformed.x += headLoll * headMask;
-                    transformed.z += headNod * headMask;
+                    if (isFloatDrowned > 0.5) {
+                        transformed.z += ragDir * 0.18 * headMask;
+                        transformed.x += sin(uTime * 1.5 + zSeed) * 0.06 * headMask;
+                    } else if (isRagdoll > 0.5) {
+                        float hSign = sin(zSeed * 7.3) >= 0.0 ? 1.0 : -1.0;
+                        transformed.x += (hSign * 0.18 * ragFall + ragBounce * 0.08 * hSign) * headMask;
+                        transformed.z += (ragDir * 0.12 * ragFall + ragBounce * 0.10) * headMask;
+                    } else {
+                        float headLoll = sin(zPhase * 0.5 + zSeed) * 0.08 + idleWave * 0.04;
+                        float headNod = sin(zPhase * 2.0 + 0.7) * 0.05 * moveW;
+                        if (atkId > 1.5 && atkId < 2.5 && atkProg > 0.0) {
+                            // BITE: snap head forward & slightly down to chomp player
+                            float chomp = sin(atkProg * 3.14159);
+                            headNod += chomp * 0.18;
+                            transformed.y -= chomp * 0.05 * headMask;
+                        }
+                        transformed.x += headLoll * headMask;
+                        transformed.z += headNod * headMask;
+                    }
                 }
 
-                // --- 4. OUTSTRETCHED ARMS: REACHING, CLAWING & ATTACK LUNGE ---
-                if (transformed.y > -0.10 && absX > 0.23) {
-                    float armMask = smoothstep(0.23, 0.33, absX) * smoothstep(-0.10, 0.15, transformed.y);
-                    float reachFactor = clamp((transformed.z - 0.08) / 0.75, 0.0, 1.0);
+                // --- 4. ARMS: STYLE-ISOLATED SHOULDERS (NEVER TOUCHES TANK CHEST / BLOATER BELLY!) ---
+                // Walker/Runner: absX > 0.24 | Tank: absX > 0.44 (y > -0.48) | Bloater: absX > 0.36
+                float isTank = step(1.5, uStyle) * (1.0 - step(2.5, uStyle));
+                float isBloater = step(2.5, uStyle);
+                float armStartX = mix(0.24, mix(0.36, 0.44, isTank), step(1.5, uStyle));
+                float armEndX = armStartX + 0.09;
+                float armMinY = mix(-0.18, mix(-0.12, -0.48, isTank), step(1.5, uStyle));
+                float shPivotY = mix(0.50, mix(0.54, 0.52, isTank), step(1.5, uStyle));
+                float shPivotZ = mix(0.14, mix(0.10, 0.12, isTank), step(1.5, uStyle));
+                float shPivotXAbs = mix(0.29, mix(0.40, 0.48, isTank), step(1.5, uStyle));
+
+                if (transformed.y > armMinY && absX > armStartX) {
+                    float armMask = smoothstep(armStartX, armEndX, absX) * smoothstep(armMinY, armMinY + 0.16, transformed.y);
                     float armSign = transformed.x >= 0.0 ? 1.0 : -1.0;
 
-                    // Alternating clawing/reaching motion + attack slash
-                    float reachOsc = sin(zPhase + armSign * 1.4) * moveW;
-                    float clawY = (reachOsc * 0.18 + idleWave * 0.05 * armSign) * reachFactor;
-                    float clawZ = (cos(zPhase + armSign * 1.4) * 0.14 * moveW + atkLunge * 0.34) * reachFactor;
-                    float clawX = (sin(zPhase * 0.5 + zSeed) * 0.06 * armSign) * reachFactor;
+                    // Unaware (reachW = 0): arms hang relaxed & swing while shambling!
+                    // Alert / Chasing (reachW = 1):
+                    //  - Walker/Runner: raise outstretched arms straight toward player + alternating claw pump
+                    //  - Tank: heavy menacing gorilla arm swings & forward lunge pumps on every chase stride!
+                    //  - Bloater: heavy swaying/reaching arm drive toward player!
+                    float isHeavyArm = step(1.5, uStyle);
+                    float relaxedDrop = (1.0 - reachW) * mix(0.82, mix(0.55, 0.28, isTank), isHeavyArm);
+                    float chaseLift = reachW * mix(0.0, mix(-0.22, -0.48, isTank), isHeavyArm);
+                    float swingAmp = mix(0.32, mix(0.46, 0.58, isTank), isHeavyArm);
+                    float armSwing = sin(zPhase + armSign * 1.57) * swingAmp * moveW;
+                    float shoulderPitch = relaxedDrop + chaseLift + armSwing * mix(0.65, 1.0, isHeavyArm);
 
-                    transformed.x += clawX * armMask;
-                    transformed.y += clawY * armMask;
-                    transformed.z += clawZ * armMask;
+                    // Unique per-attack arm choreography (pure shoulder pitch + shoulder yaw around pivot — ZERO mesh stretching!)
+                    float extraX = 0.0;
+                    float extraZ = 0.0;
+                    float shoulderYaw = isHeavyArm * reachW * sin(zPhase + armSign * 1.57) * 0.18 * moveW;
+                    if (isFloatDrowned > 0.5) {
+                        // FLOATING DROWNED: arms hang straight DOWN into water regardless of belly-up or back-up!
+                        float armSway = sin(uTime * 1.7 + zSeed + armSign * 1.4) * 0.16;
+                        shoulderPitch = (ragDir > 0.0 ? -0.15 : 2.85) + armSway;
+                        shoulderYaw = armSign * (0.14 + armSway * 0.12);
+                    } else if (isRagdoll > 0.5) {
+                        // RAGDOLL ARMS: totally decoupled — go limp, drop straight down under gravity, splay out & bounce on floor!
+                        float aSeed = sin(zSeed * 5.9 + armSign * 3.1);
+                        float midFall = sin(ragFall * 3.14159);
+                        shoulderPitch = (1.15 + aSeed * 0.45) * ragFall + midFall * 0.45 * ragDir + ragBounce * 0.48 * armSign;
+                        shoulderYaw = armSign * (0.38 + abs(aSeed) * 0.35) * ragFall;
+                    } else if (atkId > 0.5 && atkId < 1.5) {
+                        // HIT: pure rigid shoulder pitch + horizontal sweep (haymaker cleave) — ZERO deformation!
+                        if (armSign < 0.0) {
+                            if (atkProg < 0.0) {
+                                float w = clamp(-atkProg, 0.0, 1.0);
+                                shoulderPitch = -0.85 * w;
+                                shoulderYaw = 0.78 * w; // Swing arm wide out/back on windup
+                            } else {
+                                float sw = sin(clamp(atkProg, 0.0, 1.0) * 3.14159);
+                                shoulderPitch = -0.45 + sw * 0.95;
+                                shoulderYaw = 0.55 - sw * 1.35; // Powerful horizontal slash across chest!
+                            }
+                        } else {
+                            // Left arm counter-balances slightly back during the right-arm strike
+                            float sw = atkProg > 0.0 ? sin(clamp(atkProg, 0.0, 1.0) * 3.14159) : 0.0;
+                            shoulderPitch += sw * 0.45;
+                            shoulderYaw = -sw * 0.30;
+                        }
+                    } else if (atkId > 1.5 && atkId < 2.5) {
+                        // BITE: spread both arms wide during charge, then clamp inward to grab player
+                        float w = (atkProg < 0.0) ? (-atkProg * 0.45) : (-sin(atkProg * 3.14159) * 0.32);
+                        shoulderYaw = armSign * w;
+                    } else if (atkId > 2.5 && atkId < 3.5) {
+                        // JUMP (Runner): sweep arms back on crouch, fling forward-wide on pounce
+                        shoulderPitch += (atkProg < 0.0) ? (-atkProg * 0.85) : (-0.35 * sin(atkProg * 3.14159));
+                        shoulderYaw = (atkProg > 0.0) ? armSign * 0.35 * sin(atkProg * 3.14159) : 0.0;
+                    } else if (atkId > 3.5 && atkId < 4.5) {
+                        // SMASH (Tank): lift BOTH massive arms high overhead during charge, slam straight down on strike
+                        shoulderPitch = (atkProg < 0.0) ? (atkProg * 1.75) : (-1.15 + sin(min(1.0, atkProg * 2.5) * 1.5708) * 2.05);
+                    } else if (atkId > 5.5) {
+                        // DROWNING: frantic arm flailing & splashing overhead / slapping the water!
+                        float flail = sin(uTime * 15.5 + armSign * 2.5 + zSeed);
+                        float flailOut = cos(uTime * 12.0 + armSign * 1.8 + zSeed);
+                        shoulderPitch = -1.65 + flail * 1.35;
+                        shoulderYaw = armSign * (0.42 + flailOut * 0.25);
+                    } else if (atkId > 4.5) {
+                        // EXPLODE (Bloater): fling arms wide out to the sides as belly swells
+                        shoulderYaw = armSign * clamp(-atkProg, 0.0, 1.0) * 0.65;
+                    }
+
+                    // 1) True shoulder pitch rotation around style-accurate shoulder pivot
+                    vec2 shRel = vec2(transformed.y - shPivotY, transformed.z - shPivotZ);
+                    float ca = cos(shoulderPitch);
+                    float sa = sin(shoulderPitch);
+                    vec2 shRot = vec2(shRel.x * ca - shRel.y * sa, shRel.x * sa + shRel.y * ca);
+
+                    // 2) True shoulder yaw (horizontal sweep) around shoulder pivot
+                    float shPivotX = armSign * shPivotXAbs;
+                    vec2 yawRel = vec2(transformed.x - shPivotX, shRot.y);
+                    float cy = cos(shoulderYaw);
+                    float sy = sin(shoulderYaw);
+                    vec2 yawRot = vec2(yawRel.x * cy - yawRel.y * sy, yawRel.x * sy + yawRel.y * cy);
+
+                    // Eager alternating clawing/reaching when alert/chasing (reachW > 0, suppressed during HIT)
+                    float isHitAtk = step(0.5, atkId) * (1.0 - step(1.5, atkId));
+                    float reachFactor = clamp((transformed.z - 0.08) / 0.72, 0.0, 1.0) * reachW * (1.0 - isHitAtk);
+                    float clawY = (sin(zPhase + armSign * 1.4) * 0.14 * moveW + idleWave * 0.04 * armSign) * reachFactor;
+                    float clawZ = (cos(zPhase + armSign * 1.4) * 0.16 * moveW + 0.12 * reachW) * reachFactor;
+
+                    transformed.x = mix(transformed.x, yawRot.x + shPivotX + extraX, armMask);
+                    transformed.y = mix(transformed.y, shRot.x + shPivotY + clawY, armMask);
+                    transformed.z = mix(transformed.z, yawRot.y + shPivotZ + clawZ + extraZ, armMask);
                 }
                 `
             );
@@ -154,14 +382,19 @@ export class ZombieRenderer {
         }
     }
 
-    private createInstances(type: EnemyType | string, material: THREE.Material) {
+    private createInstances(meshKey: string, type: EnemyType, gender: ZombieGender, material: THREE.Material) {
 
-        // Clone geometry wrapper (shares vertex buffers) so each type has its own aAnimParams InstancedBufferAttribute
-        const geo = ZombieModels.getGeometry(type).clone();
+        // Clone geometry wrapper (shares vertex buffers) so each variant has its own animation attributes
+        const geo = ZombieModels.getGeometry(type, gender).clone();
         const animAttr = new THREE.InstancedBufferAttribute(new Float32Array(this.maxInstances * 4), 4);
         animAttr.setUsage(THREE.DynamicDrawUsage);
         geo.setAttribute('aAnimParams', animAttr);
-        this._animAttrs[type] = animAttr;
+        this._animAttrs[meshKey] = animAttr;
+
+        const extraAttr = new THREE.InstancedBufferAttribute(new Float32Array(this.maxInstances * 4), 4);
+        extraAttr.setUsage(THREE.DynamicDrawUsage);
+        geo.setAttribute('aAnimExtra', extraAttr);
+        this._animExtraAttrs[meshKey] = extraAttr;
 
         const mesh = new THREE.InstancedMesh(geo, material, this.maxInstances);
         mesh.frustumCulled = false;
@@ -174,7 +407,7 @@ export class ZombieRenderer {
 
         mesh.boundingSphere = this._sharedBoundingSphere;
 
-        this.meshes[type] = mesh;
+        this.meshes[meshKey] = mesh;
         this.scene.add(mesh);
         this._updateMeshList();
     }
@@ -182,6 +415,7 @@ export class ZombieRenderer {
     private _updateMeshList() {
         this._meshList = Object.values(this.meshes);
         this._animAttrList = Object.values(this._animAttrs);
+        this._animExtraAttrList = Object.values(this._animExtraAttrs);
     }
 
     /**
@@ -203,14 +437,58 @@ export class ZombieRenderer {
             return;
         }
 
-        // 2. Map enemies to instances
+        // 2. Map enemies to instances (Zero-GC key routing for male/female variants)
+        const walkerM = this.meshes[`${EnemyType.WALKER}_male`];
+        const walkerF = this.meshes[`${EnemyType.WALKER}_female`];
+        const runnerM = this.meshes[`${EnemyType.RUNNER}_male`];
+        const runnerF = this.meshes[`${EnemyType.RUNNER}_female`];
+        const tankM = this.meshes[`${EnemyType.TANK}_male`];
+        const bloaterM = this.meshes[`${EnemyType.BLOATER}_male`];
+
+        const walkerAttrM = this._animAttrs[`${EnemyType.WALKER}_male`];
+        const walkerAttrF = this._animAttrs[`${EnemyType.WALKER}_female`];
+        const runnerAttrM = this._animAttrs[`${EnemyType.RUNNER}_male`];
+        const runnerAttrF = this._animAttrs[`${EnemyType.RUNNER}_female`];
+        const tankAttrM = this._animAttrs[`${EnemyType.TANK}_male`];
+        const bloaterAttrM = this._animAttrs[`${EnemyType.BLOATER}_male`];
+
+        const walkerExtraM = this._animExtraAttrs[`${EnemyType.WALKER}_male`];
+        const walkerExtraF = this._animExtraAttrs[`${EnemyType.WALKER}_female`];
+        const runnerExtraM = this._animExtraAttrs[`${EnemyType.RUNNER}_male`];
+        const runnerExtraF = this._animExtraAttrs[`${EnemyType.RUNNER}_female`];
+        const tankExtraM = this._animExtraAttrs[`${EnemyType.TANK}_male`];
+        const bloaterExtraM = this._animExtraAttrs[`${EnemyType.BLOATER}_male`];
+
         for (let i = 0; i < enemies.length; i++) {
             const e = enemies[i];
 
             // Only render enemies in render-ready states (migration to CorpseRenderer handles death)
             if (e.deathState === EnemyDeathState.DEAD) continue;
 
-            const instMesh = this.meshes[e.type];
+            const idHash = e.id ? e.id.charCodeAt(e.id.length - 1) : i;
+            const isFemale = (idHash & 1) === 1;
+
+            let instMesh: THREE.InstancedMesh | undefined;
+            let animAttr: THREE.InstancedBufferAttribute | undefined;
+            let extraAttr: THREE.InstancedBufferAttribute | undefined;
+            if (e.type === EnemyType.WALKER) {
+                instMesh = isFemale ? walkerF : walkerM;
+                animAttr = isFemale ? walkerAttrF : walkerAttrM;
+                extraAttr = isFemale ? walkerExtraF : walkerExtraM;
+            } else if (e.type === EnemyType.RUNNER) {
+                instMesh = isFemale ? runnerF : runnerM;
+                animAttr = isFemale ? runnerAttrF : runnerAttrM;
+                extraAttr = isFemale ? runnerExtraF : runnerExtraM;
+            } else if (e.type === EnemyType.TANK) {
+                instMesh = tankM;
+                animAttr = tankAttrM;
+                extraAttr = tankExtraM;
+            } else if (e.type === EnemyType.BLOATER) {
+                instMesh = bloaterM;
+                animAttr = bloaterAttrM;
+                extraAttr = bloaterExtraM;
+            }
+
             if (!instMesh || instMesh.count >= this.maxInstances) continue;
 
             const idx = instMesh.count;
@@ -219,21 +497,100 @@ export class ZombieRenderer {
             instMesh.setMatrixAt(idx, e.mesh.matrix);
 
             // --- PER-INSTANCE ZOMBIE ANIMATION PARAMS (Zero-GC) ---
-            const animAttr = this._animAttrs[e.type];
-            if (animAttr) {
-                const idHash = e.id ? e.id.charCodeAt(e.id.length - 1) : 0;
+            if (animAttr && extraAttr) {
                 const seed = (idHash * 1.6180339) + (e.spawnPos ? (e.spawnPos.x * 0.17 + e.spawnPos.z * 0.11) : 0);
-                const isMoving = e.state === AIState.CHASE || e.state === AIState.WANDER;
-                const moveWeight = isMoving ? (e.type === EnemyType.RUNNER ? 1.32 : 1.0) : 0.0;
+                const isMoving = e.state === AIState.CHASE || e.state === AIState.WANDER || e.state === AIState.SEARCH;
+                const moveWeight = isMoving ? (e.type === EnemyType.RUNNER ? 1.32 : (e.state === AIState.WANDER ? 0.72 : 1.0)) : 0.0;
                 const attackLunge = e.state === AIState.ATTACKING ? 1.0 : (e.state === AIState.ATTACK_CHARGE ? -0.45 : 0.0);
                 const phase = ((e.walkTime || 0) * 0.0068) + seed;
                 animAttr.setXYZW(idx, phase, moveWeight, attackLunge, seed);
+
+                // Reach arms forward when zombie has spotted player (chasing, attacking, grappling)
+                const isAlert = e.state === AIState.CHASE || e.state === AIState.ATTACK_CHARGE || e.state === AIState.ATTACKING || e.state === AIState.GRAPPLE;
+                const reachWeight = isAlert ? 1.0 : 0.0;
+
+                // Encode unique attack type, drowning flail (6), gravity ragdoll (7), OR floating drowned (8)
+                let atkId = 0;
+                let atkProg = 0;
+                const deathAgeSec = e.deathTimer ? Math.max(0, (time - e.deathTimer) * 0.001) : 0;
+                const isRagdollDeath =
+                    e.deathState === EnemyDeathState.SHOT ||
+                    e.deathState === EnemyDeathState.GENERIC ||
+                    e.deathState === EnemyDeathState.FALL;
+                if (e.deathState === EnemyDeathState.DROWNED) {
+                    atkId = 8;
+                    atkProg = 1.0;
+                    // Always face-down (+1.0)
+                    animAttr.setXYZW(idx, phase, 1.0, 0.0, seed);
+                } else if (e.deathState === EnemyDeathState.BURNED) {
+                    // Writhe while burning (< 2.2s), then go completely limp (ragdoll atkId = 7)!
+                    if (deathAgeSec < 2.2) {
+                        atkId = 6;
+                        atkProg = Math.max(0, 1.0 - deathAgeSec / 2.2);
+                    } else {
+                        atkId = 7;
+                        atkProg = 1.2;
+                    }
+                    animAttr.setXYZW(idx, phase, e.fallForward ? 1.0 : -1.0, 0.0, seed);
+                } else if (e.deathState === EnemyDeathState.ELECTROCUTED) {
+                    // Convulse violently (< 2.0s), then go completely limp (ragdoll atkId = 7)!
+                    if (deathAgeSec < 2.0) {
+                        atkId = 6;
+                        atkProg = Math.max(0, 1.0 - deathAgeSec / 2.0);
+                    } else {
+                        atkId = 7;
+                        atkProg = 1.2;
+                    }
+                    animAttr.setXYZW(idx, phase, e.fallForward ? 1.0 : -1.0, 0.0, seed);
+                } else if (isRagdollDeath) {
+                    atkId = 7;
+                    atkProg = Math.min(1.5, deathAgeSec);
+                    animAttr.setXYZW(idx, phase, e.fallForward ? 1.0 : -1.0, 0.0, seed);
+                } else if ((e.statusFlags & EnemyFlags.DROWNING) !== 0) {
+                    atkId = 6;
+                    atkProg = 1.0;
+                } else if ((e.state === AIState.ATTACK_CHARGE || e.state === AIState.ATTACKING) && e.attacks && e.currentAttackIndex !== undefined) {
+                    const att = e.attacks[e.currentAttackIndex];
+                    if (att) {
+                        if (att.type === EnemyAttackType.HIT) atkId = 1;
+                        else if (att.type === EnemyAttackType.BITE) atkId = 2;
+                        else if (att.type === EnemyAttackType.JUMP) atkId = 3;
+                        else if (att.type === EnemyAttackType.SMASH) atkId = 4;
+                        else if (att.type === EnemyAttackType.EXPLODE) atkId = 5;
+
+                        if (e.state === AIState.ATTACK_CHARGE) {
+                            const dur = Math.max(0.05, (att.chargeTime || 250) * 0.001);
+                            const p = 1.0 - Math.max(0, Math.min(1, (e.attackTimer || 0) / dur));
+                            atkProg = -p;
+                        } else {
+                            const dur = Math.max(0.05, (att.activeTime || 300) * 0.001);
+                            atkProg = 1.0 - Math.max(0, Math.min(1, (e.attackTimer || 0) / dur));
+                        }
+                    }
+                }
+                const shambleRoll = e.type === EnemyType.BLOATER ? 1.45 : (e.type === EnemyType.TANK ? 1.2 : 1.0);
+                extraAttr.setXYZW(idx, reachWeight, atkId, atkProg, shambleRoll);
             }
 
-            // --- HIT FLASH LOGIC ---
-            // Calculate color based on hit feedback. Arc-Cannon has a unique cyan-white flash.
+            // --- HIT FLASH, BURN CHARRING, ELECTROCUTION FLASH & CLOTHING/SKIN TINT VARIATION ---
             const timeSinceHit = time - e.hitTime;
-            if (timeSinceHit < 100) {
+            if (e.deathState === EnemyDeathState.BURNED) {
+                const deathAgeMs = e.deathTimer ? Math.max(0, time - e.deathTimer) : 0;
+                const charProg = Math.min(1.0, Math.max(0.0, (deathAgeMs - 250) / 2250));
+                this._tempColor.setHex(ZOMBIE_TINT_PALETTE[idHash & 7]);
+                // Lerp smoothly toward dark charcoal (#161414)
+                const k = 1.0 - charProg * 0.90;
+                this._tempColor.multiplyScalar(k);
+                instMesh.setColorAt(idx, this._tempColor);
+            } else if (e.deathState === EnemyDeathState.ELECTROCUTED) {
+                const deathAgeMs = e.deathTimer ? Math.max(0, time - e.deathTimer) : 0;
+                if (deathAgeMs < 2000 && Math.sin(time * 0.055 + idx) > 0.0) {
+                    this._tempColor.setHex(ENEMY_COLORS.ELECTRIC_ARC_FLASH.num);
+                } else {
+                    this._tempColor.setHex(ZOMBIE_TINT_PALETTE[idHash & 7]).multiplyScalar(0.45);
+                }
+                instMesh.setColorAt(idx, this._tempColor);
+            } else if (timeSinceHit < 100) {
                 if (e.lastDamageType === WeaponID.ARC_CANNON) {
                     this._tempColor.setHex(ENEMY_COLORS.ELECTRIC_ARC_FLASH.num);
                 } else {
@@ -241,8 +598,7 @@ export class ZombieRenderer {
                 }
                 instMesh.setColorAt(idx, this._tempColor);
             } else {
-                // If not flashing, reset to white (which allows the material base color to show)
-                this._tempColor.setHex(COLORS.WHITE.num);
+                this._tempColor.setHex(ZOMBIE_TINT_PALETTE[idHash & 7]);
                 instMesh.setColorAt(idx, this._tempColor);
             }
 
@@ -264,6 +620,8 @@ export class ZombieRenderer {
                 if (m.instanceColor) m.instanceColor.needsUpdate = true;
                 const animAttr = this._animAttrList[i];
                 if (animAttr) animAttr.needsUpdate = true;
+                const extraAttr = this._animExtraAttrList[i];
+                if (extraAttr) extraAttr.needsUpdate = true;
             }
         }
     }

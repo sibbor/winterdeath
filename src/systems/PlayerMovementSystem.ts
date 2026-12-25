@@ -89,6 +89,7 @@ export class PlayerMovementSystem implements System {
 
         if (state.vehicle.active) {
             state.player.isMoving = false;
+            state.player.velocity.set(0, 0, 0);
             return;
         }
 
@@ -488,6 +489,8 @@ export class PlayerMovementSystem implements System {
                 const dx = playerGroup.position.x - oldX;
                 const dz = playerGroup.position.z - oldZ;
                 const movedDist = Math.sqrt(dx * dx + dz * dz);
+                const invDelta = delta > 0.0001 ? 1.0 / delta : 60.0;
+                state.player.velocity.set(dx * invDelta, 0, dz * invDelta);
 
                 const intendedDist = speed * delta;
                 const mobilityRatio = movedDist / Math.max(0.001, intendedDist);
@@ -558,6 +561,7 @@ export class PlayerMovementSystem implements System {
                     state.player.distanceSinceLastStep = 0;
                 }
             } else {
+                state.player.velocity.set(0, 0, 0);
                 state.player.isBacking = false;
                 state.player.isStrafing = false;
                 state.player.strafeDirection = 0;

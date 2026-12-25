@@ -50,6 +50,7 @@ export class PlayerManager implements System {
         isBurning: false,
         isBurningDead: false,
         isElectrocuted: false,
+        isDrowned: false,
         isBiting: false,
         renderTime: 0,
         simTime: 0,
@@ -101,8 +102,8 @@ export class PlayerManager implements System {
 
             this.animStateScratch.staminaRatio = sb[StatID.STAMINA] / sb[StatID.MAX_STAMINA];
             this.animStateScratch.isMoving = state.player.isMoving;
-            this.animStateScratch.isRushing = (sf & PlayerStatusFlags.RUSHING) !== 0;
-            this.animStateScratch.isDodging = (sf & PlayerStatusFlags.DODGING) !== 0;
+            this.animStateScratch.isRushing = state.player.isRushing || (sf & PlayerStatusFlags.RUSHING) !== 0;
+            this.animStateScratch.isDodging = state.player.isDodging || (sf & PlayerStatusFlags.DODGING) !== 0;
             this.animStateScratch.dodgeStartTime = state.player.dodgeStartTime;
             this.animStateScratch.isSpeaking = state.player.speakBounce > 0 || simTime < state.player.speakingUntil;
             this.animStateScratch.isThinking = simTime < state.player.thinkingUntil;
@@ -110,24 +111,34 @@ export class PlayerManager implements System {
             this.animStateScratch.isWading = state.player.isWading;
             this.animStateScratch.isSwimming = state.player.isSwimming;
 
-            // Compute Zero-GC movement direction relative to facing/aim for Dead Nation twin-stick locomotion
+            // Compute Zero-GC movement direction relative to character facing (+Z rotated by playerGroup.rotation.y)
             const vel = state.player.velocity;
-            const aim = state.player.aimDirection;
             const vx = vel ? vel.x : 0;
             const vz = vel ? vel.z : 0;
             const speedSq = vx * vx + vz * vz;
-            if (state.player.isMoving && speedSq > 0.0001 && aim) {
+            if (state.player.isMoving && speedSq > 0.0001) {
                 const invSpeed = 1.0 / Math.sqrt(speedSq);
                 const mvx = vx * invSpeed;
                 const mvz = vz * invSpeed;
-                // aimDirection is (fwdX, fwdZ); right vector in XZ plane (Y-up) is (-fwdZ, fwdX)
-                const fwdDot = mvx * aim.x + mvz * aim.y;
-                const rightDot = mvx * (-aim.y) + mvz * aim.x;
+                const rotY = this.playerGroup.rotation.y;
+                const fwdX = Math.sin(rotY);
+                const fwdZ = Math.cos(rotY);
+                // Character-right in XZ plane (Three.js Y-up, facing +Z -> local right is -X)
+                const rightX = -fwdZ;
+                const rightZ = fwdX;
+                const fwdDot = mvx * fwdX + mvz * fwdZ;
+                const rightDot = mvx * rightX + mvz * rightZ;
                 this.animStateScratch.moveForward = fwdDot;
                 this.animStateScratch.moveRight = rightDot;
                 this.animStateScratch.isBacking = fwdDot < -0.35;
                 this.animStateScratch.isStrafing = Math.abs(rightDot) > 0.55 && Math.abs(fwdDot) < 0.75;
                 this.animStateScratch.strafeDirection = rightDot >= 0 ? 1 : -1;
+            } else if (state.player.isMoving) {
+                this.animStateScratch.moveForward = state.player.isBacking ? -1 : 1;
+                this.animStateScratch.moveRight = state.player.isStrafing ? (state.player.strafeDirection || 1) : 0;
+                this.animStateScratch.isBacking = !!state.player.isBacking;
+                this.animStateScratch.isStrafing = !!state.player.isStrafing;
+                this.animStateScratch.strafeDirection = state.player.strafeDirection || 0;
             } else {
                 this.animStateScratch.moveForward = 0;
                 this.animStateScratch.moveRight = 0;
@@ -141,9 +152,10 @@ export class PlayerManager implements System {
             this.animStateScratch.isBurning = state.combat.effectDurations[StatusEffectID.BURNING] > 0;
             this.animStateScratch.isBurningDead = state.player.deathState === PlayerDeathState.BURNED;
             this.animStateScratch.isElectrocuted = state.player.deathState === PlayerDeathState.ELECTROCUTED;
+            this.animStateScratch.isDrowned = state.player.deathState === PlayerDeathState.DROWNED;
             this.animStateScratch.isBiting = state.player.killerSource === DamageID.BITE;
-            this.animStateScratch.renderTime = state.renderTime;
-            this.animStateScratch.simTime = state.simTime;
+            this.animStateScratch.renderTime = renderTime || state.renderTime;
+            this.animStateScratch.simTime = simTime || state.simTime;
             this.animStateScratch.currentSpeedRatio = state.player.currentSpeedRatio;
             this.animStateScratch.seed = 0;
             this.animStateScratch.nodes = state.player.nodes;
@@ -238,6 +250,7 @@ export class PlayerManager implements System {
         this.animStateScratch.isBurning = false;
         this.animStateScratch.isBurningDead = false;
         this.animStateScratch.isElectrocuted = false;
+        this.animStateScratch.isDrowned = false;
         this.animStateScratch.isBiting = false;
         this.animStateScratch.renderTime = 0;
         this.animStateScratch.simTime = 0;

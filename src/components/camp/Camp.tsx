@@ -614,6 +614,7 @@ const Camp: React.FC<CampProps> = ({ stats, currentLoadout, onSaveStats, current
                     onOpenSkills={() => onInteractionStateChange(OverlayType.TERMINAL_SKILLS)}
                     onOpenAdventureLog={(tab) => { onInteractionStateChange(OverlayType.ADVENTURE_LOG); if (tab !== undefined) (window as any).dispatchEvent(new CustomEvent('open-adventure-log', { detail: { tab } })); }}
                     onOpenSettings={() => setActiveOverlay(OverlayType.SETTINGS)}
+                    onOpenModelViewer={() => setActiveOverlay(OverlayType.MODEL_VIEWER)}
                     onStartSector={() => { }}
                     debugMode={debugMode} onToggleDebug={onToggleDebug} onResetGame={() => setActiveOverlay(OverlayType.RESET_CONFIRM)}
                     onDebugScrap={() => {

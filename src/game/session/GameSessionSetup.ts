@@ -159,14 +159,20 @@ export class GameSessionSetup {
             // 1. Prepare Scene
             this.prepareScene(engine, props.isWarmup, refs, currentSector.environment);
 
+            let lastYieldTime = performance.now();
             const yielder = async () => {
                 if (!isMounted.current || setupIdRef.current !== currentSetupId) {
                     const err = new Error("ABORT_SETUP");
                     (err as any).isAbort = true;
                     throw err;
                 }
-                // Mandatory yield to allow the UI to breathe and catch aborts
-                await new Promise<void>(resolve => setTimeout(resolve, 0));
+                // Time-budgeted yield: only pause when >= 12ms of real CPU work has accumulated
+                // (avoids dozens of unnecessary 4-15ms Windows timer ticks during fast sector builds)
+                const now = performance.now();
+                if (now - lastYieldTime >= 12) {
+                    await new Promise<void>(resolve => setTimeout(resolve, 0));
+                    lastYieldTime = performance.now();
+                }
             };
 
             const mapItems: MapItem[] = [];
@@ -1025,13 +1031,23 @@ export class GameSessionSetup {
         // Unified 2-Pass Boot Pipeline: Initialize all systems after registration to eliminate race conditions
         session.initSystems();
 
-        // Optimize static meshes
-        engine.scene.traverse((obj) => {
+        // Optimize static meshes (Zero-GC iterative traversal with TRUE subtree pruning so dynamic rigs/limbs stay animated!)
+        const _optStack: THREE.Object3D[] = [];
+        for (let i = 0; i < engine.scene.children.length; i++) {
+            _optStack.push(engine.scene.children[i]);
+        }
+        while (_optStack.length > 0) {
+            const obj = _optStack.pop()!;
             const ud = obj.userData;
-            if (ud?.isPlayer || ud?.isEnemy || ud?.isProjectile || ud?.vehicleDef ||
-                ud?.isFamilyMember || ud?.isBody || ud?.isCorpse || ud?.dynamic || ud?.isInteractable) {
-                obj.traverse((child) => child.matrixAutoUpdate = true);
-                return;
+            if (
+                ud?.isPlayer || ud?.isEnemy || ud?.isProjectile || ud?.vehicleDef ||
+                ud?.isFamilyMember || ud?.isBody || ud?.isCorpse || ud?.dynamic ||
+                ud?.isDynamic || ud?.isInteractable || ud?.isSystemic || ud?.isPersistent ||
+                ud?.isFlashlight || ud?.isRing || ud?.rig
+            ) {
+                // Keep the entire dynamic subtree live (hips, torso, head, legs, knees, arms, weapons, chains, etc.)
+                obj.traverse((child) => { child.matrixAutoUpdate = true; });
+                continue;
             }
             const mesh = obj as THREE.Mesh;
             if (mesh.isMesh || (obj as THREE.Group).isGroup) {
@@ -1039,7 +1055,10 @@ export class GameSessionSetup {
                 obj.updateMatrixWorld(true);
                 obj.matrixAutoUpdate = false;
             }
-        });
+            for (let i = 0; i < obj.children.length; i++) {
+                _optStack.push(obj.children[i]);
+            }
+        }
     }
 
     private static addFamilyMarker(mesh: THREE.Group, fmData: any, scene: THREE.Scene) {

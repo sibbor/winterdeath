@@ -527,6 +527,7 @@ export class SkySystem implements System {
         if (this.lastTrackedPos.distanceToSquared(pPos) > 100.0) {
             this.lastTrackedPos.copy(pPos);
             this.root.position.copy(pPos);
+            this.root.updateMatrixWorld(true);
 
             this.skyLight.target.position.set(0, 0, 0);
             this.skyLight.target.updateMatrixWorld();
@@ -641,20 +642,26 @@ export class SkySystem implements System {
             this.currentScene.background = this.currentAtmosphereColor;
         }
 
-        // 3. HEMISPHERE FILL
+        // 3. HEMISPHERE FILL (Three.js 0.188 PBR/ACESFilmic calibrated)
         const kfHemiSky = _c2.copy(k1.hemiSkyColorObj).lerp(k2.hemiSkyColorObj, alpha);
 
         let hemiSkyColorObj: THREE.Color;
         if (this._hasHemiSkyColor) {
+            // Lift very dark legacy sRGB hex values so linear ColorManagement never crushes ambient to pure black
             hemiSkyColorObj = _c3.copy(this._activeHemiSkyColor);
+            if (hemiSkyColorObj.r < 0.08 && hemiSkyColorObj.g < 0.08 && hemiSkyColorObj.b < 0.12) {
+                hemiSkyColorObj.lerp(kfHemiSky, 0.55);
+            }
         } else if (this._hasAtmosphereColor) {
-            hemiSkyColorObj = _c3.copy(kfHemiSky).lerp(this._activeAtmosphereColor, 0.4);
+            hemiSkyColorObj = _c3.copy(kfHemiSky).lerp(this._activeAtmosphereColor, 0.25);
         } else {
             hemiSkyColorObj = kfHemiSky;
         }
 
-        const hemiGround = this._activeHemiGroundColor;
-        const hemiIntensity = this._hasHemiIntensity ? this._activeHemiIntensity : (k1.hemiIntensity + (k2.hemiIntensity - k1.hemiIntensity) * alpha);
+        const hemiGround = this._activeHemiGroundColor !== 0x333322 ? this._activeHemiGroundColor : 0x2b384c;
+        const hemiIntensity = this._hasHemiIntensity
+            ? Math.max(0.75, this._activeHemiIntensity * 1.45)
+            : (k1.hemiIntensity + (k2.hemiIntensity - k1.hemiIntensity) * alpha);
 
         this.hemiLight.color.copy(hemiSkyColorObj);
         this.hemiLight.groundColor.setHex(hemiGround);
@@ -776,16 +783,26 @@ export class SkySystem implements System {
             this.skyLight.intensity = 0;
         } else {
             this.skyLight.visible = true;
-            const litIntensity = this._hasLightIntensity ? this._activeLightIntensity : (k1.lightIntensity + (k2.lightIntensity - k1.lightIntensity) * alpha);
+            // PBR lighting boost for Three.js 0.188 physical lights + ACESFilmic tone mapping
+            const rawLitIntensity = this._hasLightIntensity
+                ? Math.max(1.15, this._activeLightIntensity * 1.55)
+                : (k1.lightIntensity + (k2.lightIntensity - k1.lightIntensity) * alpha);
 
             const isSunDominant = (sunOpacity >= moonOpacity);
             const dominantGroup = isSunDominant ? this.sunGroup : this.moonGroup;
             const dominantAngle = isSunDominant ? angleSun : angleMoon;
-            const horizonFade = Math.pow(Math.max(0, Math.min(1, Math.sin(dominantAngle))), 2.0);
+            // Static parked celestial bodies always shine at full strength; orbiting bodies keep a readable 0.55 floor!
+            const horizonFade = (this._hasStaticPos && this.timeScale === 0)
+                ? 1.0
+                : Math.max(0.55, Math.min(1.0, Math.sin(dominantAngle)));
 
             this.skyLight.castShadow = this._activeLightCastShadow;
+            // Prevent very dark legacy light colors (e.g. 0x444444) from collapsing to near-zero in linear space
             this.skyLight.color.copy(litColorObj);
-            this.skyLight.intensity = litIntensity * horizonFade;
+            if (this.skyLight.color.r < 0.15 && this.skyLight.color.g < 0.15 && this.skyLight.color.b < 0.18) {
+                this.skyLight.color.lerp(k1.lightColorObj, 0.6);
+            }
+            this.skyLight.intensity = rawLitIntensity * horizonFade;
             this.skyLight.position.copy(dominantGroup.position);
         }
 

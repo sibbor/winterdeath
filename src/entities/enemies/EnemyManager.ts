@@ -11,6 +11,8 @@ import { ZOMBIE_TYPES } from '../../content/enemies/zombies';
 import { BOSSES } from '../../content/enemies/bosses';
 import { EnemySpawner } from './EnemySpawner';
 import { EnemyAI } from './EnemyAI';
+import { EnemyAttackHandler } from './EnemyAttackHandler';
+import { RagdollPhysics } from '../../utils/physics/RagdollPhysics';
 import { RuntimeStressHarness } from '../../utils/debug/RuntimeStressHarness';
 import { MaterialType } from '../../content/environment';
 import { GamePlaySounds, EnemySounds } from '../../utils/audio/AudioLib';
@@ -43,6 +45,12 @@ const _v3 = new THREE.Vector3();
 const _v4 = new THREE.Vector3();
 const _camDir = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 5, 0);
+const _axisX = new THREE.Vector3(1, 0, 0);
+const _axisY = new THREE.Vector3(0, 1, 0);
+const _axisZ = new THREE.Vector3(0, 0, 1);
+const _qHeading = new THREE.Quaternion();
+const _qPitch = new THREE.Quaternion();
+const _qRoll = new THREE.Quaternion();
 
 const _whiteColor = new THREE.Color(COLORS.WHITE.num);
 const _blackColor = new THREE.Color(0x111111);
@@ -244,6 +252,9 @@ export const EnemyManager = {
         const streamer = session.systems.worldStreamer;
         if (!session || !session.state || !streamer) return;
 
+        // Animate erupting world boss FX (e.g. Gårdsherren's ice spikes)
+        EnemyAttackHandler.updateWorldFX(delta);
+
         // VINTERDÖD HARDENING: Prevent invisible enemies if the renderer was cleared but not re-inited
         if (!zombieRenderer) {
             const scene = session.engine.scene;
@@ -347,16 +358,13 @@ export const EnemyManager = {
                 _syncList.push(enemy);
 
                 const deathState = enemy.deathState;
+                const isBoss = (enemy.statusFlags & EnemyFlags.BOSS) !== 0;
                 switch (deathState) {
                     case EnemyDeathState.BURNED:
                     case EnemyDeathState.ELECTROCUTED:
                     case EnemyDeathState.DROWNED:
-                        enemy.mesh.visible = true;
+                        enemy.mesh.visible = isBoss;
                         enemy.mesh.matrixAutoUpdate = true;
-
-                        // Ensure the standalone body mesh is temporarily visible for dying animations
-                        const dBody = enemy.bodyMesh;
-                        if (dBody) dBody.visible = true;
                         break;
                     case EnemyDeathState.DEAD:
                         break;
@@ -895,26 +903,31 @@ export const EnemyManager = {
             callbacks.spawnDecal(enemyPos.x, enemyPos.z, decalScale, MATERIALS.bloodDecal, FXDecalType.SPLATTER);
         }
 
-        // --- 2. BLOOD SPLATTER ---
+        // --- 2. BLOOD SPLATTER (Scales 1:1 with enemy mass; 360° upward spray on explosion!) ---
         const isBloater = enemy.type === EnemyType.BLOATER;
-        const bloodCount = isBoss ? 18 : (isBloater ? 14 : 10);
+        const isExploded = (enemy.statusFlags & EnemyFlags.EXPLODED) !== 0;
+        const weightRatio = Math.max(0.55, (enemyBodyWeight || 75) / 75.0);
+        // More chunks for heavier zombies & bosses so individual chunks stay realistic 1:1 size (never giant blocks!)
+        const goreCount = Math.round(Math.min(46, Math.max(10, weightRatio * 11.0)));
+        const bloodCount = Math.round(Math.min(42, Math.max(12, goreCount * 1.15)));
         if (callbacks.spawnParticle) {
-            callbacks.spawnParticle(enemyPos.x, enemyHeadPos * 0.75, enemyPos.z, FXParticleType.BLOOD_SPLATTER, bloodCount);
+            callbacks.spawnParticle(enemyPos.x, enemyHeadPos * 0.65, enemyPos.z, FXParticleType.BLOOD_SPLATTER, bloodCount);
         }
 
-        // --- 3. GORE (Visceral meat/limb chunks with realistic ballistic bounce physics) ---
-        const goreCount = isBoss ? 18 : (isBloater ? 14 : 9);
-        const baseGoreScale = isBoss ? 2.1 : (isBloater ? 1.55 : Math.max(1.05, Math.min(1.65, enemyBodyMass * 1.15)));
-        const gorePartWeight = Math.max(1.5, enemyBodyWeight / goreCount);
+        // --- 3. GORE (1:1 Mass-conserving meat/limb chunks; 360° upward & outward blast on EXPLODED!) ---
+        const baseGoreScale = Math.min(1.42, Math.max(0.95, 0.98 + Math.cbrt(weightRatio) * 0.22));
+        const gorePartWeight = Math.max(1.5, (enemyBodyWeight || 75) / goreCount);
 
         // Gore physics directional momentum
         _v1.set(0, 0, 0);
-        if (forceDir) {
-            _v1.copy(forceDir);
-        } else if (enemy.deathVel.x !== 0 || enemy.deathVel.z !== 0) {
-            _v1.copy(enemy.deathVel);
-        } else {
-            _v1.copy(enemy.velocity).multiplyScalar(0.5).add(_up);
+        if (!isExploded) {
+            if (forceDir) {
+                _v1.copy(forceDir);
+            } else if (enemy.deathVel.x !== 0 || enemy.deathVel.z !== 0) {
+                _v1.copy(enemy.deathVel);
+            } else {
+                _v1.copy(enemy.velocity).multiplyScalar(0.5).add(_up);
+            }
         }
 
         // Rich arterial / flesh palette (clearly visible against dark snow & night lighting)
@@ -924,23 +937,28 @@ export const EnemyManager = {
         const GORE_PALETTE_3 = isBloater ? 0x6f8c26 : 0x5c181a;
 
         if (callbacks.spawnParticle) {
-            const burstSpread = (dmgType === DamageID.GRENADE || dmgType === DamageID.EXPLOSION || isBloater || isBoss) ? 14.0 : 10.5;
+            const burstSpread = isExploded ? 13.5 : ((dmgType === DamageID.GRENADE || dmgType === DamageID.EXPLOSION || isBloater || isBoss) ? 12.0 : 9.0);
             for (let i = 0; i < goreCount; i++) {
-                const angle = (i / goreCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.6;
-                const speed = (0.45 + Math.random() * 0.75) * burstSpread;
+                const angle = (i / goreCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
+                const speed = (isExploded ? (0.55 + Math.random() * 0.65) : (0.40 + Math.random() * 0.65)) * burstSpread;
+                // Strictly UPWARD & OUTWARD (360°), never shot downward into the ground!
+                const vy = isExploded ? (6.0 + Math.random() * 7.0) : (4.2 + Math.random() * 5.2);
                 _v2.set(
                     Math.cos(angle) * speed,
-                    4.5 + Math.random() * 5.5,
+                    vy,
                     Math.sin(angle) * speed
                 );
 
-                // Add impact/knockback vector for directional Shotgun/Revolver spray
-                _v2.addScaledVector(_v1, 0.55);
+                // Add directional weapon impact vector for Shotgun/Revolver gibs (keep upward bias!)
+                if (!isExploded) {
+                    _v2.addScaledVector(_v1, 0.55);
+                    if (_v2.y < 2.2) _v2.y = 2.2 + Math.random() * 2.5;
+                }
 
                 const cPick = i & 3;
                 const chunkColor = cPick === 0 ? GORE_PALETTE_0 : (cPick === 1 ? GORE_PALETTE_1 : (cPick === 2 ? GORE_PALETTE_2 : GORE_PALETTE_3));
-                const chunkScale = baseGoreScale * (0.75 + Math.random() * 0.55);
-                const spawnY = enemyPos.y + 0.6 + Math.random() * (enemy.originalScale * 1.1);
+                const chunkScale = baseGoreScale * (0.72 + Math.random() * 0.52);
+                const spawnY = enemyPos.y + 0.55 + Math.random() * (enemy.originalScale * 1.15);
 
                 callbacks.spawnParticle(
                     enemyPos.x + (Math.random() - 0.5) * 0.5,
@@ -1190,7 +1208,12 @@ export const EnemyManager = {
     },
 
     processDeathAnimation: (enemy: Enemy, callbacks: any, session: any, delta: number, simTime: number, renderTime: number, ground: any, water: any) => {
-        const age = simTime - enemy.deathTimer;
+        if (!enemy.deathTimer) {
+            enemy.deathTimer = simTime;
+            enemy.targetPos.copy(enemy.mesh.position);
+            enemy.baseY = enemy.mesh.position.y;
+        }
+        const age = Math.max(0, simTime - enemy.deathTimer);
 
         switch (enemy.deathState) {
             case EnemyDeathState.EXPLODED:
@@ -1205,54 +1228,120 @@ export const EnemyManager = {
 
             case EnemyDeathState.DROWNED:
                 if (water) {
+                    if (enemy.mesh.userData._deathYawTimer !== enemy.deathTimer) {
+                        enemy.mesh.userData._deathYawTimer = enemy.deathTimer;
+                        enemy.mesh.userData._deathYaw = enemy.mesh.rotation.y;
+                        enemy.mesh.userData._drownPitch = enemy.mesh.rotation.x;
+                    }
                     water.checkBuoyancy(enemy.mesh.position.x, enemy.mesh.position.y, enemy.mesh.position.z, renderTime);
-                    const targetY = _buoyancyResult.waterLevel - 0.2 + Math.sin(renderTime * 0.002) * 0.05;
-                    enemy.mesh.position.y = THREE.MathUtils.lerp(enemy.mesh.position.y, targetY, 2 * delta);
+                    const targetY = _buoyancyResult.waterLevel - 0.12 + Math.sin(renderTime * 0.0022 + enemy.poolId) * 0.05;
+                    enemy.mesh.position.y = THREE.MathUtils.lerp(enemy.mesh.position.y, targetY, 3 * delta);
 
-                    // Fade out rotation to float face down on the water surface
-                    enemy.mesh.rotation.x = THREE.MathUtils.lerp(enemy.mesh.rotation.x, -Math.PI / 1.1, delta);
-                    enemy.mesh.rotation.z = THREE.MathUtils.lerp(enemy.mesh.rotation.z, (Math.random() - 0.5) * 0.2, delta);
+                    // ALWAYS float FACE-DOWN (+PI/2) on water surface; GPU shader hangs limbs straight down!
+                    const curPitch = THREE.MathUtils.lerp(enemy.mesh.userData._drownPitch || 0, Math.PI * 0.5, 3 * delta);
+                    enemy.mesh.userData._drownPitch = curPitch;
+                    const rockZ = Math.sin(renderTime * 0.0016 + enemy.poolId) * 0.10;
+                    _qHeading.setFromAxisAngle(_axisY, enemy.mesh.userData._deathYaw || 0);
+                    _qPitch.setFromAxisAngle(_axisX, curPitch);
+                    _qRoll.setFromAxisAngle(_axisZ, rockZ);
+                    enemy.mesh.quaternion.copy(_qHeading).multiply(_qPitch).multiply(_qRoll);
                 }
-                if (age > 2000) enemy.deathState = EnemyDeathState.DEAD;
+                if (age > 4500) enemy.deathState = EnemyDeathState.DEAD;
                 break;
 
-            case EnemyDeathState.BURNED:
-                const duration = 1500;
-                const progress = Math.min(1.0, age / duration);
-
-                if (!(enemy.statusFlags & EnemyFlags.ASH_SPAWNED)) {
-                    enemy.statusFlags |= EnemyFlags.ASH_SPAWNED;
-                    if (ashRenderer) {
-                        ashRenderer.addAsh(enemy.mesh.position, enemy.mesh.rotation, enemy.originalScale, enemy.widthScale, enemy.color, simTime, 1500);
-                    }
+            case EnemyDeathState.BURNED: {
+                // 3-phase realistic burn death (full 1:1 scale — NO shrinking!):
+                // Phase 1 (0.0s..2.3s): Fall onto ground & roll shoulder-to-shoulder around spine while engulfed in flames
+                // Phase 2 (0.3s..2.5s): Smoothly char dark charcoal/soot
+                // Phase 3 (2.2s..6.8s): Flames extinguish; lingering smoke rises from charred corpse
+                if (enemy.mesh.userData._deathYawTimer !== enemy.deathTimer) {
+                    enemy.mesh.userData._deathYawTimer = enemy.deathTimer;
+                    enemy.mesh.userData._deathYaw = enemy.mesh.rotation.y;
                 }
+                const collapseDur = 480;
+                const writheEnd = 2300;
+                const flameEnd = 2500;
+                const totalDuration = 6800;
 
+                const collapseProg = Math.min(1.0, age / collapseDur);
+                const charProg = Math.min(1.0, Math.max(0.0, (age - 250) / 2250));
+                const writhe = Math.max(0.0, 1.0 - Math.max(0.0, age - 300) / (writheEnd - 300));
+
+                // Keep full 1:1 scale
                 const s = enemy.originalScale;
                 const w = enemy.widthScale;
-                const shrink = 1.0 - progress;
+                enemy.mesh.scale.set(s * w, s, s * w);
 
-                enemy.mesh.scale.set(s * w * shrink, s * shrink, s * w * shrink);
+                // Collapse to ground & roll shoulder-to-shoulder around LOCAL SPINE (+Y) while preserving world heading!
+                const floorY = ground.getGroundHeight(enemy.mesh.position.x, enemy.mesh.position.z, session);
+                const targetRotX = enemy.fallForward ? -Math.PI / 2 : Math.PI / 2;
+                const rollOn = Math.min(1.0, Math.max(0.0, (age - 300) / 350));
+                const rollPhase = (age * 0.0044) + enemy.poolId;
+                const rollAngle = Math.sin(rollPhase) * 2.1 * writhe * rollOn;
+                const pitchX = THREE.MathUtils.lerp(0, targetRotX, collapseProg);
 
-                _color.setHex(enemy.color).lerp(_blackColor, progress);
+                _qHeading.setFromAxisAngle(_axisY, enemy.mesh.userData._deathYaw || 0);
+                _qPitch.setFromAxisAngle(_axisX, pitchX);
+                _qRoll.setFromAxisAngle(_axisY, rollAngle);
+                enemy.mesh.quaternion.copy(_qHeading).multiply(_qPitch).multiply(_qRoll);
+                enemy.mesh.position.y = THREE.MathUtils.lerp(enemy.baseY || floorY, floorY + 0.22 * s, collapseProg);
+
+                // Smoothly char body toward dark charcoal/soot
+                _color.setHex(enemy.color).lerp(_blackColor, charProg * 0.92);
                 setBaseColor(enemy, _color);
 
-                if (progress < 0.85 && Math.random() > 0.4 && callbacks.spawnParticle) {
-                    _v1.set(enemy.mesh.position.x + (Math.random() - 0.5) * 0.4, enemy.mesh.position.y + 0.4 * shrink, enemy.mesh.position.z + (Math.random() - 0.5) * 0.4);
-                    callbacks.spawnParticle(_v1.x, _v1.y, _v1.z, FXParticleType.ENEMY_EFFECT_FLAME, 1);
+                // Active flames across the ENTIRE body (head, torso, limbs) tapering off as fire dies out
+                if (age < flameEnd && callbacks.spawnParticle) {
+                    const flameIntensity = age < 1800 ? 1.0 : 1.0 - (age - 1800) / (flameEnd - 1800);
+                    const isFallen = age > 420;
+                    if (Math.random() < 0.72 * flameIntensity) {
+                        const spread = (isFallen ? 1.45 : 0.65) * s;
+                        const ySpan = isFallen ? (0.18 + Math.random() * 0.38 * s) : (0.25 + Math.random() * 1.8 * s);
+                        _v1.set(
+                            enemy.mesh.position.x + (Math.random() - 0.5) * spread,
+                            floorY + ySpan,
+                            enemy.mesh.position.z + (Math.random() - 0.5) * spread
+                        );
+                        callbacks.spawnParticle(_v1.x, _v1.y, _v1.z, FXParticleType.ENEMY_EFFECT_FLAME, 1);
+                    }
+                    if (Math.random() < 0.28 * flameIntensity) {
+                        const spread = 1.2 * s;
+                        callbacks.spawnParticle(
+                            enemy.mesh.position.x + (Math.random() - 0.5) * spread,
+                            floorY + 0.30 + Math.random() * 0.4 * s,
+                            enemy.mesh.position.z + (Math.random() - 0.5) * spread,
+                            FXParticleType.SPARK,
+                            1
+                        );
+                    }
                 }
 
-                if (progress >= 1.0) {
-                    if (!(enemy.statusFlags & EnemyFlags.ASH_PERMANENT)) {
-                        enemy.statusFlags |= EnemyFlags.ASH_PERMANENT;
-                        if (enemy.mesh.parent) enemy.mesh.parent.remove(enemy.mesh);
-
-                        if (callbacks.spawnParticle) {
-                            callbacks.spawnParticle(enemy.mesh.position.x, enemy.mesh.position.y + 0.1, enemy.mesh.position.z, FXParticleType.SMOKE, 4);
-                        }
+                // Lingering smoke rising from across the entire charred body after fire dies out
+                if (age > 1600 && age < totalDuration && callbacks.spawnParticle) {
+                    const smokeFade = age < 5200 ? 1.0 : 1.0 - (age - 5200) / (totalDuration - 5200);
+                    if (Math.random() < 0.26 * smokeFade) {
+                        const spread = 1.15 * s;
+                        callbacks.spawnParticle(
+                            enemy.mesh.position.x + (Math.random() - 0.5) * spread,
+                            floorY + 0.24,
+                            enemy.mesh.position.z + (Math.random() - 0.5) * spread,
+                            FXParticleType.CAMPFIRE_SMOKE,
+                            1
+                        );
                     }
+                }
+
+                if (age >= totalDuration) {
+                    // Finalize as a full-size charred corpse (no ash shrinking!)
+                    enemy.color = 0x161414;
+                    _qHeading.setFromAxisAngle(_axisY, enemy.mesh.userData._deathYaw || 0);
+                    _qPitch.setFromAxisAngle(_axisX, targetRotX);
+                    enemy.mesh.quaternion.copy(_qHeading).multiply(_qPitch);
+                    enemy.mesh.position.y = floorY + 0.14;
                     enemy.deathState = EnemyDeathState.DEAD;
                 }
                 break;
+            }
 
             case EnemyDeathState.ELECTROCUTED:
                 if (!(enemy.statusFlags & EnemyFlags.ELECTROCUTED)) {
@@ -1271,27 +1360,37 @@ export const EnemyManager = {
                 const twitchDur = enemy.slowDuration;
 
                 if (age < twitchDur) {
-                    const fallProgress = Math.min(1.0, age / fallDur);
+                    // Stay rigid upright in electric tetany (0..480ms), then collapse stiffly while seizing in spasm bursts!
+                    const fallProgress = Math.min(1.0, Math.max(0.0, (age - 480) / fallDur));
+                    const convulse = Math.max(0.0, 1.0 - Math.max(0.0, age - 200) / Math.max(400, twitchDur - 200));
+                    const joltBurst = 0.35 + 0.65 * Math.pow(Math.max(0, Math.sin(renderTime * 0.017 + enemy.poolId)), 0.45);
+                    const sp = convulse * joltBurst;
 
-                    enemy.mesh.rotation.x = THREE.MathUtils.lerp(0, enemy.swingX, fallProgress);
-                    enemy.mesh.rotation.z = THREE.MathUtils.lerp(0, enemy.swingZ, fallProgress);
-                    enemy.mesh.position.y = THREE.MathUtils.lerp(enemy.mesh.position.y, 0.2, fallProgress);
+                    enemy.mesh.rotation.x = THREE.MathUtils.lerp(0, enemy.swingX, fallProgress) + (1.0 - fallProgress) * -0.16 * sp + (Math.random() - 0.5) * 0.24 * sp;
+                    enemy.mesh.rotation.z = THREE.MathUtils.lerp(0, enemy.swingZ, fallProgress) + Math.sin(renderTime * 0.082 + enemy.poolId) * 0.22 * sp + (Math.random() - 0.5) * 0.18 * sp;
+                    enemy.mesh.position.y = THREE.MathUtils.lerp(enemy.baseY || 0, 0.22, fallProgress) + Math.abs(Math.sin(renderTime * 0.095 + enemy.poolId)) * 0.05 * sp;
 
                     const pulse = Math.sin(renderTime * 0.05) * 0.5 + 0.5;
                     _color.setHex(ENEMY_COLORS.ELECTRIC_ARC_FLASH.num);
                     applyElectrifiedGlow(enemy, _color, 1.0 + pulse * 4.0);
 
-                    const jitter = (1.0 - fallProgress * 0.5) * 0.2;
-                    enemy.mesh.rotation.y += (Math.random() - 0.5) * jitter;
+                    enemy.mesh.rotation.y += (Math.random() - 0.5) * 0.16 * sp;
+                    enemy.mesh.quaternion.setFromEuler(enemy.mesh.rotation);
 
-                    if (Math.random() > 0.85) {
+                    // Electric sparks & arcs across the ENTIRE body (head, torso, limbs!)
+                    if (Math.random() > 0.45 && callbacks.spawnParticle) {
+                        const s = enemy.originalScale || 1.0;
+                        const isFallen = fallProgress > 0.5;
+                        const spread = (isFallen ? 1.5 : 0.75) * s;
+                        const oy = isFallen ? (0.18 + Math.random() * 0.45 * s) : (0.25 + Math.random() * 1.9 * s);
                         _v1.set(
-                            enemy.targetPos.x + (Math.random() - 0.5),
-                            enemy.mesh.position.y + 0.5,
-                            enemy.targetPos.z + (Math.random() - 0.5)
+                            enemy.targetPos.x + (Math.random() - 0.5) * spread,
+                            (enemy.baseY || 0) + oy,
+                            enemy.targetPos.z + (Math.random() - 0.5) * spread
                         );
-                        if (callbacks.spawnParticle) {
-                            callbacks.spawnParticle(_v1.x, _v1.y, _v1.z, FXParticleType.SPARK, 1);
+                        callbacks.spawnParticle(_v1.x, _v1.y, _v1.z, FXParticleType.SPARK, 2, undefined, undefined, 0x55eeff, 0.95);
+                        if (Math.random() > 0.5) {
+                            callbacks.spawnParticle(_v1.x, _v1.y, _v1.z, FXParticleType.ELECTRIC_FLASH, 1, undefined, undefined, 0x77ffff, 0.85);
                         }
                     }
                 } else {
@@ -1311,13 +1410,15 @@ export const EnemyManager = {
             case EnemyDeathState.SHOT:
             case EnemyDeathState.GENERIC:
             case EnemyDeathState.FALL:
-            default:
-                enemy.deathVel.y -= 35 * delta;
+            default: {
+                // Ballistic gravity fall + damped floor bounce (ragdoll)
+                enemy.deathVel.y -= 30.0 * delta;
                 enemy.mesh.position.addScaledVector(enemy.deathVel, delta);
 
                 const floorY = ground.getGroundHeight(enemy.mesh.position.x, enemy.mesh.position.z, session);
-                if (enemy.mesh.position.y <= floorY) {
-                    enemy.mesh.position.y = floorY;
+                const groundSettleY = floorY + ((enemy.statusFlags & EnemyFlags.BOSS) ? 0.52 : 0.22);
+                if (enemy.mesh.position.y <= groundSettleY) {
+                    enemy.mesh.position.y = groundSettleY;
 
                     if (enemy.deathVel.y < -5.0 && water) {
                         water.checkBuoyancy(enemy.mesh.position.x, enemy.mesh.position.y, enemy.mesh.position.z, renderTime);
@@ -1327,24 +1428,56 @@ export const EnemyManager = {
                         }
                     }
 
-                    enemy.deathVel.set(0, 0, 0);
+                    if (enemy.deathVel.y < -1.8) {
+                        enemy.deathVel.y = -enemy.deathVel.y * 0.24;
+                        enemy.deathVel.x *= 0.55;
+                        enemy.deathVel.z *= 0.55;
+                    } else {
+                        const fric = Math.exp(-10.0 * delta);
+                        enemy.deathVel.x *= fric;
+                        enemy.deathVel.z *= fric;
+                        enemy.deathVel.y = 0;
+                    }
                 }
 
-                // --- PROCEDURAL PHYSICS DEATH FALL (VINTERDÖD STABILIZATION) ---
-                const fallProgress = Math.min(1.0, age / 400.0);
-                const targetRotX = enemy.fallForward ? -Math.PI / 2 : Math.PI / 2;
-                enemy.mesh.rotation.x = THREE.MathUtils.lerp(0, targetRotX, fallProgress);
+                // Gravity-accelerated 360° ragdoll topple (forward, backward, sideways or diagonal!) with impact bounce
+                const elapsedSec = age * 0.001;
+                const fallT = Math.min(1.0, elapsedSec / 0.42);
+                const easedFall = fallT * fallT; // Gravity acceleration into floor
+                const bounce = elapsedSec > 0.42
+                    ? Math.exp(-(elapsedSec - 0.42) * 5.8) * Math.abs(Math.sin((elapsedSec - 0.42) * 14.0)) * 0.16
+                    : 0;
+                const fallAzimuth = ((enemy.poolId * 1.6180339 + (enemy.deathTimer || 0) * 0.001) % 1.0) * Math.PI * 2.0;
+                const dirF = Math.cos(fallAzimuth);
+                const dirS = Math.sin(fallAzimuth);
+                const tiltFactor = Math.max(0, easedFall - bounce);
+                enemy.mesh.rotation.x = -dirF * (Math.PI * 0.5) * tiltFactor;
+                enemy.mesh.rotation.z = dirS * (Math.PI * 0.5) * tiltFactor;
 
-                if (age < 400) {
-                    enemy.mesh.rotation.y += (enemy.fallForward ? 1 : -1) * 2.0 * delta * (1.0 - fallProgress);
+                if (elapsedSec < 0.45) {
+                    enemy.mesh.rotation.y += (enemy.fallForward ? 1 : -1) * 1.8 * delta * (1.0 - fallT);
                 }
 
                 enemy.mesh.quaternion.setFromEuler(enemy.mesh.rotation);
 
-                if (age > 1000) {
+                // If Boss has an articulated BossRig, run decoupled gravity ragdoll on its limbs too!
+                if (enemy.mesh.userData?.rig) {
+                    RagdollPhysics.updateBoss(
+                        enemy.mesh,
+                        enemy.mesh.userData.rig,
+                        enemy.deathTimer,
+                        enemy.poolId + enemy.deathTimer * 0.001,
+                        enemy.baseY || floorY,
+                        delta,
+                        false
+                    );
+                }
+
+                if (age > 1550) {
                     enemy.deathState = EnemyDeathState.DEAD;
                 }
                 break;
+            }
         }
     },
 

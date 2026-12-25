@@ -47,14 +47,16 @@ const ScreenStartGame: React.FC<ScreenStartUpProps> = ({ onStart, isMobileDevice
                     </h1>
                 </div>
 
-                <button
-                    onClick={handleStart}
-                    className={`group relative ${isMobileDevice ? 'px-8 py-3' : 'px-16 py-5'} bg-white text-black border-4 border-black transition-all duration-200 hover:scale-105 active:scale-95 rounded-full overflow-hidden min-w-[240px] sm:min-w-[280px] shadow-[0_0_30px_rgba(255,255,255,0.1)]`}
-                >
-                    <span className={`${isMobileDevice ? 'text-lg' : 'text-xl'} font-bold tracking-[0.2em] uppercase relative z-10`}>
-                        {t('ui.begin')}
-                    </span>
-                </button>
+                <div className="flex flex-col items-center gap-4">
+                    <button
+                        onClick={handleStart}
+                        className={`group relative ${isMobileDevice ? 'px-8 py-3' : 'px-16 py-5'} bg-white text-black border-4 border-black transition-all duration-200 hover:scale-105 active:scale-95 rounded-full overflow-hidden min-w-[240px] sm:min-w-[280px] shadow-[0_0_30px_rgba(255,255,255,0.1)] cursor-pointer`}
+                    >
+                        <span className={`${isMobileDevice ? 'text-lg' : 'text-xl'} font-bold tracking-[0.2em] uppercase relative z-10`}>
+                            {t('ui.begin')}
+                        </span>
+                    </button>
+                </div>
             </div>
         </div>
     );

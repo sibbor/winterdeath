@@ -189,14 +189,19 @@ export class DeathSystem implements System {
                 this.fxCallbacks.spawnParticle(pgPos.x, 1.5, pgPos.z, FXParticleType.BLOOD_SPLATTER, 6);
             }
 
-            // Specialized Death Visuals
-            if (isBurning && renderTime % 500 < 50) {
-                this.fxCallbacks.spawnParticle(pgPos.x, 0.5, pgPos.z, FXParticleType.SMOKE, 1);
-                this.fxCallbacks.spawnParticle(pgPos.x, 0.5, pgPos.z, FXParticleType.SPARK, 1);
-            }
-
-            if (isElectrocuted && renderTime % 100 < 20) {
-                this.fxCallbacks.spawnParticle(pgPos.x + (Math.random() - 0.5) * 0.5, pgPos.y + 0.5 + Math.random(), pgPos.z + (Math.random() - 0.5) * 0.5, FXParticleType.SPARK, 2);
+            // Specialized Death Visuals — distribute electric arcs across ENTIRE body (head, torso, arms, legs!)
+            if (isElectrocuted) {
+                const elecAge = simTime - state.player.deathStartTime;
+                if (elecAge < 2450 && Math.random() > 0.25) {
+                    const isFallen = elecAge > 550;
+                    const ox = (Math.random() - 0.5) * (isFallen ? 1.6 : 0.8);
+                    const oy = isFallen ? (0.15 + Math.random() * 0.45) : (0.25 + Math.random() * 2.2);
+                    const oz = (Math.random() - 0.5) * (isFallen ? 1.8 : 0.8);
+                    this.fxCallbacks.spawnParticle(pgPos.x + ox, pgPos.y + oy, pgPos.z + oz, FXParticleType.SPARK, 3, undefined, undefined, 0x55eeff, 1.0);
+                    this.fxCallbacks.spawnParticle(pgPos.x + ox * 0.6, pgPos.y + oy, pgPos.z + oz * 0.6, FXParticleType.ELECTRIC_FLASH, 1, undefined, undefined, 0x77ffff, 0.9);
+                    _v1.set((Math.random() - 0.5) * 1.6, (Math.random() - 0.5) * 1.4, (Math.random() - 0.5) * 1.6);
+                    this.fxCallbacks.spawnParticle(pgPos.x + ox * 0.5, pgPos.y + oy, pgPos.z + oz * 0.5, FXParticleType.ELECTRIC_BEAM, 1, undefined, _v1, 0x55eeff, 0.8);
+                }
             }
 
             if (isBiting && this.deathPhaseRef.current === DeathPhase.ANIMATION) {
@@ -220,47 +225,38 @@ export class DeathSystem implements System {
                     }
                     break;
 
-                case PlayerDeathState.BURNED:
-                    const age = renderTime - state.player.deathStartTime;
-                    const duration = 1500;
-                    const progress = Math.min(1.0, age / duration);
+                case PlayerDeathState.BURNED: {
+                    const age = simTime - state.player.deathStartTime;
+                    const charProg = Math.min(1.0, Math.max(0.0, (age - 250) / 2250));
 
-                    // Ash Pile Logic
-                    if (!state.player.playerAshSpawned) {
-                        state.player.playerAshSpawned = true;
-                        const ashRenderer = EnemyManager.getAshRenderer();
-                        if (ashRenderer) {
-                            // [VINTERDÖD FIX] Use world position (pgPos) and group rotation for the ash pile
-                            ashRenderer.addAsh(pgPos, playerGroup.rotation, 1.0, 1.0, 0x333333, renderTime, 1500);
-                        }
+                    // Active flames across the ENTIRE body (head, torso, legs) tapering off around 2.6s; lingering smoke rises after
+                    if (age < 2600 && Math.random() < (age < 1850 ? 0.65 : 0.28)) {
+                        const isFallen = age > 420;
+                        const fx = pgPos.x + (Math.random() - 0.5) * (isFallen ? 1.5 : 0.7);
+                        const fy = pgPos.y + (isFallen ? (0.18 + Math.random() * 0.38) : (0.25 + Math.random() * 2.1));
+                        const fz = pgPos.z + (Math.random() - 0.5) * (isFallen ? 1.7 : 0.7);
+                        this.fxCallbacks.spawnParticle(fx, fy, fz, FXParticleType.ENEMY_EFFECT_FLAME, 1);
+                    }
+                    if (age > 1500 && age < 7000 && Math.random() < 0.28) {
+                        this.fxCallbacks.spawnParticle(pgPos.x + (Math.random() - 0.5) * 1.2, pgPos.y + 0.25, pgPos.z + (Math.random() - 0.5) * 1.2, FXParticleType.CAMPFIRE_SMOKE, 1);
                     }
 
-                    if (renderTime % 100 < 16) {
-                        this.fxCallbacks.spawnParticle(pgPos.x, pgPos.y + 1.8, pgPos.z, FXParticleType.ENEMY_EFFECT_FLAME, 1);
-                    }
-
-                    // Zero-GC iterative traversal for material updates
+                    // Zero-GC iterative traversal for smooth charring (keep full-size charred body visible!)
                     _traverseStack.length = 0;
                     _traverseStack.push(playerMesh);
-
                     while (_traverseStack.length > 0) {
                         const child = _traverseStack.pop() as any;
-
                         if (child.isMesh && child.material && child.material.color) {
-                            child.material.color.lerp(_blackColor, progress * 0.1);
+                            child.material.color.lerp(_blackColor, charProg * 0.08);
                         }
-
                         if (child.children) {
                             for (let i = 0; i < child.children.length; i++) {
                                 _traverseStack.push(child.children[i]);
                             }
                         }
                     }
-
-                    if (progress >= 1.0) {
-                        playerMesh.visible = false;
-                    }
                     break;
+                }
             }
         }
 
@@ -286,11 +282,13 @@ export class DeathSystem implements System {
             }
         } else if (playerMesh) {
             _deathAnimState.deathStartTime = state.player.deathStartTime;
-            _deathAnimState.renderTime = state.renderTime;
-            _deathAnimState.simTime = state.simTime;
+            _deathAnimState.renderTime = renderTime || state.renderTime;
+            _deathAnimState.simTime = simTime || state.simTime;
             (_deathAnimState as any).isBurningDead = isBurning;
             (_deathAnimState as any).isElectrocuted = isElectrocuted;
             (_deathAnimState as any).isBiting = isBiting;
+            (_deathAnimState as any).isDrowned = isDrowning;
+            (_deathAnimState as any).nodes = state.player.nodes;
             PlayerAnimator.update(playerMesh as any, _deathAnimState, renderTime, delta);
         }
 

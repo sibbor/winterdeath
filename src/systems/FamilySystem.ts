@@ -29,6 +29,11 @@ const _animState = {
     isSwimming: false,
     isDead: false,
     deathStartTime: 0,
+    moveForward: 0,
+    moveRight: 0,
+    stridePhase: 0,
+    hipYaw: 0,
+    currentSpeedRatio: 1.0,
     seed: 0,
     renderTime: 0,
     simTime: 0
@@ -279,12 +284,19 @@ export class FamilySystem implements System {
 
             if (body) {
                 const lastMove = familyMember.lastMoveTime ?? 0;
-                const isIdleLong = simTime - lastMove > 10000;
+                const isIdleLong = simTime - lastMove > 5000;
+                const fmIsDodging = !!(familyMember.following && state.player.isDodging);
 
                 _animState.seed = familyMember.seed;
                 _animState.isMoving = fmIsMoving;
                 _animState.isRushing = fmIsRushing;
-                _animState.isDodging = false;
+                _animState.isDodging = fmIsDodging;
+                _animState.dodgeStartTime = fmIsDodging ? state.player.dodgeStartTime : 0;
+                _animState.stridePhase = userData._stridePhase || 0;
+                _animState.hipYaw = userData._hipYaw || 0;
+                _animState.moveForward = fmIsMoving ? 1.0 : 0.0;
+                _animState.moveRight = 0;
+                _animState.currentSpeedRatio = fmIsRushing ? 1.65 : 1.0;
                 _animState.staminaRatio = state.player.statsBuffer[StatID.STAMINA] / Math.max(1, state.player.statsBuffer[StatID.MAX_STAMINA]);
 
                 _animState.isIdleLong = isIdleLong;
@@ -335,6 +347,10 @@ export class FamilySystem implements System {
                 _animState.renderTime = renderTime;
                 _animState.simTime = simTime;
                 PlayerAnimator.update(body, _animState, renderTime, delta);
+
+                // Persist independent gait phase & hip yaw per family member (Zero-GC)
+                userData._stridePhase = _animState.stridePhase || 0;
+                userData._hipYaw = _animState.hipYaw || 0;
             }
         }
     }
