@@ -28,7 +28,7 @@ import { GameSessionLogic } from '../../game/session/GameSessionLogic';
 import { CareerStatsSystem } from '../../systems/CareerStatsSystem';
 import { GameSessionState } from '../../game/session/GameSessionState';
 import { PlayerStatusFlags } from '../../types/CareerStats';
-import { WorldStreamer } from '../../core/world/WorldStreamer';
+import { WorldStreamer, ENEMY_BUCKET_CAPACITY } from '../../core/world/WorldStreamer';
 import { ChunkManager } from '../../core/world/ChunkManager';
 import { SectorBuildContext, SectorUpdateContext, BossID } from '../../game/session/SectorTypes';
 import { SPATIAL_CONFIG } from '../../config/SpatialConfig';
@@ -236,10 +236,11 @@ export const EnemyManager = {
         _frameCount = 0;
         EnemyPoolState.activeCount = 0;
 
-        // Contiguous Pool Warmup
+        // Contiguous Pool Warmup (bounded to initialPoolSize so boot stays instant while ENEMY_POOL_SIZE allows Playground stress tests!)
+        const warmupCount = Math.min(initialPoolSize, ENEMY_POOL_SIZE);
         const dummyScene = new THREE.Scene();
         const dummyPos = new THREE.Vector3();
-        for (let i = 0; i < ENEMY_POOL_SIZE; i++) {
+        for (let i = 0; i < warmupCount; i++) {
             const enemy = EnemySpawner.spawn(dummyScene, dummyPos, EnemyType.WALKER, undefined, false, true);
             if (enemy) {
                 enemy.mesh.visible = false;
@@ -281,10 +282,12 @@ export const EnemyManager = {
         // Animate erupting world boss FX (e.g. Gårdsherren's ice spikes)
         EnemyAttackHandler.updateWorldFX(delta);
 
-        // VINTERDÖD HARDENING: Prevent invisible enemies if the renderer was cleared but not re-inited
-        if (!zombieRenderer) {
-            const scene = session.engine.scene;
-            if (scene) zombieRenderer = new ZombieRenderer(scene);
+        // VINTERDÖD HARDENING: Prevent invisible enemies/corpses/ash piles after respawnPlayer() calls EnemyManager.clear()!
+        const sceneForRenderers = session.engine.scene;
+        if (sceneForRenderers) {
+            if (!zombieRenderer) zombieRenderer = new ZombieRenderer(sceneForRenderers);
+            if (!corpseRenderer) corpseRenderer = new CorpseRenderer(sceneForRenderers);
+            if (!ashRenderer) ashRenderer = new AshRenderer(sceneForRenderers);
         }
 
         const state = session.state;
@@ -437,7 +440,7 @@ export const EnemyManager = {
                 if (deathState === EnemyDeathState.ALIVE && enemy.color !== undefined) {
                     const isBoss = (enemy.statusFlags & EnemyFlags.BOSS) !== 0;
                     const timeSinceHit = simTime - enemy.hitTime;
-                    if (timeSinceHit < 100) {
+                    if (enemy.hitTime > 0 && timeSinceHit >= 0 && timeSinceHit < 100) {
                         if (!(enemy.statusFlags & EnemyFlags.FLASH_ACTIVE)) {
                             enemy.statusFlags |= EnemyFlags.FLASH_ACTIVE;
                             enemy.originalColor = enemy.color;
@@ -475,6 +478,11 @@ export const EnemyManager = {
         corpseRenderer = null;
         ashRenderer = null;
 
+        // Evict all active enemies from WorldStreamer spatial buckets so respawn never leaves spatial ghosts!
+        if (_currentStreamer) {
+            _currentStreamer.clearEnemies();
+        }
+
         // VINTERDÖD STABILIZATION: Strict nulling to prevent sector-to-sector reference leaks
         for (let i = 0; i < ENEMY_POOL_SIZE; i++) {
             if (activeEnemies[i]) {
@@ -491,8 +499,16 @@ export const EnemyManager = {
         }
 
         inactiveEnemies.length = 0;
+        _syncList.length = 0;
         activeCount = 0;
         EnemyPoolState.activeCount = 0;
+        _currentSession = null;
+        _currentStreamer = null;
+        _aiContext.session = null;
+        _aiContext._realHandlePlayerHit = null;
+        _aiContext.spawnParticle = null;
+        _aiContext.spawnDecal = null;
+        _aiContext.handleEnemyHit = null;
 
         // Zero-out entire SoA state to be safe
         EnemyPoolState.statusFlags.fill(0);
@@ -527,8 +543,8 @@ export const EnemyManager = {
             // VINTERDÖD FIX: Robust scene attachment check to handle sector transitions
             if (enemy.mesh.parent !== scene) scene.add(enemy.mesh);
         } else {
-            // Defensive: should ideally never happen with fixed pool
-            enemy = EnemySpawner.spawn(scene, playerPos, newType, forcedPos, bossSpawned, false, enemyCount)!;
+            // On-demand growth up to ENEMY_POOL_SIZE (supports Playground 500x4 stress tests)
+            enemy = EnemySpawner.spawn(scene, playerPos, newType, forcedPos, bossSpawned, false, enemyCount, isForced)!;
         }
 
         if (enemy) {
@@ -605,7 +621,7 @@ export const EnemyManager = {
             const newGrid = streamer.getOrCreateGrid(ix, iz);
             if (newGrid) {
                 const count = newGrid.enemyCounts[newBucketIdx];
-                if (count < 16) { // BUCKET_CAPACITY
+                if (count < ENEMY_BUCKET_CAPACITY) {
                     newGrid.enemyBuckets[newBucketIdx][count] = enemy;
                     enemy._internalBucketIdx = count;
                     newGrid.enemyCounts[newBucketIdx]++;
@@ -632,7 +648,16 @@ export const EnemyManager = {
         enemy.mesh.removeFromParent();
 
         if (_currentSession && _currentSession.state && _currentSession.state.enemies.activeBoss === enemy) {
-            _currentSession.state.enemies.activeBoss = null;
+            // If multiple bosses are active (e.g. Playground stress test), promote another living boss to HUD bar!
+            let nextBoss: Enemy | null = null;
+            for (let b = 0; b < activeCount; b++) {
+                const cand = activeEnemies[b];
+                if (cand && cand !== enemy && (cand.statusFlags & EnemyFlags.BOSS) !== 0 && cand.deathState === EnemyDeathState.ALIVE && cand.hp > 0) {
+                    nextBoss = cand;
+                    break;
+                }
+            }
+            _currentSession.state.enemies.activeBoss = nextBoss;
         }
 
         // Remove from spatial grid
@@ -760,7 +785,13 @@ export const EnemyManager = {
         enemy.deathVel.set(0, 0, 0);
         enemy.deathTimer = 0;
         enemy.bloodSpawned = false;
+        enemy.hitTime = -9999;
         enemy.hitRenderTime = 0;
+        enemy.lastStepTime = 0;
+        enemy.lastVehicleHit = 0;
+        enemy.lastGrappleDmg = 0;
+        enemy.isWaveEnemy = false;
+        enemy.lastHitWasHighImpact = false;
         enemy.lastDamageType = DamageID.NONE;
         enemy._accumulatedDamage = 0;
         enemy._lastDamageTextTime = 0;
@@ -854,6 +885,8 @@ export const EnemyManager = {
             }
         }
 
+        if (activeCount >= ENEMY_POOL_SIZE) return null;
+
         const boss = EnemySpawner.spawnBoss(scene, pos, bossData);
         if (boss) {
             boss.mesh.visible = true;
@@ -878,10 +911,14 @@ export const EnemyManager = {
             // Sync state.enemies.pool for boss entity (same as regular spawn)
             if (_currentSession?.state) {
                 _currentSession.state.enemies.pool.push(boss);
+                if (!_currentSession.state.enemies.activeBoss || _currentSession.state.enemies.activeBoss.deathState !== EnemyDeathState.ALIVE) {
+                    _currentSession.state.enemies.activeBoss = boss;
+                }
             }
 
-            if (_currentSession && _currentSession.state) {
-                _currentSession.state.enemies.activeBoss = boss;
+            // Register boss immediately in WorldStreamer spatial grid so bullets/explosions connect on frame 0
+            if (_currentSession?.systems.worldStreamer) {
+                EnemyManager.updateSpatialPosition(boss, _currentSession.systems.worldStreamer);
             }
         }
         return boss;
@@ -1076,9 +1113,17 @@ export const EnemyManager = {
         if (_v1.lengthSq() < 0.001) _v1.set(0, 0, 1);
         else _v1.normalize();
 
-        const weightRatio = enemy.bodyWeight / 75.0; // scale relative to player's 75kg
-        const force = forceMag / Math.max(0.2, weightRatio);
-        const lift = forceMag * liftRatio / Math.max(0.2, weightRatio);
+        const isBoss = (enemy.statusFlags & EnemyFlags.BOSS) !== 0;
+        const isPlow = damageSource === DamageID.DODGE || damageSource === DamageID.RUSH;
+        const rawWeightRatio = enemy.bodyWeight / 75.0; // scale relative to player's 75kg
+        // Cap effective weight on Rush/Dodge so player can always plow bosses out of the way like bowling pins
+        const weightRatio = (isBoss && isPlow) ? Math.min(rawWeightRatio, 1.8) : rawWeightRatio;
+        let force = forceMag / Math.max(0.2, weightRatio);
+        let lift = forceMag * liftRatio / Math.max(0.2, weightRatio);
+        if (isBoss && isPlow) {
+            force = Math.max(damageSource === DamageID.RUSH ? 16.0 : 10.0, force);
+            lift = Math.max(5.5, lift);
+        }
 
         // --- 2. APPLY VELOCITY ---
         enemy.knockbackVel.set(_v1.x * force, lift, _v1.z * force);
@@ -1140,11 +1185,12 @@ export const EnemyManager = {
         let hitAnyone = false;
         const enPool = streamer.getEnemyPool();
         const enPoolIdx = enPool.nextIndex();
-        streamer.getNearbyEnemies(center.x, center.z, radius, enPoolIdx);
+        // Query slightly wider so large bosses' outer hitRadius is always caught by Rush/Dodge/Explosions
+        const queryRadius = radius + 2.5;
+        streamer.getNearbyEnemies(center.x, center.z, queryRadius, enPoolIdx);
 
         const enemies = enPool.getPool(enPoolIdx);
         const numEnemies = enPool.getCount(enPoolIdx);
-        const radiusSq = radius * radius;
 
         for (let i = 0; i < numEnemies; i++) {
             const enemy = enemies[i];
@@ -1153,14 +1199,16 @@ export const EnemyManager = {
             _v1.subVectors(enemy.mesh.position, center);
             _v1.y = 0;
             const distSq = _v1.lengthSq();
+            const effectiveRad = radius + ((enemy.statusFlags & EnemyFlags.BOSS) !== 0 ? Math.min(2.2, (enemy.hitRadius || 1.5) * 0.65) : 0);
+            const effectiveRadSq = effectiveRad * effectiveRad;
 
-            if (distSq < radiusSq) {
+            if (distSq < effectiveRadSq) {
                 const isGrappling = enemy.state === AIState.GRAPPLE;
                 if (!isGrappling && hasDir) {
                     if (_v1.dot(_v2) < 0) continue;
                 }
                 hitAnyone = true;
-                const falloff = 1.0 - (distSq / radiusSq);
+                const falloff = 1.0 - (distSq / effectiveRadSq);
 
                 const abilityRush = ABILITIES[AbilityID.RUSH];
                 const abilityDodge = ABILITIES[AbilityID.DODGE];

@@ -18,12 +18,12 @@ import { FXSystem } from '../../systems/FXSystem';
 import { aggregateStats } from '../../game/progression/ProgressionManager';
 import { SectorSystem } from '../../systems/SectorSystem';
 import { HudStore } from '../../store/HudStore';
-import { EnemyType } from '../../entities/enemies/EnemyTypes';
+import { EnemyType, AIState } from '../../entities/enemies/EnemyTypes';
 import { StatID } from '../../types/CareerStats';
 import { StatsBridge } from '../../core/data/StatsBridge';
 import { DataResolver } from '../../core/data/DataResolver';
 import { TriggerType, TriggerActionType } from '../../types/TriggerTypes';
-import { BossID } from './SectorTypes';
+import { BossID, SectorID } from './SectorTypes';
 import { OverlayType, DiscoveryType } from '../../components/ui/hud/game/HudTypes';
 import { PERKS, PerkCategory } from '../../content/perks';
 import { GameScreen, DeathPhase } from '../../types/SessionTypes';
@@ -148,7 +148,7 @@ const GameSession = React.forwardRef<GameSessionHandle, GameCanvasProps>((props,
         if (!session) return;
 
         const state = session.state;
-        if (state.isPlayground) return;
+        if (state.world.isPlayground) return;
 
         const statsBuffer = state.player.statsBuffer;
 
@@ -182,7 +182,7 @@ const GameSession = React.forwardRef<GameSessionHandle, GameCanvasProps>((props,
 
     const rewardSP = useCallback((amount: number) => {
         const session = refs.gameSessionRef.current;
-        if (!session || session.state.isPlayground) return;
+        if (!session || session.state.world.isPlayground) return;
 
         session.state.sessionStats.spGained += amount;
         session.state.player.statsBuffer[StatID.SKILL_POINTS] += amount;
@@ -191,7 +191,7 @@ const GameSession = React.forwardRef<GameSessionHandle, GameCanvasProps>((props,
 
     const rewardScrap = useCallback((amount: number) => {
         const session = refs.gameSessionRef.current;
-        if (!session || session.state.isPlayground) return;
+        if (!session || session.state.world.isPlayground) return;
 
         session.state.sessionStats.scrapLooted += amount;
 
@@ -755,7 +755,9 @@ const GameSession = React.forwardRef<GameSessionHandle, GameCanvasProps>((props,
             const enemies = refs.stateRef.current.enemies.pool;
             const len = newEnemies.length;
             for (let i = 0; i < len; i++) {
-                enemies.push(newEnemies[i]);
+                if (enemies.indexOf(newEnemies[i]) === -1) {
+                    enemies.push(newEnemies[i]);
+                }
             }
         },
         saveSkills: (newStats: any, newSectorState: any) => {
@@ -840,6 +842,19 @@ const GameSession = React.forwardRef<GameSessionHandle, GameCanvasProps>((props,
                     refs.bossIntroTimerRef.current = setTimeout(() => {
                         refs.bossIntroRef.current.active = false;
                         setupContextRef.current?.ui.setBossIntroActive(false);
+
+                        // Immediately engage the player when the boss intro finishes
+                        if (boss && boss.hp > 0) {
+                            const eng = refs.engineRef.current;
+                            const st = refs.stateRef.current;
+                            boss.state = AIState.CHASE;
+                            boss.awareness = 1.0;
+                            boss.idleTimer = 0;
+                            boss.lastSeenTime = eng ? eng.simTime : 0;
+                            if (st?.player?.position) {
+                                boss.lastKnownPosition.copy(st.player.position);
+                            }
+                        }
 
                         if (refs.engineRef.current) {
                             refs.engineRef.current.camera.setCinematic(false);
@@ -1046,7 +1061,9 @@ const GameSession = React.forwardRef<GameSessionHandle, GameCanvasProps>((props,
             const enemies = refs.stateRef.current.enemies.pool;
             const len = newEnemies.length;
             for (let i = 0; i < len; i++) {
-                enemies.push(newEnemies[i]);
+                if (enemies.indexOf(newEnemies[i]) === -1) {
+                    enemies.push(newEnemies[i]);
+                }
             }
         },
         respawnPlayer: (atBossCheckpoint?: boolean) => {
@@ -1255,6 +1272,12 @@ const GameSession = React.forwardRef<GameSessionHandle, GameCanvasProps>((props,
                     },
                     onBossKilled: (id: number) => {
                         const pProps = latestStateRef.current.props;
+                        const sessionState = refs.stateRef.current;
+                        // In Playground, killing a boss NEVER ends the sector, saves boss kills, or rewards SP!
+                        if (sessionState?.world.isPlayground || pProps.gameState.currentSector === SectorID.PLAYGROUND) {
+                            return;
+                        }
+
                         const sectorData = pProps.currentSectorData || SectorSystem.getSector(pProps.currentSector || 0);
 
                         // Crossfade back from boss music to exploration tension & play victory fanfare:
@@ -1359,6 +1382,7 @@ const GameSession = React.forwardRef<GameSessionHandle, GameCanvasProps>((props,
                 const engine = refs.engineRef.current;
                 engine.onUpdate = null;
                 engine.onUpdateContext = null;
+                engine.input.onMetaAction = undefined;
 
                 if (refs.gameSessionRef.current) {
                     GameSessionSetup.disposeSector(refs.gameSessionRef.current, refs.stateRef.current);

@@ -35,6 +35,9 @@ const W_MAT = {
     glowGreen: new THREE.MeshStandardMaterial({ color: 0x44ff66, emissive: 0x22dd44, emissiveIntensity: 1.2, roughness: 0.3, flatShading: true }),
     yellowBand: new THREE.MeshStandardMaterial({ color: 0xd9b326, roughness: 0.5, metalness: 0.15, flatShading: true }),
 };
+for (const mat of Object.values(W_MAT)) {
+    mat.userData.isSharedAsset = true;
+}
 
 function addBox(
     parent: THREE.Object3D,

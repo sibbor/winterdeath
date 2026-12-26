@@ -23,6 +23,9 @@ const SHARED_GEOMETRIES = {
     tire12: new THREE.CylinderGeometry(1, 1, 1, 12),
     sphere: new THREE.SphereGeometry(1, 8, 8),
 };
+for (const geo of Object.values(SHARED_GEOMETRIES)) {
+    geo.userData.isSharedAsset = true;
+}
 
 let cachedBoatGeo: THREE.BufferGeometry | null = null;
 const vehicleBodyCache: Record<number, THREE.MeshStandardMaterial> = {};
@@ -97,6 +100,7 @@ export const VehicleGenerator = {
             addPart(1.5, 0.08, 0.5, 0, 0.65, -2.8);
 
             cachedBoatGeo = BufferGeometryUtils.mergeGeometries(parts, false);
+            if (cachedBoatGeo) cachedBoatGeo.userData.isSharedAsset = true;
             // CRITICAL: Cleanup memory
             for (let i = 0; i < parts.length; i++) parts[i].dispose();
         }
@@ -415,6 +419,7 @@ export const VehicleGenerator = {
         if (!vehicleBodyCache[color]) {
             const mat = (MATERIALS.vehicleBody as THREE.MeshStandardMaterial).clone();
             mat.color.setHex(color);
+            mat.userData.isSharedAsset = true;
             vehicleBodyCache[color] = mat;
         }
         return vehicleBodyCache[color];

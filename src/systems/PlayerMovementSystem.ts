@@ -9,7 +9,7 @@ import { PERKS, StatusEffectID } from '../content/perks';
 import { applyCollisionResolution } from '../core/world/CollisionResolution';
 import { audioEngine } from '../utils/audio/AudioEngine';
 import { EnemyManager } from '../entities/enemies/EnemyManager';
-import { _buoyancyResult } from './WaterSystem';
+import { _buoyancyResult, WaterSplashType } from './WaterSystem';
 import { NOISE_RADIUS, NoiseType } from '../entities/enemies/EnemyTypes';
 import { GEOMETRY, MATERIALS } from '../utils/assets';
 import { FootprintSystem } from './FootprintSystem';
@@ -225,16 +225,17 @@ export class PlayerMovementSystem implements System {
         let isWading = false;
 
         if (session.engine.systems.ground) {
-            // getGroundHeight is the SSoT: it applies the frame-stamped cache, Y-height gate,
-            // and water-proximity gate before calling checkBuoyancy — populating _buoyancyResult
-            // as a side-effect. No direct checkBuoyancy call is needed here.
+            // Fast static water/ground query first
             const groundY = session.engine.systems.ground.getGroundHeight(
                 playerGroup.position.x, playerGroup.position.z, session, playerGroup.position.y
             );
-            inWater = _buoyancyResult.inWater && !state.vehicle.active;
+            const water = session.engine.systems.water;
+            inWater = !state.vehicle.active && !!(water && water.sampleWaterStatic(playerGroup.position.x, playerGroup.position.z));
 
-            if (inWater) {
-                const flatDepth = _buoyancyResult.baseWaterLevel - _buoyancyResult.groundY;
+            if (inWater && water) {
+                // Only compute live surface wave height when actually inside water!
+                water.checkBuoyancy(playerGroup.position.x, playerGroup.position.y, playerGroup.position.z, renderTime);
+                const flatDepth = _buoyancyResult.flatDepth;
 
                 if (flatDepth > PHYSICS.SWIM_DEPTH_MAX) {
                     isSwimming = true;
@@ -253,7 +254,21 @@ export class PlayerMovementSystem implements System {
 
                 const swimY = _buoyancyResult.waterLevel - PHYSICS.SWIM_Y_OFFSET;
                 const targetY = isSwimming ? swimY : groundY;
-                playerGroup.position.y = THREE.MathUtils.lerp(playerGroup.position.y, targetY, Math.min(1.0, 4 * delta));
+                const prevY = playerGroup.position.y;
+
+                // Buoyant ascent when surfacing from a submerged vehicle!
+                const isAscending = isSwimming && prevY < swimY - 0.25;
+                const lerpSpeed = isAscending ? 3.2 : 4.0;
+                playerGroup.position.y = THREE.MathUtils.lerp(prevY, targetY, Math.min(1.0, lerpSpeed * delta));
+
+                if (isAscending) {
+                    if (Math.random() < delta * 5.0) {
+                        water.emitSplash(WaterSplashType.BUBBLE, playerGroup.position.x, playerGroup.position.z, renderTime, 0.75);
+                    }
+                    if (playerGroup.position.y >= swimY - 0.25) {
+                        water.emitSplash(WaterSplashType.SURFACE_BREAK, playerGroup.position.x, playerGroup.position.z, renderTime, 1.0);
+                    }
+                }
             } else {
                 isSwimming = false;
                 isWading = false;
@@ -268,8 +283,8 @@ export class PlayerMovementSystem implements System {
         state.player.isSwimming = isSwimming;
         state.player.isWading = isWading;
 
-        // Cleanse drowning debuff immediately when player is no longer swimming (reached ground/wading depth)
-        if (!isSwimming && state.combat.effectDurations[StatusEffectID.DROWNING] > 0) {
+        // Cleanse drowning debuff immediately when player is on land/wading (skip while inside a submerged vehicle!)
+        if (!isSwimming && !state.vehicle.active && state.combat.effectDurations[StatusEffectID.DROWNING] > 0) {
             state.combat.effectDurations[StatusEffectID.DROWNING] = 0;
         }
 
@@ -620,7 +635,8 @@ export class PlayerMovementSystem implements System {
 
         const enPool = streamer.getEnemyPool();
         const enPoolIdx = enPool.nextIndex();
-        streamer.getNearbyEnemies(playerGroup.position.x, playerGroup.position.z, 1.2, enPoolIdx);
+        // Query wide enough (4.5m) to catch tall/wide boss centers before player clips into their torso
+        streamer.getNearbyEnemies(playerGroup.position.x, playerGroup.position.z, 4.5, enPoolIdx);
         const nearbyEnemies = enPool.getPool(enPoolIdx);
         const enCount = enPool.getCount(enPoolIdx);
 
@@ -637,17 +653,36 @@ export class PlayerMovementSystem implements System {
             for (let i = 0; i < 4; i++) {
                 let adjusted = false;
 
-                // --- 1. ENEMY COLLISION RESOLUTION (Standard Soft Shove) ---
-                for (let j = 0; j < enCount; j++) {
-                    const enemy = nearbyEnemies[j];
-                    const distSq = _v3.distanceToSquared(enemy.mesh.position);
-                    if (distSq < PHYSICS.SOFT_SHOVE_RADIUS_SQ) {
-                        // Sqrt Purge! 
-                        // Using squared approximation for soft shove (RADIUS_SQ - distSq) * force
-                        const overlap = (PHYSICS.SOFT_SHOVE_RADIUS_SQ - distSq) * PHYSICS.SOFT_SHOVE_FORCE;
-                        _v1.subVectors(_v3, enemy.mesh.position).normalize().multiplyScalar(overlap);
-                        _v3.add(_v1);
-                        adjusted = true;
+                // --- 1. ENEMY COLLISION RESOLUTION (Pure 2D XZ — prevents walking through zombies & bosses!) ---
+                // Skipped while Rushing or Dodging so the player plows enemies (including bosses) like bowling pins!
+                if (!canKnockback) {
+                    for (let j = 0; j < enCount; j++) {
+                        const enemy = nearbyEnemies[j];
+                        if (!enemy || enemy.deathState !== 0) continue;
+                        const ex = enemy.mesh.position.x;
+                        const ez = enemy.mesh.position.z;
+                        const dx = _v3.x - ex;
+                        const dz = _v3.z - ez;
+                        const distSq2D = dx * dx + dz * dz;
+
+                        const isBoss = (enemy.statusFlags & 2) !== 0; // EnemyFlags.BOSS = 1 << 1
+                        const baseSoftRad = Math.sqrt(PHYSICS.SOFT_SHOVE_RADIUS_SQ);
+                        const minRad = isBoss
+                            ? Math.max(1.6, Math.min(2.6, (enemy.hitRadius || 1.8) * 0.72))
+                            : Math.max(baseSoftRad, 0.45 + (enemy.hitRadius || 0.45));
+                        const minRadSq = minRad * minRad;
+
+                        if (distSq2D < minRadSq) {
+                            const dist2D = Math.sqrt(distSq2D);
+                            if (dist2D > 0.0001) {
+                                const push = minRad - dist2D;
+                                _v3.x += (dx / dist2D) * push;
+                                _v3.z += (dz / dist2D) * push;
+                            } else {
+                                _v3.x += minRad;
+                            }
+                            adjusted = true;
+                        }
                     }
                 }
 

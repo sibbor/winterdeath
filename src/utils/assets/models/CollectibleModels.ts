@@ -8,12 +8,20 @@ const cache: Record<string, any> = {};
 const prefabCache: Record<string, THREE.Group> = {};
 
 const getGeo = (key: string, create: () => THREE.BufferGeometry) => {
-    if (!cache[key]) cache[key] = create();
+    if (!cache[key]) {
+        const g = create();
+        g.userData.isSharedAsset = true;
+        cache[key] = g;
+    }
     return cache[key];
 };
 
 const getMat = (key: string, create: () => THREE.Material) => {
-    if (!cache[key]) cache[key] = create();
+    if (!cache[key]) {
+        const m = create();
+        m.userData.isSharedAsset = true;
+        cache[key] = m;
+    }
     return cache[key];
 };
 

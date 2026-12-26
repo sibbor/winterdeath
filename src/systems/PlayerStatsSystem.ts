@@ -56,10 +56,12 @@ export class PlayerStatsSystem implements System {
             const distSq = dx * dx + dy * dy + dz * dz;
             if (distSq > 0.0001) {
                 const dist = Math.sqrt(distSq);
-                state.player.statsBuffer[StatID.TOTAL_DISTANCE_TRAVELED] += dist;
-                state.sessionStats.distanceTraveled += dist;
-                if (this.distanceTraveledRef) {
-                    this.distanceTraveledRef.current += dist;
+                if (!state.world.isPlayground) {
+                    state.player.statsBuffer[StatID.TOTAL_DISTANCE_TRAVELED] += dist;
+                    state.sessionStats.distanceTraveled += dist;
+                    if (this.distanceTraveledRef) {
+                        this.distanceTraveledRef.current += dist;
+                    }
                 }
             }
         } else {
@@ -143,5 +145,14 @@ export class PlayerStatsSystem implements System {
         CareerStatsSystem.recordKill(session, enemy.type, (enemy.statusFlags & EnemyFlags.BOSS) !== 0, enemy.bossId, weaponId, distSq);
     }
 
-    clear() { }
+    resetPosition(x: number, y: number, z: number) {
+        this.lastPosition.set(x, y, z);
+        this.hasLastPos = true;
+        this.lastHeartbeatTime = 0;
+    }
+
+    clear() {
+        this.hasLastPos = false;
+        this.lastHeartbeatTime = 0;
+    }
 }

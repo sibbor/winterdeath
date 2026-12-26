@@ -34,6 +34,8 @@ export interface AnimState {
     simTime: number;
     seed: number;
     isBurning?: boolean;
+    isShocked?: boolean;
+    isFreezing?: boolean;
 
     // --- COMBAT / WEAPON STATE ---
     activeWeapon?: number;
@@ -993,14 +995,6 @@ export const PlayerAnimator = {
             rotationZ = Math.sin(t * 0.02 + seed) * 0.06;
         }
 
-        // Burning: Procedural flailing/shivering
-        if (animState.isBurning && !animState.isDead) {
-            const intensity = 0.08 + Math.sin(t * 0.01) * 0.04;
-            rotationX += (Math.random() - 0.5) * intensity;
-            rotationZ += (Math.random() - 0.5) * intensity;
-            positionY += (Math.random() - 0.5) * intensity * 0.5;
-        }
-
         // Hugging close embrace
         else if (animState.isHugging) {
             rotationX = 0.25 + Math.sin(t * 0.004 + seed) * 0.06;
@@ -1091,6 +1085,26 @@ export const PlayerAnimator = {
                 positionY = 0;
             } else {
                 positionY = rig ? 0 : (sinIdleLong * 0.02);
+            }
+        }
+
+        // --- 3b. Additive Live Status-Effect Motion Overlays (layers cleanly on top of idle & locomotion!) ---
+        if (!animState.isDead) {
+            if (animState.isBurning) {
+                const intensity = 0.08 + Math.sin(t * 0.01) * 0.04;
+                rotationX += (Math.random() - 0.5) * intensity;
+                rotationZ += (Math.random() - 0.5) * intensity;
+                positionY += (Math.random() - 0.5) * intensity * 0.5;
+            }
+            if (animState.isShocked) {
+                const jolt = Math.sin(t * 0.075) * 0.14;
+                rotationX += jolt + (Math.random() - 0.5) * 0.12;
+                rotationZ += Math.cos(t * 0.095) * 0.16 + (Math.random() - 0.5) * 0.10;
+                positionY += Math.abs(Math.sin(t * 0.06)) * 0.08;
+            }
+            if (animState.isFreezing) {
+                rotationZ += Math.sin(t * 0.055) * 0.045;
+                rotationX += Math.cos(t * 0.048) * 0.025;
             }
         }
 

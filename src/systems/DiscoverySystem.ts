@@ -8,7 +8,7 @@ export class DiscoverySystem implements System {
     readonly systemId = SystemID.DISCOVERY_SYSTEM;
     id = 'discovery_system';
     enabled = true;
-    persistent = true;
+    persistent = false;
 
     init(session: GameSessionLogic) { }
 
@@ -25,6 +25,16 @@ export class DiscoverySystem implements System {
     ): boolean {
         const state = session.state;
         if (!state) return false;
+
+        // Playground NEVER persists discoveries into careerStats!
+        if (state.world.isPlayground) {
+            if (payload?.respawnable) {
+                const smi = uiSmi || (typeof id === 'number' ? id : 0);
+                UIEventRingBuffer.push(UIEventType.DISCOVERY, smi, type, state.simTime);
+                return true;
+            }
+            return false;
+        }
 
         const career = state.careerStats;
         let isNew = false;

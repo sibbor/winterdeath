@@ -16,7 +16,7 @@ interface CollectiblePreviewProps {
 const disposeNode = (node: THREE.Object3D) => {
     if (!(node instanceof THREE.Mesh)) return;
 
-    if (node.geometry) {
+    if (node.geometry && !node.geometry.userData?.isSharedAsset) {
         node.geometry.dispose();
     }
 
@@ -24,10 +24,12 @@ const disposeNode = (node: THREE.Object3D) => {
         if (Array.isArray(node.material)) {
             for (let i = 0; i < node.material.length; i++) {
                 const mat = node.material[i];
-                disposeMaterialTextures(mat);
-                mat.dispose();
+                if (!mat.userData?.isSharedAsset) {
+                    disposeMaterialTextures(mat);
+                    mat.dispose();
+                }
             }
-        } else {
+        } else if (!node.material.userData?.isSharedAsset) {
             disposeMaterialTextures(node.material);
             node.material.dispose();
         }
@@ -35,17 +37,16 @@ const disposeNode = (node: THREE.Object3D) => {
 };
 
 /**
- * Helper to ensure all GPU textures are freed.
+ * Helper to ensure non-shared GPU textures are freed without disposing global shared textures.
  */
 const disposeMaterialTextures = (material: THREE.Material) => {
-    // Explicitly check common texture slots to avoid GC from Object.values/keys
     const m = material as any;
-    if (m.map) m.map.dispose();
-    if (m.lightMap) m.lightMap.dispose();
-    if (m.bumpMap) m.bumpMap.dispose();
-    if (m.normalMap) m.normalMap.dispose();
-    if (m.specularMap) m.specularMap.dispose();
-    if (m.envMap) m.envMap.dispose();
+    if (m.map && !m.map.userData?.isSharedAsset) m.map.dispose();
+    if (m.lightMap && !m.lightMap.userData?.isSharedAsset) m.lightMap.dispose();
+    if (m.bumpMap && !m.bumpMap.userData?.isSharedAsset) m.bumpMap.dispose();
+    if (m.normalMap && !m.normalMap.userData?.isSharedAsset) m.normalMap.dispose();
+    if (m.specularMap && !m.specularMap.userData?.isSharedAsset) m.specularMap.dispose();
+    if (m.envMap && !m.envMap.userData?.isSharedAsset) m.envMap.dispose();
 };
 
 /**

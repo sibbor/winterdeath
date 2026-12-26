@@ -109,9 +109,10 @@ export class GroundSystem implements System {
         const nearWater = !isAirborne && this._isNearWater(x, z);
 
         if (nearWater && session.engine && session.engine.systems.water) {
-            session.engine.systems.water.checkBuoyancy(x, y, z, session.state.renderTime);
-            const b = session.engine.systems.water.getBuoyancyResult();
-            if (b.inWater) {
+            // Fast trig-free static water query for bed height (groundY never depends on surface waves!)
+            const water = session.engine.systems.water;
+            if (water.sampleWaterStatic(x, z)) {
+                const b = water.getBuoyancyResult();
                 result = b.groundY;
                 this._cacheKeys[slot] = cacheKey;
                 this._cacheStamps[slot] = frame;

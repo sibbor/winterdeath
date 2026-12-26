@@ -493,6 +493,7 @@ function createZombieTypeGeometry(type: EnemyType, gender: ZombieGender = 'male'
     const merged = BufferGeometryUtils.mergeGeometries(parts, false);
     for (let i = 0; i < parts.length; i++) parts[i].dispose();
     merged.computeVertexNormals();
+    merged.userData.isSharedAsset = true;
     return merged;
 }
 

@@ -5,7 +5,7 @@ import { System, SystemID } from './System';
 import { PlayerAnimator } from '../entities/player/PlayerAnimator';
 import { StatID, PlayerStatusFlags } from '../types/CareerStats';
 import { WinterEngine } from '../core/engine/WinterEngine';
-import { _buoyancyResult } from './WaterSystem';
+import { _buoyancyResult, WaterSplashType } from './WaterSystem';
 import { FamilyMemberID } from '../content/constants';
 
 // --- PERFORMANCE SCRATCHPADS (Zero-GC) ---
@@ -226,7 +226,9 @@ export class FamilySystem implements System {
                 _v1.y = 0;
                 _v1.add(this.playerGroup.position);
 
-                const distSq = fm.position.distanceToSquared(_v1);
+                const fdx = _v1.x - fm.position.x;
+                const fdz = _v1.z - fm.position.z;
+                const distSq = fdx * fdx + fdz * fdz;
 
                 if (distSq > 0.0225) { // 0.15m threshold, using squared to avoid sqrt
                     const dist = Math.sqrt(distSq);
@@ -240,7 +242,7 @@ export class FamilySystem implements System {
 
                     const step = actualSpeed * delta;
 
-                    _v3.subVectors(_v1, fm.position).normalize();
+                    _v3.set(fdx, 0, fdz).divideScalar(dist);
 
                     // Precision move (Remove the 1.9m buffer)
                     const moveDist = Math.min(step, dist);
@@ -257,13 +259,15 @@ export class FamilySystem implements System {
                     fmIsRushing = state.player.isRushing || state.player.isDodging || dist > 3.0;
                 }
             } else if (!familyMember.following && !isCinematicActive && !inVehicle && !isDead && familyMember.spawnPos && !fm.userData.overrideFollowing) {
-                const distSq = fm.position.distanceToSquared(familyMember.spawnPos);
+                const sdx = familyMember.spawnPos.x - fm.position.x;
+                const sdz = familyMember.spawnPos.z - fm.position.z;
+                const distSq = sdx * sdx + sdz * sdz;
                 if (distSq > 1.0) {
                     fmIsMoving = true;
                     const dist = Math.sqrt(distSq); // Only computed when branch is entered
                     const step = followSpeed * 0.8 * delta;
 
-                    _v3.subVectors(familyMember.spawnPos, fm.position).normalize();
+                    _v3.set(sdx, 0, sdz).divideScalar(dist);
                     const moveDist = Math.min(step, dist);
 
                     fm.position.addScaledVector(_v3, moveDist);
@@ -309,18 +313,27 @@ export class FamilySystem implements System {
                 _animState.isThinking = simTime < (familyMember.thinkingUntil || 0);
 
                 if (engine?.systems.ground) {
-                    // Route through GroundSystem SSoT — cache + Y-gate + proximity gate.
-                    // _buoyancyResult is populated as a side-effect when near water.
                     const groundY = engine.systems.ground.getGroundHeight(
                         fm.position.x, fm.position.z, { engine, state: _session.state }, fm.position.y
                     );
-                    _animState.isSwimming = _buoyancyResult.depth > 1.2;
-                    _animState.isWading = _buoyancyResult.depth > 0.4 && !_animState.isSwimming;
+                    const water = engine.systems.water;
+                    const fmInWater = !!(water && water.sampleWaterStatic(fm.position.x, fm.position.z));
 
-                    if (_buoyancyResult.inWater) {
+                    if (fmInWater && water) {
+                        water.checkBuoyancy(fm.position.x, fm.position.y, fm.position.z, renderTime);
+                        const flatDepth = _buoyancyResult.flatDepth;
+                        _animState.isSwimming = flatDepth > 1.2;
+                        _animState.isWading = flatDepth > 0.4 && !_animState.isSwimming;
+
                         const swimY = _buoyancyResult.waterLevel - 0.35;
                         const targetY = _animState.isSwimming ? swimY : _buoyancyResult.groundY;
-                        fm.position.y = THREE.MathUtils.lerp(fm.position.y, targetY, Math.min(1.0, 4 * delta));
+                        const prevY = fm.position.y;
+                        const isAscending = _animState.isSwimming && prevY < swimY - 0.25;
+                        fm.position.y = THREE.MathUtils.lerp(prevY, targetY, Math.min(1.0, (isAscending ? 3.2 : 4.0) * delta));
+
+                        if (isAscending && fm.position.y >= swimY - 0.25) {
+                            water.emitSplash(WaterSplashType.SURFACE_BREAK, fm.position.x, fm.position.z, renderTime, 0.8);
+                        }
 
                         if (_animState.isSwimming || _animState.isWading) {
                             const rx = familyMember.lastRippleX ?? fm.position.x + 99;
@@ -329,7 +342,7 @@ export class FamilySystem implements System {
                             const dz = fm.position.z - rz;
 
                             if (dx * dx + dz * dz > 0.5) {
-                                engine.systems.water?.spawnRipple(fm.position.x, fm.position.z, _session.state.simTime, _animState.isSwimming ? 0.8 : 0.5);
+                                engine.systems.water?.spawnRipple(fm.position.x, fm.position.z, renderTime, _animState.isSwimming ? 0.8 : 0.5);
                                 familyMember.lastRippleX = fm.position.x;
                                 familyMember.lastRippleZ = fm.position.z;
                             }

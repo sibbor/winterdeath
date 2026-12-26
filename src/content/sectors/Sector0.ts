@@ -1414,6 +1414,7 @@ export const Sector0: SectorDef = {
                 if (!stillMoving || elapsed > 15000) {
                     data.active = false;
                 }
+                _activeMeshesScratch[mIdx] = null as any;
             }
         }
     },

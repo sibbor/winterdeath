@@ -7,7 +7,7 @@ import { EnemyDeathState } from '../entities/enemies/EnemyTypes';
 import { VehicleDef } from '../content/vehicles';
 import { FLASHLIGHT } from '../content/constants';
 import { NoiseType, NOISE_RADIUS } from '../entities/enemies/EnemyTypes';
-import { VehicleState, VehicleNodes, VehicleTypes, VehicleEngineState, VehicleImpactIntensity } from '../entities/vehicles/VehicleTypes';
+import { VehicleState, VehicleNodes, VehicleTypes, VehicleEngineState, VehicleImpactIntensity, VehicleWaterState } from '../entities/vehicles/VehicleTypes';
 import { GEOMETRY, MATERIALS } from '../utils/assets';
 import { SystemID } from './SystemID';
 import { InputAction } from '../core/engine/InputManager';
@@ -58,22 +58,28 @@ export const VehicleManager = {
             const def = vehicle.userData.vehicleDef;
             const vState = state.vehicle; // O(1) Ref
 
-            if (engineState === VehicleEngineState.OFF) {
-                state.vehicle.engineState = VehicleEngineState.STARTING;
-                state.vehicle.engineStartTime = simTime;
-                state.vehicle.engineVoiceIdx = VehicleSounds.startEngine(def.category);
+            const vInstState = vehicle.userData.state as VehicleState | undefined;
+            const isWaterDestroyed = !!vInstState?.waterDestroyed;
+
+            if (!isWaterDestroyed) {
+                if (engineState === VehicleEngineState.OFF) {
+                    state.vehicle.engineState = VehicleEngineState.STARTING;
+                    state.vehicle.engineStartTime = simTime;
+                    state.vehicle.engineVoiceIdx = VehicleSounds.startEngine(def.category);
+                }
+
+                if (engineState === VehicleEngineState.STARTING && simTime - state.vehicle.engineStartTime > 800) {
+                    state.vehicle.engineState = VehicleEngineState.RUNNING;
+                }
             }
 
-            if (engineState === VehicleEngineState.STARTING && simTime - state.vehicle.engineStartTime > 800) {
-                state.vehicle.engineState = VehicleEngineState.RUNNING;
-            }
-
-            if (input.actions[InputAction.INTERACT] && !state.inputState.eDepressed && engineState !== VehicleEngineState.OFF) {
+            // Always allow exiting a water-destroyed/sinking vehicle even after its engine dies!
+            if (input.actions[InputAction.INTERACT] && !state.inputState.eDepressed && (engineState !== VehicleEngineState.OFF || isWaterDestroyed)) {
                 VehicleManager.exitVehicle(playerGroup, vehicle, state, def);
             }
 
             // 2. Collision Logic (OPTIMIZED - Using direct state)
-            if (engineState !== VehicleEngineState.OFF) {
+            if (engineState !== VehicleEngineState.OFF && !isWaterDestroyed) {
                 VehicleManager.handleEngineSounds(state, def);
                 const vel = vState.velocity;
                 VehicleManager.handleEnemyCollisions(vehicle, vel, def, session, delta, simTime, renderTime);
@@ -129,6 +135,9 @@ export const VehicleManager = {
         state: any,
         def: VehicleDef
     ) => {
+        // Cannot re-enter a drowned/submerged wreck
+        if (vehicle.userData.state?.waterDestroyed) return;
+
         // 1. Ensure DOD structures exist on the vehicle instance
         if (!vehicle.userData.state) {
             vehicle.userData.state = VehicleTypes.createState();
@@ -218,17 +227,35 @@ export const VehicleManager = {
 
         const vState = vehicle.userData.state as VehicleState;
 
-        if (vState.engineVoiceIdx !== -1) {
+        if (vState && vState.engineVoiceIdx !== -1) {
             audioEngine.stopVoice(vState.engineVoiceIdx);
             vState.engineVoiceIdx = -1;
+        }
+        if (state.vehicle.engineVoiceIdx !== undefined && state.vehicle.engineVoiceIdx !== -1) {
+            audioEngine.stopVoice(state.vehicle.engineVoiceIdx);
+            state.vehicle.engineVoiceIdx = -1;
+        }
+        if (state.vehicle.skidVoiceIdx !== undefined && state.vehicle.skidVoiceIdx !== -1) {
+            audioEngine.stopVoice(state.vehicle.skidVoiceIdx);
+            state.vehicle.skidVoiceIdx = -1;
         }
 
         VehicleSounds.playExit(def.category);
 
         _dismountDir.set(def.dismountOffset.x, def.dismountOffset.y, def.dismountOffset.z)
             .applyQuaternion(vehicle.quaternion);
-        playerGroup.position.add(_dismountDir);
-        playerGroup.position.y = 0;
+        playerGroup.position.copy(vehicle.position).add(_dismountDir);
+
+        // If exiting a sinking or submerged vehicle, spawn at the vehicle's underwater depth
+        // so the player (and following family members) naturally swim up to the surface!
+        const isUnderwaterExit = !!(vState && (vState.waterState >= VehicleWaterState.SINKING || vehicle.position.y < -0.25));
+        if (isUnderwaterExit) {
+            playerGroup.position.y = Math.min(-0.35, vehicle.position.y + 0.55);
+            state.player.isSwimming = true;
+            state.player.isWading = false;
+        } else {
+            playerGroup.position.y = Math.max(0, vehicle.position.y);
+        }
 
         playerGroup.visible = true;
 
@@ -267,7 +294,8 @@ export const VehicleManager = {
             vNodes.brakeGlow.visible = false;
         }
 
-        vehicle.userData.isInteractable = true;
+        // Water-destroyed/sunken vehicles become permanent wrecks (cannot be re-entered)
+        vehicle.userData.isInteractable = !(vState && vState.waterDestroyed);
     },
 
     handleEnemyCollisions: (
@@ -321,7 +349,9 @@ export const VehicleManager = {
             const e = enemies[i];
             if (e.deathState !== EnemyDeathState.ALIVE) continue;
 
-            const distSq = e.mesh.position.distanceToSquared(_toEnemy);
+            const vdx = e.mesh.position.x - _toEnemy.x;
+            const vdz = e.mesh.position.z - _toEnemy.z;
+            const distSq = vdx * vdx + vdz * vdz;
             const collisionRad = (hitRadius * 0.7) + e.widthScale * e.originalScale;
 
             if (distSq > collisionRad * collisionRad) continue;

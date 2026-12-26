@@ -3,11 +3,12 @@ import { WinterEngine } from '../../core/engine/WinterEngine';
 import { Enemy, AIState, EnemyEffectType, EnemyDeathState, EnemyType, EnemyFlags, ENEMY_ATTACK_RANGE, SEARCH_TIMERS, EnemyGrowlType } from '../../entities/enemies/EnemyTypes';
 import { DamageID, EnemyAttackType } from '../../entities/player/CombatTypes';
 import { EnemyAttackHandler } from './EnemyAttackHandler';
+import { EnemyStatusFX, EnemyStatusFXContext } from './EnemyStatusFX';
 import { WorldStreamer } from '../../core/world/WorldStreamer';
 import { WEAPONS } from '../../content/weapons';
 import { haptic } from '../../utils/HapticManager';
 import { WeaponSounds, EnemySounds } from '../../utils/audio/AudioLib';
-import { WaterSystem, _buoyancyResult } from '../../systems/WaterSystem';
+import { WaterSystem, _buoyancyResult, WaterSplashType } from '../../systems/WaterSystem';
 import { PlayerStatusFlags } from '../../types/CareerStats';
 import { SoundID } from '../../utils/audio/AudioTypes';
 import { EnemyAnimator } from './EnemyAnimator';
@@ -35,6 +36,20 @@ const _wanderTarget = new THREE.Vector3();
 const _mv1 = new THREE.Vector3();
 const _mv2 = new THREE.Vector3();
 const _mv3 = new THREE.Vector3();
+
+// Zero-GC scratch context for 1:1 shared EnemyStatusFX
+const _statusFxCtx: EnemyStatusFXContext = {
+    scene: null as any,
+    x: 0,
+    feetY: 0,
+    z: 0,
+    height: 2.4,
+    scale: 1,
+    isBoss: false,
+    flags: 0,
+    spawnParticle: null as any,
+    playAudio: false,
+};
 
 // --- PRE-CALCULATED CONSTANTS ---
 const TWO_PI = Math.PI * 2;
@@ -124,6 +139,9 @@ export const EnemyAI = {
             }
 
             enemy.deathTimer = simTime;
+            if (enemy.type === EnemyType.BOSS) {
+                EnemyStatusFX.clearBossTint(enemy.mesh, true);
+            }
 
             const baseScale = enemy.originalScale;
             const widthScale = enemy.widthScale;
@@ -216,6 +234,7 @@ export const EnemyAI = {
                                 if (other === enemy || other.hp <= 0) continue;
 
                                 _v1.subVectors(other.mesh.position, pos);
+                                _v1.y = 0;
                                 const dSq = _v1.lengthSq();
                                 const totalRad = radius + (other.originalScale * 0.5);
 
@@ -273,8 +292,8 @@ export const EnemyAI = {
             enemy.mesh.visible = true;
         }
 
-        // --- 3. STATUS EFFECTS ---
-        handleStatusEffects(enemy, delta, simTime, callbacks);
+        // --- 3. STATUS EFFECTS (1:1 SSoT EnemyStatusFX + Burn DoT Tick) ---
+        handleStatusEffects(enemy, delta, simTime, renderTime, distSq, engine?.scene, callbacks);
 
         let checkedWaterThisFrame = false;
 
@@ -387,18 +406,16 @@ export const EnemyAI = {
             }
         }
 
-        // --- 5. WATER STATE EVALUATION ---
+        // --- 5. WATER STATE EVALUATION (Fast trig-free static check — works for tall Bosses too!) ---
         if (water) {
-            if (!checkedWaterThisFrame) {
-                if (enemy.mesh.position.y < 2.0) {
-                    water.checkBuoyancy(enemy.mesh.position.x, enemy.mesh.position.y, enemy.mesh.position.z, renderTime);
-                } else {
-                    _buoyancyResult.inWater = false;
-                }
-            }
+            const isBoss = (enemy.statusFlags & EnemyFlags.BOSS) !== 0;
+            const inWater = checkedWaterThisFrame
+                ? _buoyancyResult.inWater
+                : water.sampleWaterStatic(enemy.mesh.position.x, enemy.mesh.position.z);
 
-            if (_buoyancyResult.inWater) {
-                _waterCheckResult.flatDepth = _buoyancyResult.baseWaterLevel - _buoyancyResult.groundY;
+            if (inWater) {
+                const flatDepth = _buoyancyResult.flatDepth;
+                _waterCheckResult.flatDepth = flatDepth;
                 enemy.statusFlags |= EnemyFlags.IN_WATER;
 
                 // Extinguish burning enemies cleanly upon entering water (steam hiss + smoke puff!)
@@ -407,28 +424,57 @@ export const EnemyAI = {
                     enemy.burnDuration = 0;
                     if (callbacks.playSound) callbacks.playSound(SoundID.STEAM_HISS);
                     if (callbacks.spawnParticle) {
-                        callbacks.spawnParticle(enemy.mesh.position.x, _buoyancyResult.waterLevel + 0.6, enemy.mesh.position.z, FXParticleType.SMOKE, 5);
+                        callbacks.spawnParticle(enemy.mesh.position.x, _buoyancyResult.baseWaterLevel + 0.6, enemy.mesh.position.z, FXParticleType.SMOKE, 5);
                     }
                 }
 
-                if (_waterCheckResult.flatDepth > 0.4 && _waterCheckResult.flatDepth <= 1.25) enemy.statusFlags |= EnemyFlags.WADING;
-                else enemy.statusFlags &= ~EnemyFlags.WADING;
-
-                const inDeepWater = _waterCheckResult.flatDepth > 1.25;
-                if (inDeepWater && (enemy.statusFlags & EnemyFlags.DROWNING) === 0) {
-                    enemy.swimDistance += enemy.velocity.length() * delta;
-                    if (enemy.swimDistance > enemy.maxSwimDistance) {
-                        enemy.statusFlags |= EnemyFlags.DROWNING;
-                        if (callbacks.playSound) callbacks.playSound(SoundID.WATER_SPLASH);
-                    }
-                } else if (!inDeepWater) {
-                    enemy.swimDistance = 0;
+                if (isBoss) {
+                    // Bosses NEVER drown: they descend onto the lakebed and wade straight through the water!
                     enemy.statusFlags &= ~EnemyFlags.DROWNING;
+                    enemy.swimDistance = 0;
+                    if (flatDepth > 0.4) enemy.statusFlags |= EnemyFlags.WADING;
+                    else enemy.statusFlags &= ~EnemyFlags.WADING;
+
+                    const targetBedY = _buoyancyResult.groundY + (enemy.originalScale || 3.0);
+                    enemy.baseY = targetBedY;
+                    if ((enemy.statusFlags & EnemyFlags.AIRBORNE) === 0 && enemy.state !== AIState.ATTACKING && enemy.state !== AIState.ATTACK_CHARGE) {
+                        enemy.mesh.position.y = THREE.MathUtils.lerp(enemy.mesh.position.y, targetBedY, Math.min(1.0, 6.0 * delta));
+                    }
+                } else {
+                    if (flatDepth > 0.4 && flatDepth <= 1.25) enemy.statusFlags |= EnemyFlags.WADING;
+                    else enemy.statusFlags &= ~EnemyFlags.WADING;
+
+                    const inDeepWater = flatDepth > 1.25;
+                    if (inDeepWater && (enemy.statusFlags & EnemyFlags.DROWNING) === 0) {
+                        enemy.swimDistance += enemy.velocity.length() * delta;
+                        if (enemy.swimDistance > enemy.maxSwimDistance) {
+                            enemy.statusFlags |= EnemyFlags.DROWNING;
+                            if (callbacks.playSound) callbacks.playSound(SoundID.WATER_SPLASH);
+                        }
+                    } else if (!inDeepWater) {
+                        enemy.swimDistance = 0;
+                        enemy.statusFlags &= ~EnemyFlags.DROWNING;
+                    }
+                }
+
+                // Direct Zero-GC movement ripples/splashes (replaces duplicate spatial query in WaterSystem!)
+                if (distSq < 1225.0) { // Within 35m of player
+                    const ud = enemy.mesh.userData;
+                    const ex = enemy.mesh.position.x;
+                    const ez = enemy.mesh.position.z;
+                    const lx = ud._lastWaterX ?? (ex + 99);
+                    const lz = ud._lastWaterZ ?? (ez + 99);
+                    const wdx = ex - lx;
+                    const wdz = ez - lz;
+                    if (wdx * wdx + wdz * wdz > 0.49) {
+                        water.emitSplash(isBoss ? WaterSplashType.BOSS_STEP : WaterSplashType.STEP, ex, ez, renderTime, isBoss ? 1.1 : 0.85);
+                        ud._lastWaterX = ex;
+                        ud._lastWaterZ = ez;
+                    }
                 }
             } else {
                 enemy.statusFlags &= ~(EnemyFlags.IN_WATER | EnemyFlags.WADING | EnemyFlags.DROWNING);
                 enemy.swimDistance = 0;
-                enemy.statusFlags &= ~EnemyFlags.DROWNING;
                 const groundY = ground.getGroundHeight(enemy.mesh.position.x, enemy.mesh.position.z, session) + (enemy.originalScale || 1.0);
                 enemy.baseY = groundY;
                 if (enemy.mesh.position.y < groundY) {
@@ -481,6 +527,9 @@ export const EnemyAI = {
                         console.log(`[AI] ${EnemyType[enemy.type]}_${enemy.id} killed by: Environment (DROWNED)`);
                     }
                     enemy.deathTimer = simTime;
+            if (enemy.type === EnemyType.BOSS) {
+                EnemyStatusFX.clearBossTint(enemy.mesh, true);
+            }
                     enemy.lastDamageType = DamageID.DROWNING;
                     enemy.deathState = EnemyDeathState.DROWNED;
                     enemy.velocity.set(0, 0, 0);
@@ -620,7 +669,9 @@ export const EnemyAI = {
         // --- 8. SENSORS & SEPARATION ---
         let seesPlayer = (simTime - (enemy.lastSeenTime || 0) < 500) && enemy.awareness > 0.8 && distSq < 2500;
 
-        const isTethered = enemy.isWaveEnemy && enemy.mesh.position.distanceToSquared(enemy.spawnPos) > 2500.0;
+        const tetherDx = enemy.mesh.position.x - enemy.spawnPos.x;
+        const tetherDz = enemy.mesh.position.z - enemy.spawnPos.z;
+        const isTethered = enemy.isWaveEnemy && (tetherDx * tetherDx + tetherDz * tetherDz) > 2500.0;
         if (isTethered) {
             seesPlayer = false;
         }
@@ -725,7 +776,9 @@ export const EnemyAI = {
                     moveEntity(enemy, _wanderTarget, delta, enemy.speed * 0.5, streamer, ground, session, _v4, simTime, renderTime, false, isTier1, isTier2, frameOffset);
                 }
 
-                const distToSpawnSq = enemy.mesh.position.distanceToSquared(enemy.spawnPos);
+                const spDx = enemy.mesh.position.x - enemy.spawnPos.x;
+                const spDz = enemy.mesh.position.z - enemy.spawnPos.z;
+                const distToSpawnSq = spDx * spDx + spDz * spDz;
                 if (distToSpawnSq > 144.0) {
                     enemy.velocity.subVectors(enemy.spawnPos, enemy.mesh.position).normalize().multiplyScalar(enemy.speed * 0.5);
                 }
@@ -767,7 +820,9 @@ export const EnemyAI = {
                     enemy.state = AIState.IDLE;
                     enemy.idleTimer = 1.0 + Math.random() * 2.0;
                 } else {
-                    const distToLastSq = enemy.mesh.position.distanceToSquared(enemy.lastKnownPosition);
+                    const lkDx = enemy.mesh.position.x - enemy.lastKnownPosition.x;
+                    const lkDz = enemy.mesh.position.z - enemy.lastKnownPosition.z;
+                    const distToLastSq = lkDx * lkDx + lkDz * lkDz;
                     if (distToLastSq > 4.0) {
                         if (!isTier4 && !isKnockedBackH) {
                             moveEntity(enemy, enemy.lastKnownPosition, delta, enemy.speed * 0.8, streamer, ground, session, _v4, simTime, renderTime, false, isTier1, isTier2, frameOffset);
@@ -799,8 +854,12 @@ export const EnemyAI = {
             case AIState.CHASE:
                 if (seesPlayer) {
                     updateLastSeen(enemy, playerPos, simTime);
-                } else if (enemy.isWaveEnemy && !isTethered && enemy.mesh.position.distanceToSquared(enemy.lastKnownPosition) < 100.0) {
-                    updateLastSeen(enemy, playerPos, simTime);
+                } else if (enemy.isWaveEnemy && !isTethered) {
+                    const wlDx = enemy.mesh.position.x - enemy.lastKnownPosition.x;
+                    const wlDz = enemy.mesh.position.z - enemy.lastKnownPosition.z;
+                    if (wlDx * wlDx + wlDz * wlDz < 100.0) {
+                        updateLastSeen(enemy, playerPos, simTime);
+                    }
                 } else if (enemy.awareness === 1.0) {
                     updateLastSeen(enemy, enemy.lastKnownPosition, simTime);
                 }
@@ -825,7 +884,10 @@ export const EnemyAI = {
                     }
 
                     const target = (seesPlayer) ? playerPos : enemy.lastKnownPosition;
-                    let chaseSpeed = ((enemy.statusFlags & EnemyFlags.WADING) !== 0 ? enemy.speed * 0.6 : enemy.speed);
+                    const isBossWading = (enemy.statusFlags & EnemyFlags.BOSS) !== 0;
+                    let chaseSpeed = ((enemy.statusFlags & EnemyFlags.WADING) !== 0
+                        ? enemy.speed * (isBossWading ? 0.75 : 0.6)
+                        : enemy.speed);
 
                     if (!isTier4 && !isKnockedBackH) {
                         moveEntity(enemy, target, delta, chaseSpeed, streamer, ground, session, _v4, simTime, renderTime, true, isTier1, isTier2, frameOffset);
@@ -860,7 +922,9 @@ export const EnemyAI = {
                             const cooldown = enemy.attackCooldowns[att.type] || 0;
                             if (cooldown > 0) continue;
 
-                            const rawRange = (att.type === EnemyAttackType.HIT && !att.range) ? ENEMY_ATTACK_RANGE[enemy.type] : (att.range || ENEMY_ATTACK_RANGE[enemy.type]);
+                            const rawRange = (att.type === EnemyAttackType.HIT && !att.range)
+                                ? ENEMY_ATTACK_RANGE[enemy.type]
+                                : (att.range || att.radius || ENEMY_ATTACK_RANGE[enemy.type]);
                             const bufferedRangeSq = (rawRange * COMBAT.HYSTERESIS) * (rawRange * COMBAT.HYSTERESIS);
 
                             if (distSq < bufferedRangeSq) {
@@ -1144,16 +1208,33 @@ function updateLastSeen(e: Enemy, pos: THREE.Vector3, simTime: number) {
     e.lastSeenTime = simTime;
 }
 
-function handleStatusEffects(e: Enemy, delta: number, simTime: number, callbacks: any) {
+function handleStatusEffects(e: Enemy, delta: number, simTime: number, renderTime: number, distSq: number, scene: THREE.Scene | undefined, callbacks: any) {
     const flags = e.statusFlags;
+    const statusMask = EnemyFlags.BURNING | EnemyFlags.ELECTROCUTED | EnemyFlags.STUNNED | EnemyFlags.SLOWED | EnemyFlags.BLINDED | EnemyFlags.DROWNING;
 
+    // 1:1 SSoT EnemyStatusFX visual particles, lightning arcs & spatial status audio (within 30m)
+    const isBoss = e.type === EnemyType.BOSS;
+    if ((flags & statusMask) !== 0 && scene && callbacks.spawnParticle && distSq < 1600) {
+        const s = e.originalScale || 1.0;
+        _statusFxCtx.scene = scene;
+        _statusFxCtx.x = e.mesh.position.x;
+        _statusFxCtx.feetY = e.mesh.position.y - s;
+        _statusFxCtx.z = e.mesh.position.z;
+        _statusFxCtx.height = (isBoss ? 3.15 : 2.55) * s;
+        _statusFxCtx.scale = s;
+        _statusFxCtx.isBoss = isBoss;
+        _statusFxCtx.flags = flags;
+        _statusFxCtx.spawnParticle = callbacks.spawnParticle;
+        _statusFxCtx.playAudio = distSq < 625; // Audible within 25m
+        _statusFxCtx.spatialAudio = true;
+        EnemyStatusFX.stepVisuals(_statusFxCtx, delta, renderTime);
+    }
+    if (isBoss) {
+        EnemyStatusFX.applyBossDebuffTint(e.mesh, flags, renderTime);
+    }
+
+    // Authoritative Burn DoT tick (500ms)
     if ((flags & EnemyFlags.BURNING) !== 0) {
-        if (Math.random() < 0.3) {
-            if (callbacks.spawnParticle) {
-                const s = e.originalScale * 1.5;
-                callbacks.spawnParticle(e.mesh.position.x + (Math.random() - 0.5) * s, e.mesh.position.y + s, e.mesh.position.z + (Math.random() - 0.5) * s, FXParticleType.ENEMY_EFFECT_FLAME, 1);
-            }
-        }
         if (simTime > (e.lastBurnTick || 0) + 500) {
             const dmg = 5;
             if (callbacks.onEffectTick) callbacks.onEffectTick(e, EnemyEffectType.FLAME);
@@ -1164,25 +1245,6 @@ function handleStatusEffects(e: Enemy, delta: number, simTime: number, callbacks
                 e.hp -= dmg;
             }
             e.lastBurnTick = simTime;
-        }
-    }
-
-    if ((flags & EnemyFlags.STUNNED) !== 0) {
-        if (Math.random() < 0.1) {
-            if (callbacks.onEffectTick) callbacks.onEffectTick(e, EnemyEffectType.STUN);
-            if (callbacks.spawnParticle) {
-                callbacks.spawnParticle(e.mesh.position.x, e.mesh.position.y + e.originalScale * 1.8, e.mesh.position.z, FXParticleType.ENEMY_EFFECT_STUN, 1);
-            }
-        }
-    }
-
-    if ((flags & EnemyFlags.ELECTROCUTED) !== 0) {
-        if (Math.random() < 0.2) {
-            if (callbacks.onEffectTick) callbacks.onEffectTick(e, EnemyEffectType.SPARK);
-            if (callbacks.spawnParticle) {
-                const s = e.originalScale * 1.5;
-                callbacks.spawnParticle(e.mesh.position.x + (Math.random() - 0.5) * s, e.mesh.position.y + s, e.mesh.position.z + (Math.random() - 0.5) * s, FXParticleType.ENEMY_EFFECT_SPARK, 1);
-            }
         }
     }
 }

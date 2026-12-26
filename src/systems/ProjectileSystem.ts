@@ -21,9 +21,11 @@ import { WEAPONS } from '../content/weapons';
 import { FXParticleType } from '../types/FXTypes';
 import { ChunkManager } from '../core/world/ChunkManager';
 import { worldStateRegistry } from '../core/world/WorldStateRegistry';
+import { WaterSplashType } from './WaterSystem';
 
 // White material for flashing damaged destroyable objects
 const _whiteFlashMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+_whiteFlashMaterial.userData.isSharedAsset = true;
 
 const _traverseStack: THREE.Object3D[] = [];
 // Zero-GC tracked flash list (replaces leaking setTimeout calls on obstacle damage)
@@ -275,7 +277,9 @@ export class ProjectileSystem implements System {
 
             if (despawn && pool.type[i] === 1) {
                 // Throwable reached target/fuse limit! Trigger explosion immediately.
-                this.triggerExplosion(i, false);
+                const water = session.engine.systems.water;
+                const overWater = !!(water && water.sampleWaterStatic(pool.posX[i], pool.posZ[i]));
+                this.triggerExplosion(i, overWater);
             }
 
             // 2. Environment Collision (O(1) Obstacle Check along traveled segment [prevPos -> currentPos])
@@ -294,9 +298,11 @@ export class ProjectileSystem implements System {
                     const obs = obstacles[o];
                     if (obs.isMutated) continue;
 
-                    _v3.set(obs.position.x, 0, obs.position.z);
+                    const obsY = obs.position.y || 0;
+                    _v3.set(obs.position.x, pool.type[i] === 1 ? obsY : 0, obs.position.z);
                     _v4.subVectors(_v3, _v1);
-                    const t = Math.max(0, Math.min(1, _v4.dot(_v2) / _v2.lengthSq()));
+                    const v2LenSq = _v2.lengthSq();
+                    const t = v2LenSq > 0.000001 ? Math.max(0, Math.min(1, _v4.dot(_v2) / v2LenSq)) : 1;
                     _v5.copy(_v1).addScaledVector(_v2, t);
 
                     let hit = false;
@@ -334,12 +340,20 @@ export class ProjectileSystem implements System {
                             hit = true;
                         }
                     } else {
-                        // --- 2D XZ SPHERE/CYLINDER COLLISION (Top-down bullets ignore Y height delta!) ---
+                        // --- 2D XZ SPHERE/CYLINDER COLLISION ---
+                        // Bullets ignore Y height; throwables (Molotov/Grenade/Flashbang) arc cleanly OVER low obstacles!
                         const rad = obs.radius || 1.0;
                         const odx = _v5.x - _v3.x;
                         const odz = _v5.z - _v3.z;
                         if (odx * odx + odz * odz < rad * rad) {
-                            hit = true;
+                            if (pool.type[i] !== 1) {
+                                hit = true;
+                            } else {
+                                const obsTopY = obsY + (col?.size?.y || Math.max(1.8, rad * 1.5));
+                                if (_v5.y <= obsTopY) {
+                                    hit = true;
+                                }
+                            }
                         }
                     }
 
@@ -366,22 +380,46 @@ export class ProjectileSystem implements System {
             if (!despawn) {
                 const groundY = session.engine.systems.ground ? session.engine.systems.ground.getGroundHeight(pool.posX[i], pool.posZ[i], session, pool.posY[i]) : 0;
 
-                // --- WATER IMPACT DETECTION ---
-                if (session.engine.systems.water) {
-                    session.engine.systems.water.checkBuoyancy(pool.posX[i], pool.posY[i], pool.posZ[i], renderTime);
-                    const b = session.engine.systems.water.getBuoyancyResult();
-
-                    if (b.inWater && pool.posY[i] <= b.waterLevel + 0.1 && pool.velY[i] <= 0) {
-                        despawn = true;
-                        session.engine.systems.water.spawnRipple(pool.posX[i], pool.posZ[i], renderTime, 0.8);
-                        this.session.spawnParticle(pool.posX[i], b.waterLevel + 0.1, pool.posZ[i], FXParticleType.SPLASH, 8);
-                        this.triggerExplosion(i, true);
+                // --- WATER IMPACT DETECTION (Fast static gate — skip high-flying bullets!) ---
+                const water = session.engine.systems.water;
+                if (water && (pool.hasGravity[i] || (pool.velY[i] <= 0 && pool.posY[i] <= 1.2))) {
+                    if (water.sampleWaterStatic(pool.posX[i], pool.posZ[i])) {
+                        const b = water.getBuoyancyResult();
+                        if (pool.posY[i] <= b.baseWaterLevel + 0.12 && pool.velY[i] <= 0) {
+                            despawn = true;
+                            water.emitSplash(WaterSplashType.PROJECTILE, pool.posX[i], pool.posZ[i], renderTime, 1.0);
+                            this.triggerExplosion(i, true);
+                        }
                     }
                 }
 
                 if (!despawn && pool.hasGravity[i] && pool.posY[i] <= groundY + 0.1) {
                     despawn = true;
                     this.triggerExplosion(i, false);
+                } else if (!despawn && pool.type[i] === 1) {
+                    // Throwables (Molotov / Grenade / Flashbang) fly in a ballistic arc OVER zombies!
+                    // Only detonate on direct body-height collision, and ALWAYS call triggerExplosion so Molotovs never silently vanish!
+                    const streamer = session.systems.worldStreamer;
+                    const poolIdx = streamer.getEnemyPool().nextIndex();
+                    streamer.getNearbyEnemies(pool.posX[i], pool.posZ[i], 3.5, poolIdx);
+                    const nearby = streamer.getEnemyPool().getPool(poolIdx);
+                    const nearCount = streamer.getEnemyPool().getCount(poolIdx);
+
+                    for (let n = 0; n < nearCount; n++) {
+                        const enemy = nearby[n];
+                        if (!enemy || enemy.deathState !== EnemyDeathState.ALIVE || enemy.hp <= 0) continue;
+                        const maxBodyY = groundY + (enemy.originalScale || 1.0) * 1.9;
+                        if (pool.posY[i] > maxBodyY) continue; // Still arching overhead — keep flying!
+
+                        const dx = pool.posX[i] - enemy.mesh.position.x;
+                        const dz = pool.posZ[i] - enemy.mesh.position.z;
+                        const hitRad = (enemy.hitRadius || 0.8) + 0.35;
+                        if (dx * dx + dz * dz <= hitRad * hitRad) {
+                            despawn = true;
+                            this.triggerExplosion(i, false);
+                            break;
+                        }
+                    }
                 } else if (!despawn) {
                     _v1.set(pool.posX[i] - pool.velX[i] * delta, pool.posY[i] - pool.velY[i] * delta, pool.posZ[i] - pool.velZ[i] * delta);
                     _v2.set(pool.velX[i] * delta, pool.velY[i] * delta, pool.velZ[i] * delta);
@@ -632,7 +670,10 @@ export class ProjectileSystem implements System {
             CareerStatsSystem.recordUniqueEnemiesHitByExplosive(this.session, hitCount);
         }
 
-        _v1.set(px, hitWater ? (this.session.engine.systems.water?.getBuoyancyResult().waterLevel || 0.1) : 0.1, pz);
+        const groundY = this.session.engine.systems.ground
+            ? this.session.engine.systems.ground.getGroundHeight(px, pz, this.session, pool.posY[idx])
+            : 0;
+        _v1.set(px, hitWater ? (this.session.engine.systems.water?.getBuoyancyResult().waterLevel || 0.35) : groundY, pz);
 
         let noiseType = NoiseType.OTHER;
         if (pool.weaponId[idx] === DamageID.GRENADE) {
@@ -650,23 +691,37 @@ export class ProjectileSystem implements System {
             WeaponSounds.playGrenadeDetonate(_v1, hitWater);
             WeaponFX.createGrenadeImpact(_v1, radius, hitWater, this.session);
             if (hitWater && this.session.engine.systems.water) {
-                this.session.engine.systems.water.spawnExplosionRipple(px, pz, this.session.state.renderTime, 5.0);
+                this.session.engine.systems.water.emitSplash(WaterSplashType.EXPLOSION, px, pz, this.session.state.renderTime, 1.15);
             }
         } else if (pool.weaponId[idx] === DamageID.MOLOTOV) {
             WeaponSounds.playMolotovDetonate(_v1, hitWater);
             WeaponFX.createMolotovImpact(_v1, radius, hitWater, this.session);
             if (hitWater && this.session.engine.systems.water) {
-                this.session.engine.systems.water.spawnRipple(px, pz, this.session.state.renderTime, 1.2);
+                this.session.engine.systems.water.spawnRipple(px, pz, this.session.state.renderTime, 1.3);
+                // Sizzle out in water: rising steam cloud + hiss, ZERO fire zone on water!
+                audioEngine.playSpatialSound(SoundID.STEAM_HISS, _v1, 0.8, 55);
+                this.session.spawnParticle(px, _v1.y + 0.25, pz, FXParticleType.SMOKE, 8, undefined, undefined, 0xddeeff, 1.1);
             } else {
                 const fZones = this.session.state.combat.fireZones;
                 const fCount = this.session.state.combat.fireZoneCount | 0;
-                if (fCount < MAX_ENTITIES.FIRE_ZONES) {
-                    const fz = fZones[fCount];
-                    fz.x = px; fz.z = pz; fz.radius = radius; fz.life = 8.0;
-                    fz.damage = damage * 0.2; fz.sourceId = pool.weaponId[idx];
-                    fz.nextTick = (this.session.state.simTime || 0) + 500;
+                let slotIdx = fCount;
+                if (fCount < fZones.length) {
                     this.session.state.combat.fireZoneCount = (fCount + 1) | 0;
+                } else {
+                    // Highest priority: recycle the oldest (lowest remaining life) zone so new Molotovs ALWAYS spawn!
+                    slotIdx = 0;
+                    let minLife = fZones[0].life;
+                    for (let k = 1; k < fZones.length; k++) {
+                        if (fZones[k].life < minLife) {
+                            minLife = fZones[k].life;
+                            slotIdx = k;
+                        }
+                    }
                 }
+                const fz = fZones[slotIdx];
+                fz.x = px; fz.y = groundY; fz.z = pz; fz.radius = radius; fz.life = 8.0;
+                fz.damage = damage * 0.2; fz.sourceId = pool.weaponId[idx];
+                fz.nextTick = (this.session.state.simTime || 0) + 500;
             }
         } else if (pool.weaponId[idx] === DamageID.FLASHBANG) {
             WeaponSounds.playFlashbangDetonate(_v1, hitWater);
@@ -690,17 +745,20 @@ export class ProjectileSystem implements System {
 
     private processFireZones(delta: number, simTime: number, state: any) {
         let fCount = state.combat.fireZoneCount | 0;
+        const ctx = this.session;
         if (fCount === 0) {
             if (this.fireZoneVoiceIdx !== -1) {
                 audioEngine.stopVoice(this.fireZoneVoiceIdx, 0.25);
                 this.fireZoneVoiceIdx = -1;
+            }
+            if (ctx?.engine?.scene) {
+                WeaponFX.syncFireZonePools(ctx.engine.scene, state.combat.fireZones, 0, state.renderTime || 0);
             }
             return;
         }
 
         const fireZones = state.combat.fireZones;
         const enemies = EnemyManager.getActiveEnemies();
-        const ctx = this.session;
         let closestDistSq = Infinity;
 
         for (let i = 0; i < fCount; i++) {
@@ -711,7 +769,7 @@ export class ProjectileSystem implements System {
                 const lastIdx = (fCount - 1) | 0;
                 if (i < lastIdx) {
                     const last = fireZones[lastIdx];
-                    fz.x = last.x; fz.z = last.z; fz.radius = last.radius;
+                    fz.x = last.x; fz.y = last.y; fz.z = last.z; fz.radius = last.radius;
                     fz.life = last.life; fz.damage = last.damage; fz.sourceId = last.sourceId;
                     fz.nextTick = last.nextTick;
                 }
@@ -726,7 +784,7 @@ export class ProjectileSystem implements System {
                 if (dSq < closestDistSq) closestDistSq = dSq;
             }
 
-            _v1.set(fz.x, 0, fz.z);
+            _v1.set(fz.x, fz.y || 0, fz.z);
             if (ctx) {
                 WeaponFX.updateFireZoneVisuals(_v1, fz.radius, delta, ctx);
             }
@@ -790,6 +848,11 @@ export class ProjectileSystem implements System {
                     }
                 }
             }
+        }
+
+        // Sync highest-priority glowing ground fuel-pool InstancedMesh for ALL active Molotov zones
+        if (ctx?.engine?.scene) {
+            WeaponFX.syncFireZonePools(ctx.engine.scene, fireZones, fCount, state.renderTime || 0);
         }
 
         // Spatial burning fire-pool audio loop for active Molotov zones
@@ -991,6 +1054,8 @@ export class ProjectileSystem implements System {
 
             case WeaponID.ARC_CANNON: {
                 const beamWidth = 1.2;
+                const water = this.session.engine.systems.water;
+                const renderTime = this.session.state.renderTime;
 
                 for (let i = 0; i < activeCount; i++) {
                     const target = enemies[i];
@@ -1009,38 +1074,59 @@ export class ProjectileSystem implements System {
                     const cross = ex * aimZ - ez * aimX;
                     if (Math.abs(cross) < beamWidth) {
                         anyHit = true;
-                        target.stunDuration = Math.max(target.stunDuration, 0.5);
+                        const targetInWater = (target.statusFlags & EnemyFlags.IN_WATER) !== 0;
+                        const isBossTarget = (target.statusFlags & EnemyFlags.BOSS) !== 0;
+                        target.stunDuration = Math.max(target.stunDuration, targetInWater ? 0.75 : 0.5);
 
                         // Explicit entity combat stamping
                         target.lastDamageType = wepId;
-                        target.lastHitWasHighImpact = false;
+                        target.lastHitWasHighImpact = targetInWater;
 
-                        // Single authoritative HP decrement via CombatEngine.handleEnemyHit (fixes 2x double damage!)
-                        const killedPrimary = state.handleEnemyHit(target, damage, DamageType.ELECTRIC, wepId as unknown as DamageID, false);
+                        // Single authoritative HP decrement via CombatEngine.handleEnemyHit (1.75x water electric bonus applied centrally!)
+                        const killedPrimary = state.handleEnemyHit(target, damage, DamageType.ELECTRIC, wepId as unknown as DamageID, targetInWater);
 
-                        // --- NESTED ARC CHAINING PIPELINE ---
+                        // Crackling electric arcs around target & across water surface when electrified in water!
+                        if (targetInWater) {
+                            WeaponFX.drawWaterArcBurst(this.session.engine.scene, target.mesh.position, isBossTarget ? 3.5 : 2.1, 0.35);
+                            if (water) {
+                                water.emitSplash(WaterSplashType.ELECTRIC_ARC, target.mesh.position.x, target.mesh.position.z, renderTime, isBossTarget ? 1.5 : 1.0);
+                            }
+                        }
+
+                        // --- NESTED ARC CHAINING PIPELINE (Extended water conductivity: 13m & up to 6 hops!) ---
+                        const maxChainHops = targetInWater ? 6 : 4;
                         let chainCount = 0;
                         _v3.copy(target.mesh.position);
 
-                        for (let j = 0; j < activeCount && chainCount < 4; j++) {
+                        for (let j = 0; j < activeCount && chainCount < maxChainHops; j++) {
                             if ((i | 0) === (j | 0)) continue;
                             const chainTarget = enemies[j];
                             if (!chainTarget || chainTarget.deathState !== EnemyDeathState.ALIVE || chainTarget.hp <= 0) continue;
                             if (((EnemyPoolState.statusFlags[j] | 0) & EnemyFlags.DEAD) !== 0) continue;
 
+                            const chainInWater = (chainTarget.statusFlags & EnemyFlags.IN_WATER) !== 0;
+                            const chainRangeSq = (targetInWater || chainInWater) ? 169 : 64; // 13m in water vs 8m on dry land
+
                             const cx = EnemyPoolState.posX[j] - EnemyPoolState.posX[i];
                             const cz = EnemyPoolState.posZ[j] - EnemyPoolState.posZ[i];
                             const cDistSq = cx * cx + cz * cz;
 
-                            if (cDistSq < 64) { // 8 meter maximum jumping distance bounds
-                                chainTarget.stunDuration = Math.max(chainTarget.stunDuration, 0.5);
+                            if (cDistSq < chainRangeSq) {
+                                chainTarget.stunDuration = Math.max(chainTarget.stunDuration, chainInWater ? 0.75 : 0.5);
 
                                 // Stamp chained sub-targets safely
                                 chainTarget.lastDamageType = wepId;
-                                chainTarget.lastHitWasHighImpact = false;
+                                chainTarget.lastHitWasHighImpact = chainInWater;
 
-                                state.handleEnemyHit(chainTarget, damage * 0.7, DamageType.ELECTRIC, wepId as unknown as DamageID, false);
+                                state.handleEnemyHit(chainTarget, damage * 0.7, DamageType.ELECTRIC, wepId as unknown as DamageID, chainInWater);
                                 WeaponFX.drawArcLightning(this.session.engine.scene, _v3, chainTarget.mesh.position, false);
+                                if (chainInWater) {
+                                    const isChainBoss = (chainTarget.statusFlags & EnemyFlags.BOSS) !== 0;
+                                    WeaponFX.drawWaterArcBurst(this.session.engine.scene, chainTarget.mesh.position, isChainBoss ? 3.2 : 1.9, 0.35);
+                                    if (water) {
+                                        water.emitSplash(WaterSplashType.ELECTRIC_ARC, chainTarget.mesh.position.x, chainTarget.mesh.position.z, renderTime, 0.9);
+                                    }
+                                }
                                 if (chainCount === 0) WeaponSounds.playArcChainZap(chainTarget.mesh.position);
                                 _v3.copy(chainTarget.mesh.position);
                                 chainCount++;
@@ -1054,9 +1140,9 @@ export class ProjectileSystem implements System {
                         }
 
                         // Strict no-blood rule: Arc Cannon spawns cyan electric sparks/flash only — ZERO blood splatter or blood puddles!
-                        if (Math.random() > 0.65) {
-                            this.session.spawnParticle(EnemyPoolState.posX[i], 1.2, EnemyPoolState.posZ[i], FXParticleType.SPARK, 3, undefined, undefined, 0x55eeff, 0.9);
-                            this.session.spawnParticle(EnemyPoolState.posX[i], 1.2, EnemyPoolState.posZ[i], FXParticleType.ELECTRIC_FLASH, 1, undefined, undefined, 0x77ffff, 0.8);
+                        if (targetInWater || Math.random() > 0.65) {
+                            this.session.spawnParticle(EnemyPoolState.posX[i], 1.2, EnemyPoolState.posZ[i], FXParticleType.SPARK, targetInWater ? 5 : 3, undefined, undefined, 0x55eeff, 0.95);
+                            this.session.spawnParticle(EnemyPoolState.posX[i], 1.2, EnemyPoolState.posZ[i], FXParticleType.ELECTRIC_FLASH, 1, undefined, undefined, 0x77ffff, targetInWater ? 1.1 : 0.8);
                         }
                     }
                 }
@@ -1085,11 +1171,19 @@ export class ProjectileSystem implements System {
     static clear(scene?: THREE.Scene, projectiles?: any[], fireZones?: any[]) {
         ProjectilePoolState.activeCount = 0;
         clearObstacleFlashes();
+        WeaponFX.clear();
     }
 
     clear() {
         ProjectilePoolState.activeCount = 0;
         clearObstacleFlashes();
+        WeaponFX.clear();
+        this.lastShotgunHitTime = -1;
+        _gibSession = null;
+        if (this.session?.state?.combat) {
+            this.session.state.combat.fireZoneCount = 0;
+            (this.session.state.combat as any).flashbangAudioUntil = 0;
+        }
         if (this.fireZoneVoiceIdx !== -1) {
             audioEngine.stopVoice(this.fireZoneVoiceIdx, 0.12);
             this.fireZoneVoiceIdx = -1;
@@ -1099,5 +1193,6 @@ export class ProjectileSystem implements System {
 
     reAttach(newScene: THREE.Scene) {
         if (this.renderer) this.renderer.reAttach(newScene);
+        WeaponFX.reAttach(newScene);
     }
 }

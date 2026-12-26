@@ -248,6 +248,7 @@ export class FogSystem implements System {
     public clear() {
         if (this.fogMesh) {
             this.scene.remove(this.fogMesh);
+            this.fogMesh.geometry.dispose();
             this.fogMesh.dispose();
             this.fogMesh = null;
         }

@@ -80,9 +80,10 @@ export const EnemySpawner = {
         forcedPos?: THREE.Vector3,
         bossSpawned: boolean = false,
         isWarmup: boolean = false,
-        enemyCount: number = 0
+        enemyCount: number = 0,
+        isForced: boolean = false
     ): Enemy | null => {
-        if (!isWarmup && enemyCount >= 100) {
+        if (!isWarmup && !isForced && enemyCount >= 100) {
             console.warn(`[Spawner] Ignoring spawn request! Max limit reached (100).`);
             return null;
         }
@@ -288,7 +289,7 @@ export const EnemySpawner = {
 
         // V8 Shape Locking: All properties declared explicitly as SMIs or pre-allocated objects
         const enemy: Enemy = {
-            id: `boss_${bossData.id}`,
+            id: `boss_${bossData.id}_${currentPoolId}`,
             poolId: currentPoolId,
             mesh: boss,
             indicatorRing: null as any,

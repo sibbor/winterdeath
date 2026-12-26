@@ -57,6 +57,7 @@ const getLaserAssets = () => {
     const geometry = new THREE.PlaneGeometry(0.045, 24);
     geometry.rotateX(-Math.PI / 2);
     geometry.translate(0, 0, 12);
+    geometry.userData.isSharedAsset = true;
 
     const material = new THREE.MeshBasicMaterial({
         map: texture,
@@ -746,6 +747,9 @@ const CHAR_GEO = {
     pomPom: new THREE.DodecahedronGeometry(0.086, 0),
     iceShard: new THREE.ConeGeometry(0.042, 0.15, 4),
 };
+for (const geo of Object.values(CHAR_GEO)) {
+    geo.userData.isSharedAsset = true;
+}
 
 function makeMat(color: number, roughness = 0.72, metalness = 0.05, map?: THREE.Texture | null): THREE.MeshStandardMaterial {
     return new THREE.MeshStandardMaterial({

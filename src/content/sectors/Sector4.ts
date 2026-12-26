@@ -856,8 +856,15 @@ export const Sector4: SectorDef = {
             if (isInside && handlePlayerHit) {
                 const duration = 2000; // Refresh to 2s
                 const intensity = zone.type === 'buff' ? 0.0 : 1.0;
-                // Directly invoke handlePlayerHit: 0 damage, null attacker, isDoT = true, effectType = zone.effect
-                handlePlayerHit(0, null, DamageType.PHYSICAL, DamageID.OTHER, true, zone.effect, duration, intensity);
+                const combat = gameState?.combat;
+                if (combat && combat.effectDurations[zone.effect] > 0) {
+                    // Smoothly refresh remaining duration while standing inside zone (prevents 2s flicker & audio re-trigger spam!)
+                    combat.effectDurations[zone.effect] = Math.max(combat.effectDurations[zone.effect], duration);
+                    combat.effectMaxDurations[zone.effect] = Math.max(combat.effectMaxDurations[zone.effect], duration);
+                } else {
+                    // First entry into zone: apply perk cleanly via handlePlayerHit
+                    handlePlayerHit(0, null, DamageType.PHYSICAL, getDamageTypeForEffect(zone.effect), true, zone.effect, duration, intensity);
+                }
             }
 
             // Apply effects to enemies (Still manual until TriggerSystem supports multi-entity)
@@ -1035,6 +1042,7 @@ export const Sector4: SectorDef = {
             if (!stillMoving || elapsed > 15000) {
                 data.active = false;
             }
+            _activeMeshesScratch[mIdx] = null as any;
         }
     },
 

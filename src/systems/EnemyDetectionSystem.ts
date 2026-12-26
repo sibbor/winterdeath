@@ -107,23 +107,27 @@ export class EnemyDetectionSystem implements System {
         }
 
         const dx = playerPos.x - enemy.mesh.position.x;
-        const dy = playerPos.y - enemy.mesh.position.y;
         const dz = playerPos.z - enemy.mesh.position.z;
-        const distSq = dx * dx + dy * dy + dz * dz;
+        // Top-down 2D horizontal distance (bosses stand at y=scale 3.0-3.5m; including dy made stealth/close FOV mathematically impossible!)
+        const distSq2D = dx * dx + dz * dz;
+
+        const isBoss = (enemy.statusFlags & EnemyFlags.BOSS) !== 0;
+        const stealthRadiusSq = isBoss ? 64.0 : ENEMY_DETECTION.STEALTH_ZONE_RADIUS_SQ; // Bosses have 8m 360° awareness
 
         // Early Out: Stealth Zone (360 degrees aware)
-        if (distSq < ENEMY_DETECTION.STEALTH_ZONE_RADIUS_SQ) {
+        if (distSq2D < stealthRadiusSq) {
             return true;
         }
 
-        // Early Out: Beyond Visual Range
-        if (distSq > ENEMY_DETECTION.VISUAL_RANGE_SQ) {
+        // Early Out: Beyond Visual Range (Bosses see further across arenas)
+        const visualRangeSq = isBoss ? 1600.0 : ENEMY_DETECTION.VISUAL_RANGE_SQ;
+        if (distSq2D > visualRangeSq) {
             return false;
         }
 
-        // FOV Check using fast 2D yaw trigonometry dot product (Zero-GC, extremely low overhead)
-        const invDist = 1.0 / Math.sqrt(distSq);
-        this._vDir.set(dx * invDist, dy * invDist, dz * invDist);
+        // FOV Check using pure 2D yaw trigonometry dot product (Zero-GC, immune to boss height)
+        const invDist = 1.0 / Math.sqrt(distSq2D);
+        this._vDir.set(dx * invDist, 0, dz * invDist);
         const yaw = enemy.mesh.rotation.y;
         this._vForward.set(Math.sin(yaw), 0, Math.cos(yaw));
 

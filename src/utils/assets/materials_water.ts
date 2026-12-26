@@ -23,6 +23,7 @@ export const WaterGeometryPool = {
             const d = shape === WaterShape.CIRCLE ? Math.max(width, depth) : depth;
             geo = new THREE.PlaneGeometry(w, d, res, res);
             geo.rotateX(-Math.PI / 2);
+            geo.userData.isSharedAsset = true;
             _geometryCache.set(key, geo);
         }
         return geo;

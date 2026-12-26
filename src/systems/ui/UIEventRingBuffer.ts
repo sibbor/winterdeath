@@ -137,5 +137,6 @@ export const UIEventRingBuffer = {
         tail = 0;
         lastInsertedTimestamp = 0;
         buffer.fill(0);
+        stringPool.fill('');
     }
 };

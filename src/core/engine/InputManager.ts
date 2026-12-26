@@ -111,6 +111,7 @@ export class InputManager implements System {
     public disable() { this.isEnabled = false; this.resetState(); }
 
     public clearActions() {
+        this.ctrlHeld = false;
         this.state.actions.fill(0);
         this.physicalActions.fill(0);
         this.prevActions.fill(0);

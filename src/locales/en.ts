@@ -339,7 +339,7 @@ export const en = {
         wind_strength: "WIND STRENGTH",
         time_of_day: "TIME OF DAY",
         time_factor: "TIME FACTOR",
-        enemy_spawner: "SOULS SPAWNER",
+        enemy_spawner: "ZOMBIE SPAWNER",
         enemy_type: "ENEMY TYPE",
         count: "COUNT",
         spawn_location: "SPAWN LOCATION",
@@ -490,6 +490,61 @@ export const en = {
         skip_prologue_error: "Skip Prologue (Error Loading)",
         go_to_story_point: "Go to story point {num}",
         no_data_available: "No data available",
+        // Missing combat, damage, HUD, terminal & interaction keys
+        bite: "Bite",
+        bleed: "Bleeding",
+        burn: "Burning",
+        drowning: "Drowning",
+        electric: "Electricity",
+        explosion: "Explosion",
+        fall_damage: "Fall Damage",
+        dodge: "Dodge",
+        rush: "Rush",
+        damage_ballistic: "Ballistic",
+        damage_physical: "Physical",
+        damage_burn: "Fire",
+        damage_bleed: "Bleed",
+        damage_drowning: "Drowning",
+        damage_electric: "Electric",
+        damage_explosion: "Explosion",
+        damage_frost: "Frost",
+        damage_generic: "Damage",
+        description_missing: "No tactical description available.",
+        boss_undiscovered_hint: "Encounter this Sector Boss in the field to unlock its biological profile and combat telemetry.",
+        transport: "VEHICLES",
+        wave_cleared: "WAVE CLEARED",
+        skid: "SKID",
+        interact_enter_car: "ENTER CAR",
+        interact_turn_on_generator: "TOGGLE GENERATOR",
+        body_color: "CELESTIAL COLOR",
+        hemi_color: "HEMISPHERE COLOR",
+        hemi_intensity: "HEMISPHERE INTENSITY",
+        light_color: "LIGHT COLOR",
+        stars: "STARS",
+        // Model Viewer controls
+        mv_movement: "Movement",
+        mv_buffs: "Buffs",
+        mv_debuffs: "Debuffs",
+        mv_blinded: "Blinded",
+        mv_death: "Death",
+        mv_attacks: "Attacks",
+        mv_fire: "Fire",
+        mv_fire_trigger: "Fire / Trigger",
+        mv_auto_fire: "Auto-Fire",
+        mv_reload: "Reload",
+        mv_overheat: "Overheat",
+        mv_weapon_fx: "Weapon FX",
+        mv_male: "Male",
+        mv_female: "Female",
+        mv_no_weapon: "No weapon",
+        mv_alive: "Alive",
+        mv_shot: "Shot",
+        mv_gibbed: "Gibbed",
+        mv_exploded: "Exploded",
+        mv_burned: "Burned",
+        mv_electrocuted: "Electrocuted",
+        mv_drowned: "Drowned",
+        mv_frozen: "Frozen",
     },
     report: {
         damage: {
@@ -597,6 +652,7 @@ export const en = {
         armory: "ARMORY",
         spawner: "ZOMBIE SPAWNER",
         skills: "SKILLS",
+        environment: "ENVIRONMENT",
         environmental: "ENVIRONMENTALS",
         ui: "USER INTERFACE"
     },
@@ -644,13 +700,13 @@ export const en = {
     },
     attacks: {
         BITE: { title: "Biting", description: "Sharp teeth sinking into flesh. Highly infectious." },
-        HIT: { title: "hit", description: "A blunt strike from an undead hand." },
+        HIT: { title: "Hit", description: "A blunt strike from an undead hand." },
         BLEEDING: { title: "Bleeding", description: "Continuous blood loss from an open wound." },
         CLAW: { title: "Claw", description: "Sharp nails tearing through clothing and skin." },
         LUNGE: { title: "Lunge", description: "A high-speed pounce that catches victims off guard." },
         PUNCH: { title: "Punch", description: "A massive, heavy-handed blow from a mutated brute." },
         GROUND_POUND: { title: "Ground Pound", description: "A shockwave that damages everything in proximity." },
-        EXPLODE: { title: "explosion", description: "Violent biological detonation upon death." },
+        EXPLODE: { title: "Explosion", description: "Violent biological detonation upon death." },
         JUMP: { title: "Lunge", description: "A high-speed pounce that catches victims off guard." },
         FREEZE_JUMP: { title: "Freeze Jump", description: "A chilled impact that freezes everything in its path." },
         FIRE_ZONE: { title: "Fire", description: "Extreme heat from burning biological residue." },
@@ -661,6 +717,8 @@ export const en = {
         SWIPE: { title: "Swipe", description: "A broad, sweeping attack that covers a wide area." },
         SCREECH: { title: "Toxic Screech", description: "A sound wave that vibrates through bone and soul." },
         SMASH: { title: "Crushing Smash", description: "An overwhelming downward force from a giant mutation." },
+        GRAPPLE_BITE: { title: "Grapple Bite", description: "Pinned down and savaged at point-blank range. Dodge or rush to break free." },
+        ENVIRONMENTAL: { title: "Environmental Hazard", description: "Lethal danger from the surrounding environment." },
         BURNING: { title: "Burning", description: "Screaming heat consuming flesh." },
         ELECTRIFIED: { title: "Electrified", description: "High-voltage current coursing through the body." },
         DROWNING: { title: "Drowning", description: "Lungs filling with icy water." },
@@ -795,13 +853,13 @@ export const en = {
         "Press [F] to toggle your headlight when in a vehicle.",
         "Hold [Space] to RUSH, pushing back enemies and moving faster.",
         "Press [Space] to DODGE, pushing back enemies and getting away.",
-        "Skill Points levels up the character's abilites",
-        "Earn Skill points by rescuing family members, find collectibles and killing bosses.",
+        "Skill Points level up your character's abilities.",
+        "Earn Skill Points by rescuing family members, finding collectibles and killing bosses.",
         "Bosses drop massive amounts of XP and Scrap.",
         "Throwables are effective against crowds.",
-        "Adventure Log - Keep track on your journey and read details about your findings",
-        "Statistics - Track your game time, run distnace, K/D ratio, Weapon logs and much more",
-        "Challenges - Lots of challenges to complete. Activate tracking from the Adventure Log",
+        "Adventure Log - Keep track of your journey and read details about your findings.",
+        "Statistics - Track your game time, run distance, K/D ratio, weapon logs and much more.",
+        "Challenges - Lots of challenges to complete. Activate tracking from the Adventure Log.",
         "Keep moving - standing still is a death sentence.",
         "Auto-Reload is slower than manual Reload [R].",
         "Upgrading 'Vitality' helps you survive longer.",
@@ -820,7 +878,7 @@ export const en = {
     story: {
         sector_0_briefing: "Robert, you arrived at the villa in The Village only to find chaos. Your car is burning in the driveway, the front door smashed open. Inside, there are signs of struggle and blood.\n\nA note found in your son's room reads: \"We went to D...\", the rest is illegible. You missed them.\n\nTracks lead from the house into the dark urban sprawl. You must follow the trail. Find your family.",
         sector_1_briefing: "Your eldest son is safe. He told you that the family fled towards the old military defense bunker in the forest (Bergrummet). However, the survivors inside were hostile.\n\nThey refused entry to the others due to lack of space, but they took your youngest son inside.\n\nYou must infiltrate the caves, deal with the hostiles, and rescue him.",
-        sector_2_briefing: "The survivors in the bunker forced your wife and daughter away. Your son said they headed North through the dense pine forest, towards the Häglared Radio Mast.\n\nIt's a long trek through heavy vegetation and the infected are everywhere. Din dotter försökte nå kommunikationsutrustningen. Hitta henne innan signalen dör.",
+        sector_2_briefing: "The survivors in the bunker forced your wife and daughter away. Your son said they headed North through the dense pine forest, towards the Häglared Radio Mast.\n\nIt's a long trek through heavy vegetation and the infected are everywhere. Your daughter tried to reach the communications equipment. Find her before the signal dies.",
         sector_3_briefing: "Your daughter is safe. She revealed the heartbreaking truth: a massive Titan zombie attacked them in the woods. Your wife sacrificed herself, screaming to lure it away so your daughter could escape.\n\nShe ran towards the industrial district, specifically the old Car Dealership (Bilfirman). She might still be alive. You have to believe she is. Bring your wife home, Robert.",
         sector_4_briefing: "Test new functions and play with values, weapons and enemies",
         epilogue: [
@@ -868,7 +926,7 @@ export const en = {
             },
             {
                 overlay: "GET HOME.",
-                narrative: "Everything has turned to shit. Robert drives his police car frantically -through the city to get home to his family. .",
+                narrative: "Everything has turned to shit. Robert drives his police car frantically through the city to get home to his family.",
                 image: "Police car driving fast through the snowy streets of Borås, zombies in the streets.",
                 audio: "Fast car sound. Heavy breathing."
             },
@@ -916,14 +974,15 @@ export const en = {
             "1": { title: "Blood stains", reaction: "Blood stains! Are they hurt?!" },
             "2": { title: "Chaos", reaction: "It's chaos! They must be terrified." },
             "3": { title: "Continued tracks", reaction: "The tracks continues in this direction." },
-            "4": { title: "Disappearing tracks", reaction: "The tracks disappear... they must be here somewhere." }
+            "4": { title: "Disappearing tracks", reaction: "The tracks disappear... they must be here somewhere." },
+            "5": { title: "Blocked tunnel", reaction: "The tunnel to the train station is blocked by a crashed bus. I need to find a way through." }
         },
         "1": {
             "0": { title: "Trailing", reaction: "Loke said the others followed these rails. Let's see where it leads us..." },
             "1": { title: "Zombies in the woods", reaction: "FUCK! Zombies everywhere. Keep on fighting, Loke! We've got this." },
             "2": { title: "Power generator", reaction: "Electric lights. The power generator is running..." },
             "3": { title: "Military supplies", reaction: "Old military supplies. Let's see what we can find." },
-            "4": { title: "Looted supplies", reaction: "More supplies. Most of it looted already. By who?! Natahlie? Esmeralda? Jordan?" }
+            "4": { title: "Looted supplies", reaction: "More supplies. Most of it looted already. By who?! Nathalie? Esmeralda? Jordan?" }
         },
         "2": {
             "0": { title: "Sounds in the woods", reaction: "Every snap of a twig sounds like a runner..." },
@@ -951,7 +1010,7 @@ export const en = {
             "0": {
                 title: "SMU campus",
                 description: "The old campus building is engulfed in flames. Not sure if it was zombies or survivors that started it, but it's a grim beacon in the night.",
-                reaction: "Shit! SMU campus is on a fire!"
+                reaction: "Shit! SMU campus is on fire!"
             },
             "1": {
                 title: "Village Church",
@@ -1038,7 +1097,7 @@ export const en = {
             "1": {
                 title: "The Scrapyard",
                 description: "A labyrinth of rusted metal and stacked cars. A death trap filled with lurking horrors.",
-                reaction: ""
+                reaction: "The old scrapyard... a perfect place to hide. Or die."
             }
         }
     },
@@ -1058,6 +1117,9 @@ export const en = {
         "3": {
             "0": { title: "Nathalie's Wedding Ring", description: "A simple gold ring with an inscription inside: 'Forever us'. It's cold, but the memories it carries burn in my hand." },
             "1": { title: "Nathalie's Police Badge", description: "Nathalie's Detective Inspector badge. It's scratched and slightly scorched at the edges. She must have lost it during the fight at the scrap yard. She never gives up her shield willingly." }
+        },
+        "4": {
+            "0": { title: "Playground Test Badge", description: "A test collectible placed in The Playground to verify discovery popups and tracking." }
         }
     },
     dialogue: {
@@ -1089,7 +1151,7 @@ export const en = {
         "1_8": "Gone?! Where are they?",
         "1_9": "We were full. The woman told us to protect the boy.... Jordan. Until they got back with help.",
         "1_10": "Well, we agreed to protect him. But the time has passed. I think the girl and woman might've...",
-        "1_11": "Quite. Did they say where they were going?",
+        "1_11": "Quiet. Did they say where they were going?",
         "1_12": "No, but I heard them mention 'radio' and 'mast'. They kissed the boy farewell and ran out the tunnels.",
         "1_13": "Alright. Now open the port.",
         "1_14": "/Don't hurt us, okay? We're sorry!!/",
@@ -1124,7 +1186,7 @@ export const en = {
         "2_10": "Oh, ESMERALDA! My wonderful girl, come here! (hugs Esmeralda)",
         "2_11": "DAD! LOKE! JORDAN!! I thought I'd never... (sob)... see you again...",
         "2_12": "Kids, I'm so glad we're together again! (group hug)",
-        "2_14": "Esmeralda, what where you doing here? Where's Natta?",
+        "2_14": "Esmeralda, what were you doing here? Where's Natta?",
         "2_15": "NATA? MAMA!!",
         "2_16": "Me and Nathalie tried to get the mast up and running, to reach YOU! ...but...",
         "2_17": "... we were chased by two MONSTERS... Nathalie distracted them and told me to hide here.",

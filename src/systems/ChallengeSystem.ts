@@ -14,10 +14,14 @@ export class ChallengeSystem implements System {
     readonly systemId = SystemID.CHALLENGE_TRACKER;
     id = 'challenge_system';
     enabled = true;
-    persistent = true;
+    persistent = false;
 
     init(session: GameSessionLogic) {
-        // Initialization if needed
+        this.lastEvalTime = 0;
+    }
+
+    clear() {
+        this.lastEvalTime = 0;
     }
 
     private lastEvalTime = 0;
@@ -159,9 +163,5 @@ export class ChallengeSystem implements System {
             default:
                 return 0;
         }
-    }
-
-    clear() {
-        // Implementation if needed
     }
 }

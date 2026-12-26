@@ -260,20 +260,12 @@ export class PlayerCombatSystem implements System {
 
         if (this.aimCross) {
             scene.remove(this.aimCross);
-            const children = this.aimCross.children;
-            for (let i = 0; i < children.length; i++) {
-                const child = children[i] as THREE.Mesh;
-                if (child.isMesh) {
-                    if (child.geometry) child.geometry.dispose();
-                    if (child.material && (child.material as THREE.Material).dispose) {
-                        (child.material as THREE.Material).dispose();
-                    }
-                }
-            }
+            this.aimCross = null;
         }
 
         if (this.trajectoryLine) {
             scene.remove(this.trajectoryLine);
+            this.trajectoryLine = null;
         }
 
         this.initialized = false;

@@ -257,8 +257,25 @@ export class CinematicSystem implements System {
 
         cinematic.lineIndex = -1;
         cinematic.fadingOut = false;
-        if (cinematic.script) {
-            cinematic.script.length = 0;
+        // NEVER do cinematic.script.length = 0 — that aliases and permanently wipes STORY_SCRIPTS!
+        cinematic.script = null;
+    }
+
+    public clear() {
+        VoiceSounds.stopAllDialogueBeeps?.();
+        const cinematic = this.cinematicRef?.current;
+        if (cinematic) {
+            cinematic.active = false;
+            cinematic.isClosing = false;
+            cinematic.lineIndex = -1;
+            cinematic.fadingOut = false;
+            cinematic.script = null;
+        }
+        if (this.state?.ui) {
+            this.state.ui.cinematicActive = false;
+            this.state.ui.cinematicLine.active = false;
+            this.state.ui.cinematicLine.speaker = '';
+            this.state.ui.cinematicLine.text = '';
         }
     }
 

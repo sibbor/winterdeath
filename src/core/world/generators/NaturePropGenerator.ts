@@ -20,6 +20,9 @@ const SHARED_GEO = {
     rock: new THREE.DodecahedronGeometry(1, 0),
     debris: new THREE.BoxGeometry(1, 1, 1), // Using box for generic debris
 };
+for (const geo of Object.values(SHARED_GEO)) {
+    geo.userData.isSharedAsset = true;
+}
 
 export const NaturePropGenerator = {
 

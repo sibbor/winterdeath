@@ -126,6 +126,8 @@ export class ProjectileRenderer {
      */
     clear() {
         this.mesh.count = 0;
+        this.mesh.visible = false;
+        this._prevCount = 0;
         this.mesh.instanceMatrix.needsUpdate = true;
     }
 
@@ -135,5 +137,12 @@ export class ProjectileRenderer {
     reAttach(newScene: THREE.Scene) {
         this.scene = newScene;
         this.scene.add(this.mesh);
+    }
+
+    dispose() {
+        if (this.mesh.parent) {
+            this.mesh.parent.remove(this.mesh);
+        }
+        this.mesh.dispose();
     }
 }

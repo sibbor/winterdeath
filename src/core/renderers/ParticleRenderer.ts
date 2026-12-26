@@ -100,4 +100,11 @@ export class ParticleRenderer {
         this.instancedMesh.instanceColor!.addUpdateRange(0, count * 3);
         this.instancedMesh.instanceColor!.needsUpdate = true;
     }
+
+    dispose() {
+        if (this.instancedMesh.parent) {
+            this.instancedMesh.parent.remove(this.instancedMesh);
+        }
+        this.instancedMesh.dispose();
+    }
 }

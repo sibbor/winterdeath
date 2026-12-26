@@ -244,6 +244,13 @@ export class WindSystem implements System {
     this.boundUniforms.length = 0;
     this.overrideActive = false;
     this.materialsBound = false;
+    this.nextChange = 0;
+    for (let i = 0; i < 8; i++) {
+      this.currentInteractors[i].set(0, 0, 0, 0);
+      TREE_WIND_UNIFORMS.uInteractors.value[i].set(0, 0, 0, 0);
+      GRASS_WIND_UNIFORMS.uInteractors.value[i].set(0, 0, 0, 0);
+      HEDGE_WIND_UNIFORMS.uInteractors.value[i].set(0, 0, 0, 0);
+    }
     for (let i = 0; i < MAX_EXPLOSIONS; i++) {
       _explosionPool[i].active = false;
     }

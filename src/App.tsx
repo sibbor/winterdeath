@@ -210,6 +210,13 @@ const App: React.FC = () => {
     const gameCanvasRef = React.useRef<GameSessionHandle>(null);
     const transitionTaskRef = useRef(false);
     const sceneReadyRef = useRef(false);
+    // Snapshot of career state taken right before entering SectorID.PLAYGROUND so zero stats/tweaks leak into save
+    const prePlaygroundSnapshotRef = useRef<{
+        stats: CareerStats;
+        loadout: any;
+        weaponLevels: any;
+        currentSector: number;
+    } | null>(null);
 
     // --- ZERO-GC: LATEST STATE REF ---
     // Declared early (before all effects) so closures below capture the ref binding,
@@ -255,6 +262,8 @@ const App: React.FC = () => {
     }, [activeOverlay]);
 
     useEffect(() => {
+        // NEVER persist career progress/stats while inside The Playground!
+        if (gameState.currentSector === SectorID.PLAYGROUND) return;
         scheduleSaveGameState(gameState);
     }, [gameState]);
 
@@ -469,12 +478,16 @@ const App: React.FC = () => {
     }, []);
 
     const handleBossDefeatedAction = useCallback((bossId: BossID) => {
+        // Playground: killing a boss never records stats or triggers boss-killed sector flow
+        if (latestStateRef.current.gameState.currentSector === SectorID.PLAYGROUND) return;
+
         if (gameCanvasRef.current) {
             const stats = gameCanvasRef.current.getSectorStats(true, false);
             setSectorStats(stats);
         }
 
         setGameState(prev => {
+            if (prev.currentSector === SectorID.PLAYGROUND) return prev;
             if (StatsBridge.getDeadBossIndices(prev.stats).includes(prev.currentSector)) return prev;
 
             const newStatsBuffer = new Float32Array(StatsBridge.getStatsBuffer(prev.stats));
@@ -493,6 +506,7 @@ const App: React.FC = () => {
 
     const handleFamilyRescuedAction = useCallback((familyId: number) => {
         setGameState(prev => {
+            if (prev.currentSector === SectorID.PLAYGROUND) return prev;
             if (StatsBridge.getRescuedFamilyIndices(prev.stats).includes(prev.currentSector)) return prev;
 
             const newStatsBuffer = new Float32Array(StatsBridge.getStatsBuffer(prev.stats));
@@ -668,6 +682,12 @@ const App: React.FC = () => {
         setSectorStats(stats);
 
         setGameState(prev => {
+            if (prev.currentSector === SectorID.PLAYGROUND) {
+                return {
+                    ...prev,
+                    screen: GameScreen.RECAP
+                };
+            }
             const bossKilled = StatsBridge.isSectorBossDefeated(stats);
             const isScrapyard = prev.currentSector === SectorID.SCRAPYARD;
             return {
@@ -719,6 +739,10 @@ const App: React.FC = () => {
         if (!sectorStats) return;
         return new Promise<void>(resolve => {
             setGameState(prev => {
+                if (prev.currentSector === SectorID.PLAYGROUND) {
+                    setTimeout(resolve, 0);
+                    return prev;
+                }
                 const died = !sectorStats.isCompleted;
                 const newStats = aggregateStats(prev.stats, sectorStats, died, !!sectorStats.aborted, prev.currentSector);
                 setTimeout(resolve, 0);
@@ -737,6 +761,21 @@ const App: React.FC = () => {
             await AssetPreloader.warmupAsync('CAMP', yieldToMain);
 
             setGameState(prev => {
+                if (prev.currentSector === SectorID.PLAYGROUND) {
+                    const snap = prePlaygroundSnapshotRef.current;
+                    prePlaygroundSnapshotRef.current = null;
+                    return {
+                        ...prev,
+                        stats: snap ? snap.stats : prev.stats,
+                        loadout: snap ? snap.loadout : prev.loadout,
+                        weaponLevels: snap ? snap.weaponLevels : prev.weaponLevels,
+                        currentSector: snap ? snap.currentSector : SectorID.VILLAGE,
+                        screen: GameScreen.CAMP,
+                        weather: WeatherType.SNOW,
+                        sectorState: undefined
+                    };
+                }
+
                 const isCleared = StatsBridge.getDeadBossIndices(prev.stats).includes(prev.currentSector);
                 const nextSector = (isCleared && prev.currentSector < SectorID.SCRAPYARD) ? prev.currentSector + 1 : prev.currentSector;
                 const isFinished = isCleared && prev.currentSector === SectorID.SCRAPYARD;
@@ -758,6 +797,7 @@ const App: React.FC = () => {
 
     const handlePerkDiscoveredAction = useCallback((perkId: number) => {
         setGameState(prev => {
+            if (prev.currentSector === SectorID.PLAYGROUND) return prev;
             const currentMap = StatsBridge.getPerkDiscoveredMap(prev.stats);
             if (currentMap && currentMap[perkId] === 1) return prev;
 
@@ -808,6 +848,16 @@ const App: React.FC = () => {
     const handleStartSector = useCallback(async (forcedSectorIndex?: number) => {
         const { gameState: currentGameState } = latestStateRef.current;
         const sectorIndex = forcedSectorIndex !== undefined ? forcedSectorIndex : currentGameState.currentSector;
+
+        // Snapshot career state before entering Playground so zero stats/loadout/skill changes persist!
+        if (sectorIndex === SectorID.PLAYGROUND && currentGameState.currentSector !== SectorID.PLAYGROUND && !prePlaygroundSnapshotRef.current) {
+            prePlaygroundSnapshotRef.current = {
+                stats: currentGameState.stats,
+                loadout: { ...currentGameState.loadout },
+                weaponLevels: { ...currentGameState.weaponLevels },
+                currentSector: currentGameState.currentSector
+            };
+        }
 
         const yieldToMain = createBudgetedYield(latestStateRef.current.isMobileDevice);
 

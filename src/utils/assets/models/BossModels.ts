@@ -134,6 +134,9 @@ const B_GEO = {
     hairCone: new THREE.ConeGeometry(0.4, 1.0, 6, 7),
     torus: new THREE.TorusGeometry(0.35, 0.085, 5, 8),
 };
+for (const geo of Object.values(B_GEO)) {
+    geo.userData.isSharedAsset = true;
+}
 
 function buildBossBody(bossId: number, bossColorHex: number): { body: THREE.Group; rig: BossRig } {
     const body = new THREE.Group();

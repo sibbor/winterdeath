@@ -111,6 +111,16 @@ export class AssetLoader {
                 path,
                 (gltf) => {
                     const scene = gltf.scene;
+                    scene.traverse((obj: any) => {
+                        if (obj.geometry) obj.geometry.userData.isSharedAsset = true;
+                        if (obj.material) {
+                            if (Array.isArray(obj.material)) {
+                                for (let i = 0; i < obj.material.length; i++) obj.material[i].userData.isSharedAsset = true;
+                            } else {
+                                obj.material.userData.isSharedAsset = true;
+                            }
+                        }
+                    });
                     this.modelCache.set(path, scene);
                     resolve(scene.clone(true));
                 },

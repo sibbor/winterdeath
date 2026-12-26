@@ -13,6 +13,7 @@ import { RuntimeStressHarness } from '../../utils/debug/RuntimeStressHarness';
 const LOGIC_CELLS_PER_CHUNK = 25;
 const LOGIC_CELL_SIZE = 10;
 const BUCKET_CAPACITY = 16;
+export const ENEMY_BUCKET_CAPACITY = 64; // Supports dense Playground stress-test hordes without spatial overflow
 const CHUNK_POOL_SIZE = 256;
 const QUERY_POOL_CAPACITY = 32; // handle deep nesting during init
 const GRID_DIM = ChunkManager.GRID_DIM;
@@ -69,7 +70,7 @@ export class ChunkLocalGrid {
         this.atmosphereZoneCounts = new Uint8Array(bucketCount);
 
         for (let i = 0; i < bucketCount; i++) {
-            this.enemyBuckets[i] = new Array(BUCKET_CAPACITY);
+            this.enemyBuckets[i] = new Array(ENEMY_BUCKET_CAPACITY);
             this.obstacleBuckets[i] = new Array(BUCKET_CAPACITY);
             this.interactableBuckets[i] = new Array(BUCKET_CAPACITY);
             this.triggerBuckets[i] = new Array(BUCKET_CAPACITY);
@@ -109,7 +110,7 @@ export class WorldStreamer implements System {
     readonly systemId = SystemID.WORLD_STREAMER;
     id = 'world_streamer';
     enabled = true;
-    persistent = true;
+    persistent = false;
     isFixedStep = true;
 
     // Flat representation of chunk grid - entirely replaces this.chunks Map
@@ -122,7 +123,7 @@ export class WorldStreamer implements System {
     private _activeChunkCount = 0;
 
     // Re-entrant Query Pools to prevent result corruption
-    private enemyPool = new QueryResultPool<Enemy>(QUERY_POOL_CAPACITY, 512);
+    private enemyPool = new QueryResultPool<Enemy>(QUERY_POOL_CAPACITY, 1024);
     private obstaclePool = new QueryResultPool<Obstacle>(QUERY_POOL_CAPACITY, 512);
     private interactablePool = new QueryResultPool<any>(QUERY_POOL_CAPACITY, 256);
     private triggerPool = new QueryResultPool<number>(QUERY_POOL_CAPACITY, 256);
@@ -165,6 +166,26 @@ export class WorldStreamer implements System {
         this._activeChunkCount = 0;
         this._queryFrame = 0;
         this.resetQueryPools();
+    }
+
+    /**
+     * Evicts all enemy references from active spatial buckets without tearing down terrain/obstacles.
+     * Essential on player respawn so cleared/recycled enemies never remain as spatial ghosts!
+     */
+    public clearEnemies() {
+        for (let i = 0; i < this._activeChunkCount; i++) {
+            const key = this._activeChunkKeys[i];
+            const ix = ChunkManager.getIxFromKey(key);
+            const iz = ChunkManager.getIzFromKey(key);
+            const grid = this.chunkArray[(iz * GRID_DIM) + ix];
+            if (grid) {
+                grid.enemyCounts.fill(0);
+                for (let b = 0; b < grid.enemyBuckets.length; b++) {
+                    grid.enemyBuckets[b].fill(null);
+                }
+            }
+        }
+        this.enemyPool.reset();
     }
 
     /**

@@ -49,6 +49,8 @@ export class PlayerManager implements System {
         deathStartTime: 0,
         isBurning: false,
         isBurningDead: false,
+        isShocked: false,
+        isFreezing: false,
         isElectrocuted: false,
         isDrowned: false,
         isBiting: false,
@@ -153,6 +155,8 @@ export class PlayerManager implements System {
             this.animStateScratch.deathStartTime = state.player.deathStartTime;
             this.animStateScratch.isBurning = state.combat.effectDurations[StatusEffectID.BURNING] > 0;
             this.animStateScratch.isBurningDead = state.player.deathState === PlayerDeathState.BURNED;
+            this.animStateScratch.isShocked = (sf & PlayerStatusFlags.ELECTRIFIED) !== 0;
+            this.animStateScratch.isFreezing = (sf & PlayerStatusFlags.FREEZING) !== 0;
             this.animStateScratch.isElectrocuted = state.player.deathState === PlayerDeathState.ELECTROCUTED;
             this.animStateScratch.isDrowned = state.player.deathState === PlayerDeathState.DROWNED;
             this.animStateScratch.isBiting = state.player.killerSource === DamageID.BITE;

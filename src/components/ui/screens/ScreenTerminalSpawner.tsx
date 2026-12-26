@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import React, { useState, useCallback, useRef } from 'react';
+import React, { useState, useCallback } from 'react';
 import { t } from '../../../utils/i18n';
 import ModalLayout, { TacticalButton } from './ModalLayout';
 import { EnemyManager } from '../../../entities/enemies/EnemyManager';
@@ -17,8 +17,10 @@ interface SpawnerTerminalProps {
 }
 
 const ZOMBIE_TYPES = [EnemyType.WALKER, EnemyType.RUNNER, EnemyType.TANK, EnemyType.BLOATER];
-const SPAWN_LOCATIONS = ['NEAR', 'FOREST', 'FARM', 'VILLAGE'];
+const SPAWN_LOCATIONS = ['NEAR', 'FOREST', 'FARM', 'VILLAGE'] as const;
 const BOSS_IDS = [BossID.SECTOR_0, BossID.SECTOR_1, BossID.SECTOR_2, BossID.SECTOR_3];
+const MAX_PER_ZOMBIE_TYPE = 500;
+const MAX_PER_BOSS_TYPE = 500;
 
 // --- PERFORMANCE SCRATCHPADS (Zero-GC) ---
 const _centerPos = new THREE.Vector3();
@@ -27,38 +29,19 @@ const _playerPosRef = new THREE.Vector3();
 
 export const ScreenTerminalSpawner: React.FC<SpawnerTerminalProps> = ({ onClose, onSpawnEnemies, isMobileDevice }) => {
     const [counts, setCounts] = useState<Record<number, number>>({
-        [EnemyType.WALKER]: 1,
-        [EnemyType.RUNNER]: 1,
-        [EnemyType.TANK]: 1,
-        [EnemyType.BLOATER]: 1,
+        [EnemyType.WALKER]: 0,
+        [EnemyType.RUNNER]: 0,
+        [EnemyType.TANK]: 0,
+        [EnemyType.BLOATER]: 0,
     });
-    const [selectedBoss, setSelectedBoss] = useState<number | null>(null);
-    const [spread, setSpread] = useState(10);
+    const [bossCounts, setBossCounts] = useState<Record<number, number>>({
+        [BossID.SECTOR_0]: 0,
+        [BossID.SECTOR_1]: 0,
+        [BossID.SECTOR_2]: 0,
+        [BossID.SECTOR_3]: 0,
+    });
+    const [spread, setSpread] = useState(15);
     const [biome, setBiome] = useState<'NEAR' | 'FOREST' | 'FARM' | 'VILLAGE'>('NEAR');
-    const spawnedRef = useRef<any[]>([]);
-
-    const handleSpawnBoss = (id: number, collection?: any[]) => {
-        const scene = WinterEngine.getInstance().scene;
-        const hud = HudStore.getState();
-        const playerPos = hud.playerPos || { x: 0, z: 0 };
-        _playerPosRef.set(playerPos.x, 0, playerPos.z);
-        _centerPos.copy(_playerPosRef);
-
-        if (biome === 'FOREST') _centerPos.set(30, 0, -30);
-        if (biome === 'FARM') _centerPos.set(-30, 0, -30);
-        if (biome === 'VILLAGE') _centerPos.set(0, 0, -100);
-        if (biome === 'NEAR') _centerPos.z -= 20;
-
-        const bossData = DataResolver.getBosses()[id];
-        if (bossData) {
-            _spawnPos.set(_centerPos.x, 0, _centerPos.z - 5);
-            const boss = EnemyManager.spawnBoss(scene, _spawnPos, bossData, true);
-            if (boss) {
-                if (collection) collection.push(boss);
-                else spawnedRef.current.push(boss);
-            }
-        }
-    };
 
     const handleSpawn = useCallback(() => {
         const hud = HudStore.getState();
@@ -75,56 +58,77 @@ export const ScreenTerminalSpawner: React.FC<SpawnerTerminalProps> = ({ onClose,
 
         const spawned: any[] = [];
 
-        // Spawn Horde
-        let totalCount = 0;
+        // 1. Spawn Zombies (up to 500 per type)
         for (let idx = 0; idx < ZOMBIE_TYPES.length; idx++) {
             const type = ZOMBIE_TYPES[idx];
             const count = counts[type] || 0;
-            totalCount += count;
 
             for (let i = 0; i < count; i++) {
                 _spawnPos.set(
-                    _centerPos.x + (Math.random() - 0.5) * spread,
+                    _centerPos.x + (Math.random() - 0.5) * spread * 2,
                     0,
-                    _centerPos.z + (Math.random() - 0.5) * spread
+                    _centerPos.z + (Math.random() - 0.5) * spread * 2
                 );
                 const newEnemy = EnemyManager.spawn(scene, _playerPosRef, type, _spawnPos, false, 0, true);
                 if (newEnemy) spawned.push(newEnemy);
             }
         }
 
-        // Spawn selected boss (if any) — included in the same spawned[] collection
-        if (selectedBoss !== null) {
-            handleSpawnBoss(selectedBoss, spawned);
+        // 2. Spawn Bosses (arbitrary count of every individual boss simultaneously!)
+        const bossesMap = DataResolver.getBosses();
+        for (let bIdx = 0; bIdx < BOSS_IDS.length; bIdx++) {
+            const id = BOSS_IDS[bIdx];
+            const count = bossCounts[id] || 0;
+            const bossData = bossesMap[id];
+            if (!bossData || count <= 0) continue;
+
+            for (let i = 0; i < count; i++) {
+                // Spread multiple bosses across the spawn radius so they don't stack on a single pixel
+                const offsetScale = count > 1 ? Math.max(spread, 12) * 2 : 0;
+                _spawnPos.set(
+                    _centerPos.x + (count > 1 ? (Math.random() - 0.5) * offsetScale : 0),
+                    0,
+                    _centerPos.z - 5 + (count > 1 ? (Math.random() - 0.5) * offsetScale : 0)
+                );
+                const boss = EnemyManager.spawnBoss(scene, _spawnPos, bossData, true);
+                if (boss) spawned.push(boss);
+            }
         }
 
-        if (onSpawnEnemies) onSpawnEnemies(spawned);
+        if (onSpawnEnemies && spawned.length > 0) onSpawnEnemies(spawned);
 
         onClose();
-    }, [biome, counts, spread, selectedBoss, onSpawnEnemies, onClose]);
+    }, [biome, counts, bossCounts, spread, onSpawnEnemies, onClose]);
 
-    const updateCount = (type: number, val: number) => {
-        setCounts(prev => ({ ...prev, [type]: val }));
+    const updateCount = (type: number, rawVal: number) => {
+        const clamped = Math.max(0, Math.min(MAX_PER_ZOMBIE_TYPE, Number.isFinite(rawVal) ? Math.floor(rawVal) : 0));
+        setCounts(prev => ({ ...prev, [type]: clamped }));
     };
 
-    const handleRandomize = () => {
-        UISounds.playClick();
-        const newCounts: Record<number, number> = {};
-        for (let idx = 0; idx < ZOMBIE_TYPES.length; idx++) {
-            newCounts[ZOMBIE_TYPES[idx]] = Math.floor(Math.random() * 60); // Random up to 60 for stress test
-        }
-        setCounts(newCounts);
+    const updateBossCount = (id: number, rawVal: number) => {
+        const clamped = Math.max(0, Math.min(MAX_PER_BOSS_TYPE, Number.isFinite(rawVal) ? Math.floor(rawVal) : 0));
+        setBossCounts(prev => ({ ...prev, [id]: clamped }));
     };
 
     const handleClear = () => {
         UISounds.playClick();
-        const newCounts: Record<number, number> = {};
-        for (let idx = 0; idx < ZOMBIE_TYPES.length; idx++) {
-            newCounts[ZOMBIE_TYPES[idx]] = 0;
-        }
-        setCounts(newCounts);
-        setSelectedBoss(null);
+        setCounts({
+            [EnemyType.WALKER]: 0,
+            [EnemyType.RUNNER]: 0,
+            [EnemyType.TANK]: 0,
+            [EnemyType.BLOATER]: 0,
+        });
+        setBossCounts({
+            [BossID.SECTOR_0]: 0,
+            [BossID.SECTOR_1]: 0,
+            [BossID.SECTOR_2]: 0,
+            [BossID.SECTOR_3]: 0,
+        });
     };
+
+    const totalSelected =
+        ZOMBIE_TYPES.reduce((acc, id) => acc + (counts[id] || 0), 0) +
+        BOSS_IDS.reduce((acc, id) => acc + (bossCounts[id] || 0), 0);
 
     return (
         <ModalLayout
@@ -132,7 +136,7 @@ export const ScreenTerminalSpawner: React.FC<SpawnerTerminalProps> = ({ onClose,
             isMobileDevice={isMobileDevice}
             onClose={onClose}
             onConfirm={handleSpawn}
-            confirmLabel={t('ui.spawn')}
+            confirmLabel={totalSelected > 0 ? `${t('ui.spawn')} (${totalSelected})` : t('ui.spawn')}
             isSmall={false}
             titleColorClass="text-red-600"
         >
@@ -154,22 +158,35 @@ export const ScreenTerminalSpawner: React.FC<SpawnerTerminalProps> = ({ onClose,
                     </div>
                 </div>
 
-                {/* SLIDERS SECTION */}
-                <div className="space-y-6">
-                    <label className="text-zinc-500 uppercase text-[12px] font-black tracking-widest block border-b border-zinc-800 pb-2">{t('ui.horde_composition')}</label>
-                    <div className="grid grid-cols-1 gap-5">
+                {/* ZOMBIES (2x2 GRID, 0..500 EACH) */}
+                <div className="space-y-4">
+                    <label className="text-zinc-500 uppercase text-[12px] font-black tracking-widest block border-b border-zinc-800 pb-2">
+                        {t('ui.log_zombies')}
+                    </label>
+                    <div className="grid grid-cols-2 gap-4">
                         {ZOMBIE_TYPES.map(type => {
                             const val = counts[type] || 0;
-                            const typeName = EnemyType[type];
                             return (
-                                <div key={type} className="flex flex-col gap-2">
-                                    <div className="flex justify-between items-end">
-                                        <span className="text-zinc-200 text-sm font-bold uppercase tracking-tighter">{t(DataResolver.getZombieName(type))}</span>
-                                        <span className={`text-[13px] font-mono ${val > 0 ? 'text-red-500' : 'text-zinc-600'}`}>{val}</span>
+                                <div key={type} className="flex flex-col gap-2 bg-zinc-900/40 border border-zinc-800/80 rounded p-3">
+                                    <div className="flex justify-between items-center gap-2">
+                                        <span className="text-zinc-200 text-xs sm:text-sm font-bold uppercase tracking-tighter truncate">
+                                            {t(DataResolver.getZombieName(type))}
+                                        </span>
+                                        <input
+                                            type="number"
+                                            min={0}
+                                            max={MAX_PER_ZOMBIE_TYPE}
+                                            value={val}
+                                            onChange={(e) => updateCount(type, parseInt(e.target.value, 10))}
+                                            className={`w-16 text-right bg-zinc-950 border border-zinc-800 focus:border-red-600 outline-none rounded px-1.5 py-0.5 text-[13px] font-mono ${val > 0 ? 'text-red-500 font-bold' : 'text-zinc-500'}`}
+                                        />
                                     </div>
                                     <input
-                                        type="range" min="0" max="100" value={val}
-                                        onChange={(e) => updateCount(type, parseInt(e.target.value))}
+                                        type="range"
+                                        min="0"
+                                        max={MAX_PER_ZOMBIE_TYPE}
+                                        value={val}
+                                        onChange={(e) => updateCount(type, parseInt(e.target.value, 10))}
                                         className="w-full h-1.5 bg-zinc-800 rounded-lg appearance-none cursor-pointer accent-red-600"
                                     />
                                 </div>
@@ -178,45 +195,70 @@ export const ScreenTerminalSpawner: React.FC<SpawnerTerminalProps> = ({ onClose,
                     </div>
                 </div>
 
-                {/* BOSS SELECTION */}
+                {/* BOSSES (2x2 GRID, INDIVIDUAL COUNTS 0..500 EACH) */}
                 <div className="space-y-4">
-                    <label className="text-zinc-500 uppercase text-[12px] font-black tracking-widest block border-b border-zinc-800 pb-2">{t('ui.boss_spawner')}</label>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                        {BOSS_IDS.map(id => (
-                            <TacticalButton
-                                key={id}
-                                onClick={() => { UISounds.playClick(); setSelectedBoss(selectedBoss === id ? null : id); }}
-                                variant={selectedBoss === id ? 'primary' : 'secondary'}
-                                className="px-2 py-3 text-[13px]"
-                            >
-                                {t(DataResolver.getBossName(id))}
-                            </TacticalButton>
-                        ))}
+                    <label className="text-zinc-500 uppercase text-[12px] font-black tracking-widest block border-b border-zinc-800 pb-2">
+                        {t('ui.log_bosses')}
+                    </label>
+                    <div className="grid grid-cols-2 gap-4">
+                        {BOSS_IDS.map(id => {
+                            const val = bossCounts[id] || 0;
+                            return (
+                                <div key={id} className="flex flex-col gap-2 bg-zinc-900/40 border border-zinc-800/80 rounded p-3">
+                                    <div className="flex justify-between items-center gap-2">
+                                        <span className="text-zinc-200 text-xs sm:text-sm font-bold uppercase tracking-tighter truncate">
+                                            {t(DataResolver.getBossName(id))}
+                                        </span>
+                                        <input
+                                            type="number"
+                                            min={0}
+                                            max={MAX_PER_BOSS_TYPE}
+                                            value={val}
+                                            onChange={(e) => updateBossCount(id, parseInt(e.target.value, 10))}
+                                            className={`w-16 text-right bg-zinc-950 border border-zinc-800 focus:border-amber-500 outline-none rounded px-1.5 py-0.5 text-[13px] font-mono ${val > 0 ? 'text-amber-400 font-bold' : 'text-zinc-500'}`}
+                                        />
+                                    </div>
+                                    <input
+                                        type="range"
+                                        min="0"
+                                        max={MAX_PER_BOSS_TYPE}
+                                        value={val}
+                                        onChange={(e) => updateBossCount(id, parseInt(e.target.value, 10))}
+                                        className="w-full h-1.5 bg-zinc-800 rounded-lg appearance-none cursor-pointer accent-amber-500"
+                                    />
+                                </div>
+                            );
+                        })}
                     </div>
                 </div>
 
                 {/* GLOBAL SETTINGS */}
                 <div className="space-y-4">
-                    <label className="text-zinc-500 uppercase text-[10px] font-black tracking-widest block border-b border-zinc-800 pb-2">{t('ui.spawn_parameters')}</label>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <label className="text-zinc-500 uppercase text-[10px] font-black tracking-widest block border-b border-zinc-800 pb-2">
+                        {t('ui.spawn_parameters')}
+                    </label>
+                    <div className="flex flex-col gap-4">
+                        {/* Spread Row */}
                         <div className="flex flex-col gap-2">
                             <span className="text-zinc-400 text-[12px] uppercase font-bold">{t('ui.spread')}</span>
                             <div className="flex items-center gap-3">
                                 <input
                                     type="range" min="1" max="50" value={spread}
-                                    onChange={(e) => setSpread(parseInt(e.target.value))}
+                                    onChange={(e) => setSpread(parseInt(e.target.value, 10))}
                                     className="flex-1 h-1 bg-zinc-800 rounded-lg appearance-none cursor-pointer accent-zinc-200"
                                 />
-                                <span className="text-zinc-100 font-mono text-[13px] w-6">{spread}m</span>
+                                <span className="text-zinc-100 font-mono text-[13px] w-10 text-right">{spread}m</span>
                             </div>
                         </div>
+
+                        {/* Spawn Location (Dedicated Separate Row) */}
                         <div className="flex flex-col gap-2">
                             <span className="text-zinc-400 text-[12px] uppercase font-bold">{t('ui.spawn_location')}</span>
-                            <div className="flex flex-wrap gap-1">
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                                 {SPAWN_LOCATIONS.map(b => (
                                     <TacticalButton
                                         key={b}
-                                        onClick={() => { UISounds.playClick(); setBiome(b as any); }}
+                                        onClick={() => { UISounds.playClick(); setBiome(b); }}
                                         variant={biome === b ? 'primary' : 'secondary'}
                                         className="px-3 py-2 text-[11px]"
                                     >

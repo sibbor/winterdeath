@@ -170,6 +170,10 @@ const DiscoveryPopup: React.FC<DiscoveryPopupProps> = React.memo(({ onOpenAdvent
     return () => {
       PopupQueue.unregister('discovery');
       if (timeoutRef.current) clearTimeout(timeoutRef.current);
+      if (isVisibleRef.current) {
+        isVisibleRef.current = false;
+        PopupQueue.notifyDone('discovery');
+      }
     };
   }, [presentDiscovery]);
 
@@ -178,8 +182,12 @@ const DiscoveryPopup: React.FC<DiscoveryPopupProps> = React.memo(({ onOpenAdvent
     if (type !== UIEventType.DISCOVERY) return;
     if (settingsRef.current?.showDiscoveryPopups === false) return;
 
-    // Critical guard against reprocessing duplicate execution frames
-    if (timestamp <= lastTimestamp.current) return;
+    // Handle simTime resets on sector restart/switch cleanly instead of silently dropping popups!
+    if (timestamp < lastTimestamp.current) {
+      lastTimestamp.current = -1;
+    } else if (timestamp === lastTimestamp.current) {
+      return;
+    }
     lastTimestamp.current = timestamp;
 
     const numericId = Number(id) || 0;

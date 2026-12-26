@@ -51,6 +51,7 @@ class FootprintSystemClass implements System {
     constructor() {
         this.geometry = new THREE.PlaneGeometry(0.25, 0.45);
         this.geometry.rotateX(-Math.PI / 2); // Orient flat for ground placement
+        this.geometry.userData.isSharedAsset = true;
     }
 
     init(scene: THREE.Scene) {
@@ -122,10 +123,10 @@ class FootprintSystemClass implements System {
                     FXParticleType.SPLASH,
                     10
                 );
-                session.engine.systems.water?.spawnRipple(position.x, position.z, session.state.simTime, 4.0);
+                session.engine.systems.water?.spawnRipple(position.x, position.z, session.state.renderTime, 4.0);
             } else {
                 GamePlaySounds.playFootstep(MaterialType.WATER, isRight, isRushing);
-                session.engine.systems.water?.spawnRipple(position.x, position.z, session.state.simTime, 1.5);
+                session.engine.systems.water?.spawnRipple(position.x, position.z, session.state.renderTime, 1.5);
             }
             return;
         }
@@ -250,6 +251,8 @@ class FootprintSystemClass implements System {
             this.footprintData.length = 0;
             this.scene = null;
         }
+        this.index = 0;
+        this.activeCount = 0;
     }
 
     public reAttach(scene: THREE.Scene) {

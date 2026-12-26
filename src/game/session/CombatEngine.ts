@@ -56,7 +56,12 @@ export class CombatEngine {
         // Set visual hit time so animators can process hits even when sim clock is paused
         target.hitRenderTime = state.renderTime;
 
-        const actualDmg = Math.max(0, Math.min(target.hp, rawDamage));
+        // Water electrical conductivity bonus: 1.75x electric damage against ANY wading/submerged zombie or boss!
+        const effectiveDamage = (type === DamageType.ELECTRIC && (target.statusFlags & EnemyFlags.IN_WATER) !== 0)
+            ? rawDamage * 1.75
+            : rawDamage;
+
+        const actualDmg = Math.max(0, Math.min(target.hp, effectiveDamage));
         target.hp -= actualDmg;
         if (target.poolId >= 0 && target.poolId < EnemyPoolState.hp.length) {
             EnemyPoolState.hp[target.poolId] = target.hp;
@@ -64,7 +69,7 @@ export class CombatEngine {
         target.lastDamageType = sourceId;
         target.hitTime = session.engine.simTime;
         target.lastHitWasHighImpact = isCritical;
-        target._accumulatedDamage += rawDamage;
+        target._accumulatedDamage += effectiveDamage;
 
         if (actualDmg > 0) {
             CareerStatsSystem.recordOutgoingDamage(session, actualDmg, sourceId, isBoss);
@@ -129,7 +134,13 @@ export class CombatEngine {
         if (state.vehicle.active) return false;
 
         // --- INVINCIBILITY TERMINAL SETTING ---
-        if (state.sectorState?.isInvincible) return false;
+        if (state.sectorState?.isInvincible) {
+            // Allow 0-damage Perk/Debuff zones in Playground to still apply status effects & visuals while invincible!
+            if (damage === 0 && effectType !== undefined && session.systems.perkSystem) {
+                session.systems.perkSystem.applyPerk(session, effectType, effectDuration, effectIntensity);
+            }
+            return false;
+        }
 
         const now = session.engine.simTime;
 
@@ -144,7 +155,7 @@ export class CombatEngine {
         const damageAfterResist = damage * resistance;
 
         // Telemetry: Record Absorbed Damage
-        if (absorbed > 0.01) {
+        if (absorbed > 0.01 && !state.world.isPlayground) {
             const activeResistIdx = state.combat.activeResistPerkIdx;
             if (activeResistIdx !== -1) {
                 state.combat.perkDamageAbsorbed[activeResistIdx] += absorbed;

@@ -6,6 +6,7 @@ import { GameSessionLogic } from '../game/session/GameSessionLogic';
 // --- SHARED GHOST GEOMETRY (one capsule for all entities) ---
 const _capsuleGeo = new THREE.CapsuleGeometry(0.35, 1.25, 4, 8);
 _capsuleGeo.translate(0, 0.95, 0); // Offset so bottom sits at y=0
+_capsuleGeo.userData.isSharedAsset = true;
 
 // --- STENCIL MASK MATERIAL ---
 const _stencilMaskMat = new THREE.MeshBasicMaterial({
@@ -20,6 +21,7 @@ const _stencilMaskMat = new THREE.MeshBasicMaterial({
     stencilZFail: THREE.KeepStencilOp,   // Do NOT write when occluded by mountain
     stencilZPass: THREE.ReplaceStencilOp, // Write 1 when visible
 });
+_stencilMaskMat.userData.isSharedAsset = true;
 
 // --- GHOST MATERIALS per entity type ---
 function makeGhostMat(color: number, opacity: number): THREE.MeshBasicMaterial {
@@ -38,6 +40,7 @@ function makeGhostMat(color: number, opacity: number): THREE.MeshBasicMaterial {
         stencilZFail: THREE.KeepStencilOp,
         stencilZPass: THREE.KeepStencilOp,
     });
+    mat.userData.isSharedAsset = true;
     return mat;
 }
 

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ZombieModels, ZombieGender, ZombieTexturePreset } from '../../utils/assets/models/ZombieModels';
 import { ZOMBIE_TYPES, POOL_ZOMBIE_PER_TYPE_MAX } from '../../content/constants';
 import { Enemy, AIState, EnemyDeathState, EnemyType, EnemyFlags } from '../../entities/enemies/EnemyTypes';
+import { EnemyStatusFX } from '../../entities/enemies/EnemyStatusFX';
 import { WeaponID, EnemyAttackType } from '../../entities/player/CombatTypes';
 import { COLORS, ENEMY_COLORS } from '../../utils/ui/ColorUtils';
 
@@ -31,7 +32,7 @@ export function getZombieVariantMeta(e: Enemy, fallbackIndex: number = 0, out: {
 }
 
 // Crisp 5-pointed golden-yellow 3D star geometry for SLOWED / dizzy head-orbit debuff (Zero-GC shared)
-function createSlowStarGeometry(): THREE.BufferGeometry {
+export function createSlowStarGeometry(): THREE.BufferGeometry {
     const outerR = 0.12;
     const innerR = 0.052;
     const depth = 0.028;
@@ -576,30 +577,24 @@ export class ZombieRenderer {
             // Only render enemies in render-ready states (migration to CorpseRenderer handles death)
             if (e.deathState === EnemyDeathState.DEAD) continue;
 
-            // --- ORBITING YELLOW STARS AROUND HEAD FOR SLOWED DEBUFF (Zombies & Bosses, Zero-GC) ---
+            // --- ORBITING YELLOW STARS AROUND HEAD FOR SLOWED DEBUFF (1:1 SSoT EnemyStatusFX, Zero-GC) ---
             if (
                 e.deathState === EnemyDeathState.ALIVE &&
-                (e.statusFlags & EnemyFlags.SLOWED) !== 0 &&
-                this._slowStarsMesh.count + 3 <= this._maxStarInstances
+                (e.statusFlags & EnemyFlags.SLOWED) !== 0
             ) {
                 const s = e.originalScale || 1.0;
                 const headY = e.mesh.position.y + (e.type === EnemyType.BOSS ? 2.15 : 1.62) * s;
-                const orbitR = 0.44 * s;
-                const starScale = 0.85 * Math.max(0.8, Math.min(1.8, s));
-                this._starScale.set(starScale, starScale, starScale);
-
-                for (let k = 0; k < 3; k++) {
-                    const angle = sec * 4.4 + (k * 2.0943951) + e.poolId * 0.7;
-                    this._starPos.set(
-                        e.mesh.position.x + Math.cos(angle) * orbitR,
-                        headY + Math.sin(sec * 6.5 + k * 2.1) * 0.06 * s,
-                        e.mesh.position.z + Math.sin(angle) * orbitR
-                    );
-                    this._starEuler.set(0.55, angle + sec * 3.0, Math.sin(sec * 5.0 + k) * 0.25);
-                    this._starQuat.setFromEuler(this._starEuler);
-                    this._starMatrix.compose(this._starPos, this._starQuat, this._starScale);
-                    this._slowStarsMesh.setMatrixAt(this._slowStarsMesh.count++, this._starMatrix);
-                }
+                this._slowStarsMesh.count = EnemyStatusFX.updateSlowStars(
+                    this._slowStarsMesh,
+                    this._slowStarsMesh.count,
+                    this._maxStarInstances,
+                    e.mesh.position.x,
+                    headY,
+                    e.mesh.position.z,
+                    s,
+                    sec,
+                    e.poolId * 0.7
+                );
             }
 
             const idHash = e.id ? e.id.charCodeAt(e.id.length - 1) : i;
@@ -734,6 +729,8 @@ export class ZombieRenderer {
                 } else {
                     this._tempColor.setHex(ENEMY_COLORS.HIT_FLASH.num);
                 }
+                instMesh.setColorAt(idx, this._tempColor);
+            } else if (EnemyStatusFX.applyZombieDebuffColor(e.statusFlags, time, ZOMBIE_TINT_PALETTE[idHash & 7], this._tempColor)) {
                 instMesh.setColorAt(idx, this._tempColor);
             } else {
                 this._tempColor.setHex(ZOMBIE_TINT_PALETTE[idHash & 7]);

@@ -356,8 +356,9 @@ export const HudSystem = {
 
         const wep = DataResolver.getWeapons()[state.combat.activeWeapon];
         const curReloadDur = Math.max(1, state.combat.reloadDuration || wep?.reloadTime || 1000);
+        const simNow = engine ? engine.simTime : state.simTime;
         _current.reloadProgress = state.combat.isReloading
-            ? Math.max(0, Math.min(1, 1 - ((state.combat.reloadEndTime - now) / curReloadDur)))
+            ? Math.max(0, Math.min(1, 1 - ((state.combat.reloadEndTime - simNow) / curReloadDur)))
             : 1;
 
         const spGained = state.sessionStats.spGained;

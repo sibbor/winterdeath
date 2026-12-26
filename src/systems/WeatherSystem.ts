@@ -153,6 +153,9 @@ export class WeatherSystem implements System {
             this.weatherMesh = null;
         }
         this._activeUniforms = null;
+        this.type = WeatherType.NONE;
+        this.count = 0;
+        this.timeAccumulator = 0;
     }
 
     public reAttach(newScene: THREE.Scene): void {

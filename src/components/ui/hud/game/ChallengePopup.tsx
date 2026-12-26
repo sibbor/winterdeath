@@ -114,6 +114,10 @@ const ChallengePopup: React.FC<ChallengePopupProps> = ({ onOpenAdventureLog, set
         return () => {
             PopupQueue.unregister('challenge');
             if (timeoutRef.current) clearTimeout(timeoutRef.current);
+            if (isVisibleRef.current) {
+                isVisibleRef.current = false;
+                PopupQueue.notifyDone('challenge');
+            }
         };
     }, [show]);
 

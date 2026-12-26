@@ -139,9 +139,17 @@ export class TriggerSystem implements System {
     }
 
     public resetTriggerStates(): void {
+        this._lastQueryX = -999999;
+        this._lastQueryZ = -999999;
+        this._cachedTriggerCount = 0;
         for (let i = 0; i < this.maxTriggers; i++) {
+            // Restore consumed ONCE triggers (marked activeFlags[i] === 2) as well as active ones!
+            if (this.activeFlags[i] === 2) {
+                this.activeFlags[i] = 1;
+                this.activeCount++;
+            }
             if (this.activeFlags[i] === 1) {
-                this.statusFlags[i] &= ~TriggerStatus.TRIGGERED;
+                this.statusFlags[i] &= ~(TriggerStatus.TRIGGERED | TriggerStatus.IS_INSIDE);
                 this.lastTriggerTimes[i] = 0;
             }
         }
@@ -579,9 +587,9 @@ export class TriggerSystem implements System {
             }
         }
 
-        // SÄKERHET: Frigör slottet omedelbart om det är en engångstrigger
+        // Mark ONCE trigger as consumed (2) instead of 0 so resetTriggerStates() can re-enable it on respawn!
         if ((this.statusFlags[idx] | 0) & (TriggerStatus.ONCE | 0)) {
-            this.activeFlags[idx] = 0;
+            this.activeFlags[idx] = 2;
             this.activeCount--;
         }
     }

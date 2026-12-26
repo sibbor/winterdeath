@@ -2,24 +2,30 @@ import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { t } from '../../../utils/i18n';
+import { DataResolver } from '../../../core/data/DataResolver';
 import { UISounds, WeaponSounds, EnemySounds, VoiceSounds, GamePlaySounds } from '../../../utils/audio/AudioLib';
 import { audioEngine } from '../../../utils/audio/AudioEngine';
 import { SoundID } from '../../../utils/audio/AudioTypes';
 import { CharacterModels } from '../../../utils/assets/models/CharacterModels';
 import { WeaponModels } from '../../../utils/assets/models/WeaponModels';
 import { ZombieModels, ZombieGender, ZombieTexturePreset, ZOMBIE_TEXTURE_LABELS } from '../../../utils/assets/models/ZombieModels';
-import { ZombieRenderer } from '../../../core/renderers/ZombieRenderer';
+import { ZombieRenderer, createSlowStarGeometry } from '../../../core/renderers/ZombieRenderer';
 import { BossModels, BossRig } from '../../../utils/assets/models/BossModels';
 import { PlayerAnimator, AnimState } from '../../../entities/player/PlayerAnimator';
 import { PLAYER_CHARACTER, FAMILY_MEMBERS, ZOMBIE_TYPES, BOSSES, WEAPONS } from '../../../content/constants';
 import { WeaponID, ToolID, HoldableID, EnemyAttackType, AttackDefinition, DamageID } from '../../../entities/player/CombatTypes';
-import { EnemyType, EnemyDeathState } from '../../../entities/enemies/EnemyTypes';
+import { EnemyType, EnemyDeathState, EnemyFlags } from '../../../entities/enemies/EnemyTypes';
 import { BossAnimator, BossAnimState } from '../../../entities/enemies/BossAnimator';
 import { EnemyDeathAnimator, EnemyDeathPoseParams } from '../../../entities/enemies/EnemyDeathAnimator';
 import { EnemyAttackHandler } from '../../../entities/enemies/EnemyAttackHandler';
+import { EnemyStatusFX, EnemyStatusFXContext } from '../../../entities/enemies/EnemyStatusFX';
 import { EnemyManager } from '../../../entities/enemies/EnemyManager';
+import { WinterEngine } from '../../../core/engine/WinterEngine';
 import { FXSystem } from '../../../systems/FXSystem';
 import { WeaponFX } from '../../../systems/WeaponFX';
+import { PerkFX, PerkFXContext } from '../../../systems/PerkFX';
+import { PERKS, StatusEffectID } from '../../../content/perks';
+import { PlayerStatusFlags } from '../../../types/CareerStats';
 import { ParticleSystem } from '../../../systems/ParticleSystem';
 import { ParticleRenderer } from '../../../core/renderers/ParticleRenderer';
 import { clearParticles } from '../../../core/pools/ParticlePool';
@@ -45,37 +51,52 @@ type EnemyMoveMode = 'idle' | 'wander' | 'chase' | 'drown';
 
 type StudioDeathMode = 'alive' | 'shot' | 'gibbed' | 'exploded' | 'burned' | 'electrocuted' | 'drowned' | 'frozen';
 
-const DEATH_MODES_CHAR: { id: StudioDeathMode; label: string }[] = [
-    { id: 'alive', label: 'Levande' },
-    { id: 'shot', label: 'Skjuten' },
-    { id: 'gibbed', label: 'Gibbed' },
-    { id: 'burned', label: 'Bränd' },
-    { id: 'electrocuted', label: 'Elchock' },
-    { id: 'drowned', label: 'Drunknad' },
-    { id: 'frozen', label: 'Frusen' },
+const DEATH_MODES_CHAR: { id: StudioDeathMode; labelKey: string }[] = [
+    { id: 'alive', labelKey: 'ui.mv_alive' },
+    { id: 'shot', labelKey: 'ui.mv_shot' },
+    { id: 'gibbed', labelKey: 'ui.mv_gibbed' },
+    { id: 'burned', labelKey: 'ui.mv_burned' },
+    { id: 'electrocuted', labelKey: 'ui.mv_electrocuted' },
+    { id: 'drowned', labelKey: 'ui.mv_drowned' },
+    { id: 'frozen', labelKey: 'ui.mv_frozen' },
 ];
 
-const DEATH_MODES_ENEMY: { id: StudioDeathMode; label: string }[] = [
-    { id: 'alive', label: 'Levande' },
-    { id: 'shot', label: 'Skjuten' },
-    { id: 'gibbed', label: 'Gibbed' },
-    { id: 'exploded', label: 'Exploderad' },
-    { id: 'burned', label: 'Bränd' },
-    { id: 'electrocuted', label: 'Elchock' },
-    { id: 'drowned', label: 'Drunknad' },
+const DEATH_MODES_ENEMY: { id: StudioDeathMode; labelKey: string }[] = [
+    { id: 'alive', labelKey: 'ui.mv_alive' },
+    { id: 'shot', labelKey: 'ui.mv_shot' },
+    { id: 'gibbed', labelKey: 'ui.mv_gibbed' },
+    { id: 'exploded', labelKey: 'ui.mv_exploded' },
+    { id: 'burned', labelKey: 'ui.mv_burned' },
+    { id: 'electrocuted', labelKey: 'ui.mv_electrocuted' },
+    { id: 'drowned', labelKey: 'ui.mv_drowned' },
 ];
 
-const ATTACK_LABELS: Record<number, string> = {
-    [EnemyAttackType.HIT]: 'Slag (Hit)',
-    [EnemyAttackType.BITE]: 'Bett (Bite)',
-    [EnemyAttackType.JUMP]: 'Hopp (Jump)',
-    [EnemyAttackType.EXPLODE]: 'Explodera',
-    [EnemyAttackType.SMASH]: 'Kross (Smash)',
-    [EnemyAttackType.FREEZE_JUMP]: 'Is-hopp',
-    [EnemyAttackType.SCREECH]: 'Skrik (Screech)',
-    [EnemyAttackType.ELECTRIC_BEAM]: 'Elstråle',
-    [EnemyAttackType.MAGNETIC_CHAIN]: 'Magnetkedja',
-};
+const CHAR_BUFF_OPTIONS: { statusId: StatusEffectID; flag: number; labelKey: string; activeCls: string }[] = [
+    { statusId: StatusEffectID.REFLEX_SHIELD, flag: PlayerStatusFlags.REFLEX_SHIELD, labelKey: PERKS[StatusEffectID.REFLEX_SHIELD].displayName, activeCls: 'bg-amber-500 text-black font-bold' },
+    { statusId: StatusEffectID.ADRENALINE_PATCH, flag: PlayerStatusFlags.ADRENALINE_PATCH, labelKey: PERKS[StatusEffectID.ADRENALINE_PATCH].displayName, activeCls: 'bg-emerald-500 text-black font-bold' },
+    { statusId: StatusEffectID.GIB_MASTER, flag: PlayerStatusFlags.GIB_MASTER, labelKey: PERKS[StatusEffectID.GIB_MASTER].displayName, activeCls: 'bg-purple-500 text-white font-bold' },
+    { statusId: StatusEffectID.QUICK_FINGER, flag: PlayerStatusFlags.QUICK_FINGER, labelKey: PERKS[StatusEffectID.QUICK_FINGER].displayName, activeCls: 'bg-sky-500 text-black font-bold' },
+];
+
+const CHAR_DEBUFF_OPTIONS: { statusId: StatusEffectID; flag: number; labelKey: string; activeCls: string }[] = [
+    { statusId: StatusEffectID.BURNING, flag: PlayerStatusFlags.BURNING, labelKey: PERKS[StatusEffectID.BURNING].displayName, activeCls: 'bg-orange-600 text-white font-bold' },
+    { statusId: StatusEffectID.BLEEDING, flag: PlayerStatusFlags.BLEEDING, labelKey: PERKS[StatusEffectID.BLEEDING].displayName, activeCls: 'bg-rose-700 text-white font-bold' },
+    { statusId: StatusEffectID.FREEZING, flag: PlayerStatusFlags.FREEZING, labelKey: PERKS[StatusEffectID.FREEZING].displayName, activeCls: 'bg-cyan-500 text-black font-bold' },
+    { statusId: StatusEffectID.ELECTRIFIED, flag: PlayerStatusFlags.ELECTRIFIED, labelKey: PERKS[StatusEffectID.ELECTRIFIED].displayName, activeCls: 'bg-cyan-400 text-black font-bold' },
+    { statusId: StatusEffectID.STUNNED, flag: PlayerStatusFlags.STUNNED, labelKey: PERKS[StatusEffectID.STUNNED].displayName, activeCls: 'bg-yellow-500 text-black font-bold' },
+    { statusId: StatusEffectID.SLOWED, flag: PlayerStatusFlags.SLOWED, labelKey: PERKS[StatusEffectID.SLOWED].displayName, activeCls: 'bg-slate-500 text-white font-bold' },
+    { statusId: StatusEffectID.DISORIENTED, flag: PlayerStatusFlags.DISORIENTED, labelKey: PERKS[StatusEffectID.DISORIENTED].displayName, activeCls: 'bg-fuchsia-600 text-white font-bold' },
+    { statusId: StatusEffectID.DROWNING, flag: PlayerStatusFlags.DROWNING, labelKey: PERKS[StatusEffectID.DROWNING].displayName, activeCls: 'bg-blue-600 text-white font-bold' },
+];
+
+const ENEMY_DEBUFF_OPTIONS: { flag: number; labelKey: string; zombiesOnly?: boolean; activeCls: string }[] = [
+    { flag: EnemyFlags.BURNING, labelKey: 'perks.BURNING.title', activeCls: 'bg-orange-600 text-white font-bold' },
+    { flag: EnemyFlags.ELECTROCUTED, labelKey: 'perks.ELECTRIFIED.title', activeCls: 'bg-cyan-400 text-black font-bold' },
+    { flag: EnemyFlags.STUNNED, labelKey: 'perks.STUNNED.title', activeCls: 'bg-yellow-500 text-black font-bold' },
+    { flag: EnemyFlags.SLOWED, labelKey: 'perks.SLOWED.title', activeCls: 'bg-amber-500 text-black font-bold' },
+    { flag: EnemyFlags.BLINDED, labelKey: 'ui.mv_blinded', activeCls: 'bg-zinc-200 text-black font-bold' },
+    { flag: EnemyFlags.DROWNING, labelKey: 'perks.DROWNING.title', zombiesOnly: true, activeCls: 'bg-blue-600 text-white font-bold' },
+];
 
 interface ModelEntry {
     id: string;
@@ -95,20 +116,20 @@ interface ModelEntry {
     build: (opts?: { zombieGender?: ZombieGender; zombieTexture?: ZombieTexturePreset }) => THREE.Object3D;
 }
 
-const CHARACTER_HOLDABLES: { id: HoldableID; label: string }[] = [
-    { id: WeaponID.NONE, label: 'Inget vapen' },
-    { id: WeaponID.RIFLE, label: 'Rifle' },
-    { id: WeaponID.SHOTGUN, label: 'Shotgun' },
-    { id: WeaponID.SMG, label: 'SMG' },
-    { id: WeaponID.PISTOL, label: 'Pistol' },
-    { id: WeaponID.REVOLVER, label: 'Revolver' },
-    { id: WeaponID.MINIGUN, label: 'Minigun' },
-    { id: WeaponID.FLAMETHROWER, label: 'Flamethrower' },
-    { id: WeaponID.ARC_CANNON, label: 'Arc Cannon' },
-    { id: WeaponID.MOLOTOV, label: 'Molotov' },
-    { id: WeaponID.GRENADE, label: 'Grenade' },
-    { id: WeaponID.FLASHBANG, label: 'Flashbang' },
-    { id: ToolID.RADIO, label: 'Radio' },
+const CHARACTER_HOLDABLES: { id: HoldableID; labelKey: string }[] = [
+    { id: WeaponID.NONE, labelKey: 'ui.mv_no_weapon' },
+    { id: WeaponID.RIFLE, labelKey: 'weapons.rifle' },
+    { id: WeaponID.SHOTGUN, labelKey: 'weapons.shotgun' },
+    { id: WeaponID.SMG, labelKey: 'weapons.smg' },
+    { id: WeaponID.PISTOL, labelKey: 'weapons.pistol' },
+    { id: WeaponID.REVOLVER, labelKey: 'weapons.revolver' },
+    { id: WeaponID.MINIGUN, labelKey: 'weapons.minigun' },
+    { id: WeaponID.FLAMETHROWER, labelKey: 'weapons.flamethrower' },
+    { id: WeaponID.ARC_CANNON, labelKey: 'weapons.arc_cannon' },
+    { id: WeaponID.MOLOTOV, labelKey: 'weapons.molotov' },
+    { id: WeaponID.GRENADE, labelKey: 'weapons.grenade' },
+    { id: WeaponID.FLASHBANG, labelKey: 'weapons.flashbang' },
+    { id: ToolID.RADIO, labelKey: 'weapons.radio' },
 ];
 
 const WEAPON_META_LIST: { id: HoldableID; key: string; fallbackName: string; color: string }[] = [
@@ -344,11 +365,13 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
     // Character states
     const [charAnimMode, setCharAnimMode] = useState<CharAnimMode>('idle');
     const [equippedWeapon, setEquippedWeapon] = useState<HoldableID>(WeaponID.NONE);
+    const [charStatusFlags, setCharStatusFlags] = useState<number>(0);
 
     // Zombie & Boss states
     const [zombieGender, setZombieGender] = useState<ZombieGender>('male');
     const [zombieTexture, setZombieTexture] = useState<ZombieTexturePreset>(0);
     const [enemyMoveMode, setEnemyMoveMode] = useState<EnemyMoveMode>('idle');
+    const [enemyDebuffFlags, setEnemyDebuffFlags] = useState<number>(0);
 
     // Death state (shared across Characters, Zombies, Bosses)
     const [deathMode, setDeathMode] = useState<StudioDeathMode>('alive');
@@ -385,7 +408,9 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
     const autoRotateRef = useRef(autoRotate);
     const charAnimModeRef = useRef(charAnimMode);
     const equippedWeaponRef = useRef(equippedWeapon);
+    const charStatusFlagsRef = useRef<number>(0);
     const enemyMoveModeRef = useRef(enemyMoveMode);
+    const enemyDebuffFlagsRef = useRef<number>(0);
     const deathModeRef = useRef<StudioDeathMode>('alive');
     const deathStartTimeRef = useRef<number>(0);
     const deathFxTimerRef = useRef<number>(0);
@@ -473,6 +498,12 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         activeAttackRef.current = null;
         charAnimModeRef.current = 'idle';
         enemyMoveModeRef.current = 'idle';
+        charStatusFlagsRef.current = 0;
+        setCharStatusFlags(0);
+        enemyDebuffFlagsRef.current = 0;
+        setEnemyDebuffFlags(0);
+        PerkFX.reset();
+        EnemyStatusFX.resetAudioTimers();
         weaponAutoFireRef.current = false;
         weaponOverheatRef.current = false;
         weaponReloadTimerRef.current = 0;
@@ -485,6 +516,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         const entry = activeEntryRef.current;
         if (!model) return;
 
+        EnemyStatusFX.clearBossTint(model, false);
         restoreModelColors();
         RagdollPhysics.reset(model);
         model.visible = true;
@@ -528,6 +560,42 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
             action();
         }, cleanupDelayMs);
     }, [stageNeedsCleanup, cancelPendingAnim, resetStageAndSpawnModel]);
+
+    // Toggle a Character Buff or Debuff (1:1 SSoT PerkFX visuals + audio, instant toggle while alive!)
+    const toggleCharStatus = useCallback((statusId: StatusEffectID, flag: number) => {
+        UISounds.playClick();
+        if (deathModeRef.current !== 'alive') {
+            setDeathMode('alive');
+            resetStageAndSpawnModel();
+        }
+        const wasOn = (charStatusFlagsRef.current & flag) !== 0;
+        const nextFlags = wasOn
+            ? (charStatusFlagsRef.current & ~flag)
+            : (charStatusFlagsRef.current | flag);
+        charStatusFlagsRef.current = nextFlags;
+        setCharStatusFlags(nextFlags);
+        if (!wasOn) {
+            PerkFX.playStatusActivationAudio(statusId);
+        }
+    }, [resetStageAndSpawnModel]);
+
+    // Toggle a Zombie or Boss Debuff (1:1 SSoT EnemyStatusFX visuals + audio, instant toggle while alive!)
+    const toggleEnemyDebuff = useCallback((flag: number) => {
+        UISounds.playClick();
+        if (deathModeRef.current !== 'alive') {
+            setDeathMode('alive');
+            resetStageAndSpawnModel();
+        }
+        const wasOn = (enemyDebuffFlagsRef.current & flag) !== 0;
+        const nextFlags = wasOn
+            ? (enemyDebuffFlagsRef.current & ~flag)
+            : (enemyDebuffFlagsRef.current | flag);
+        enemyDebuffFlagsRef.current = nextFlags;
+        setEnemyDebuffFlags(nextFlags);
+        if (!wasOn) {
+            EnemyStatusFX.playDebuffAudio(flag);
+        }
+    }, [resetStageAndSpawnModel]);
 
     // Trigger Character Movement Mode
     const triggerCharMoveMode = useCallback((mode: CharAnimMode) => {
@@ -760,8 +828,14 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         deathModeRef.current = 'alive';
         setCharAnimMode('idle');
         charAnimModeRef.current = 'idle';
+        setCharStatusFlags(0);
+        charStatusFlagsRef.current = 0;
         setEnemyMoveMode('idle');
         enemyMoveModeRef.current = 'idle';
+        setEnemyDebuffFlags(0);
+        enemyDebuffFlagsRef.current = 0;
+        PerkFX.reset();
+        EnemyStatusFX.resetAudioTimers();
         activeAttackRef.current = null;
         setWeaponAutoFire(false);
         weaponAutoFireRef.current = false;
@@ -779,8 +853,14 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         deathModeRef.current = 'alive';
         setCharAnimMode('idle');
         charAnimModeRef.current = 'idle';
+        setCharStatusFlags(0);
+        charStatusFlagsRef.current = 0;
         setEnemyMoveMode('idle');
         enemyMoveModeRef.current = 'idle';
+        setEnemyDebuffFlags(0);
+        enemyDebuffFlagsRef.current = 0;
+        PerkFX.reset();
+        EnemyStatusFX.resetAudioTimers();
         activeAttackRef.current = null;
         setWeaponAutoFire(false);
         weaponAutoFireRef.current = false;
@@ -798,8 +878,14 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         deathModeRef.current = 'alive';
         setCharAnimMode('idle');
         charAnimModeRef.current = 'idle';
+        setCharStatusFlags(0);
+        charStatusFlagsRef.current = 0;
         setEnemyMoveMode('idle');
         enemyMoveModeRef.current = 'idle';
+        setEnemyDebuffFlags(0);
+        enemyDebuffFlagsRef.current = 0;
+        PerkFX.reset();
+        EnemyStatusFX.resetAudioTimers();
         activeAttackRef.current = null;
         setWeaponAutoFire(false);
         weaponAutoFireRef.current = false;
@@ -965,12 +1051,24 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         targetRingGroup.add(targetRingFill, targetRingBorder);
         scene.add(targetRingGroup);
 
-        // --- 1:1 SHARED GAMEPLAY FX SYSTEMS (FXSystem + WeaponFX + ParticleSystem + ProjectileRenderer) ---
+        // --- 1:1 SHARED GAMEPLAY FX SYSTEMS (FXSystem + WeaponFX + ParticleSystem + ProjectileRenderer + SLOWED 3D Stars) ---
+        const prevWindX = TREE_WIND_UNIFORMS.uWind.value.x;
+        const prevWindY = TREE_WIND_UNIFORMS.uWind.value.y;
+
         const studioParticles: ParticleState[] = [];
         const studioDecals: THREE.Mesh[] = [];
         const particleSystem = new ParticleSystem();
         const particleRenderer = new ParticleRenderer(scene);
         const projectileRenderer = new ProjectileRenderer(scene);
+
+        // 1:1 shared 3D orbiting yellow stars mesh for SLOWED zombies & bosses
+        const studioSlowStarGeo = createSlowStarGeometry();
+        const studioSlowStarMat = new THREE.MeshBasicMaterial({ color: 0xffdd22, side: THREE.DoubleSide });
+        const studioSlowStarsMesh = new THREE.InstancedMesh(studioSlowStarGeo, studioSlowStarMat, 3);
+        studioSlowStarsMesh.frustumCulled = false;
+        studioSlowStarsMesh.count = 0;
+        studioSlowStarsMesh.visible = false;
+        scene.add(studioSlowStarsMesh);
 
         FXSystem.clearActive(studioParticles, studioDecals);
         FXSystem.preload(scene);
@@ -1114,11 +1212,39 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         const _fxBox = new THREE.Box3();
         const _muzzleWorld = new THREE.Vector3();
         const _dirWorld = new THREE.Vector3();
+        const _zTintColor = new THREE.Color(0xffffff);
+        const _studioPerkPos = new THREE.Vector3();
+        const _studioPerkCtx: PerkFXContext = {
+            scene,
+            playerPos: _studioPerkPos,
+            playerRotY: 0,
+            flags: 0,
+            isMoving: false,
+            isWading: false,
+            particlesList: studioParticles,
+            decalList: studioDecals,
+            allowDynamicLights: false,
+        };
+        const _studioEnemyFxCtx: EnemyStatusFXContext = {
+            scene,
+            x: 0,
+            feetY: 0,
+            z: 0,
+            height: 2.2,
+            scale: 1,
+            isBoss: false,
+            flags: 0,
+            spawnParticle: spawnStudioParticle,
+            playAudio: true,
+        };
 
         const tick = (now: number) => {
             rafId = requestAnimationFrame(tick);
             const delta = Math.min(0.05, Math.max(0.001, (now - lastTime) * 0.001));
             lastTime = now;
+
+            studioSlowStarsMesh.count = 0;
+            studioSlowStarsMesh.visible = false;
 
             const model = activeModelRef.current;
             const entry = activeEntryRef.current;
@@ -1194,12 +1320,15 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                 if (entry.category === 'characters' && entry.isHumanCharacter && model.userData?.rig) {
                     const mode = charAnimModeRef.current;
                     const isDead = dMode !== 'alive';
+                    const cFlags = isDead ? PlayerStatusFlags.DEAD : charStatusFlagsRef.current;
                     animScratch.isDead = isDead;
                     animScratch.deathStartTime = deathStartTimeRef.current;
                     (animScratch as any).isBurningDead = dMode === 'burned';
                     (animScratch as any).isElectrocuted = dMode === 'electrocuted';
                     (animScratch as any).isDrowned = dMode === 'drowned';
-                    animScratch.isBurning = dMode === 'burned';
+                    animScratch.isBurning = dMode === 'burned' || (cFlags & PlayerStatusFlags.BURNING) !== 0;
+                    animScratch.isShocked = !isDead && (cFlags & PlayerStatusFlags.ELECTRIFIED) !== 0;
+                    animScratch.isFreezing = !isDead && (cFlags & PlayerStatusFlags.FREEZING) !== 0;
                     animScratch.isMoving = !isDead && (mode === 'walk' || mode === 'run' || mode === 'strafe' || mode === 'swim');
                     animScratch.isRushing = !isDead && mode === 'run';
                     animScratch.isStrafing = !isDead && mode === 'strafe';
@@ -1208,12 +1337,18 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                     TREE_WIND_UNIFORMS.uWind.value.set(0, 0);
                     animScratch.isDodging = !isDead && mode === 'dodge';
                     animScratch.dodgeStartTime = mode === 'dodge' ? Math.floor(now / 440) * 440 : 0;
-                    animScratch.isSwimming = !isDead && mode === 'swim';
+                    animScratch.isSwimming = !isDead && (mode === 'swim' || (cFlags & PlayerStatusFlags.DROWNING) !== 0);
                     animScratch.isCampfire = !isDead && mode === 'campfire';
                     animScratch.isIdleLong = !isDead && mode === 'idle';
                     animScratch.moveForward = (mode === 'walk' || mode === 'run' || mode === 'swim') ? 1.0 : 0.0;
                     animScratch.moveRight = mode === 'strafe' ? animScratch.strafeDirection : 0;
-                    animScratch.currentSpeedRatio = mode === 'run' ? 1.85 : 1.0;
+                    let spdMult = 1.0;
+                    if ((cFlags & PlayerStatusFlags.ADRENALINE_PATCH) !== 0) spdMult += 0.30;
+                    if ((cFlags & PlayerStatusFlags.SLOWED) !== 0) spdMult -= 0.40;
+                    if ((cFlags & PlayerStatusFlags.FREEZING) !== 0) spdMult -= 0.20;
+                    if ((cFlags & PlayerStatusFlags.DISORIENTED) !== 0) spdMult -= 0.20;
+                    if ((cFlags & PlayerStatusFlags.STUNNED) !== 0) spdMult = 0.25;
+                    animScratch.currentSpeedRatio = Math.max(0.25, (mode === 'run' ? 1.85 : 1.0) * spdMult);
 
                     if (weaponReloadTimerRef.current > 0) {
                         weaponReloadTimerRef.current = Math.max(0, weaponReloadTimerRef.current - delta);
@@ -1244,6 +1379,14 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                     } else {
                         PlayerAnimator.update(model, animScratch, now, delta);
                     }
+
+                    // 1:1 SSoT PerkFX — exact same visuals & ongoing status audio as live gameplay!
+                    _studioPerkPos.set(model.position.x, 0, model.position.z);
+                    _studioPerkCtx.playerRotY = model.rotation.y;
+                    _studioPerkCtx.flags = cFlags;
+                    _studioPerkCtx.isMoving = animScratch.isMoving;
+                    _studioPerkCtx.isWading = animScratch.isSwimming;
+                    PerkFX.stepStatusFX(_studioPerkCtx, delta, now);
                 } else if (entry.category === 'characters' && !entry.isHumanCharacter) {
                     const baseY = model.userData.viewerBaseY ?? 0;
                     if (dMode !== 'alive' && dMode !== 'gibbed') {
@@ -1369,34 +1512,79 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                                 activeAttackRef.current = null;
                             }
                         }
-                    } else if (moveMode === 'drown') {
+                    } else if (moveMode === 'drown' || (enemyDebuffFlagsRef.current & EnemyFlags.DROWNING) !== 0) {
                         atkId = 6;
                         atkProg = 1.0;
                         const dPhase = tSec * 9.5;
                         model.rotation.z = Math.sin(dPhase) * 0.52;
                         model.rotation.x = -0.28 + Math.sin(dPhase * 0.78) * 0.36;
                         model.position.y = baseY - 0.25 + Math.sin(dPhase * 1.15) * 0.16;
-                        deathFxTimerRef.current += delta;
-                        if (deathFxTimerRef.current >= 0.22) {
-                            deathFxTimerRef.current = 0;
-                            spawnStudioParticle(0, 0.15, 0, FXParticleType.SPLASH, 5);
+                        if (moveMode === 'drown') {
+                            deathFxTimerRef.current += delta;
+                            if (deathFxTimerRef.current >= 0.22) {
+                                deathFxTimerRef.current = 0;
+                                spawnStudioParticle(0, 0.15, 0, FXParticleType.SPLASH, 5);
+                            }
                         }
                     } else {
-                        model.rotation.x += (0 - model.rotation.x) * Math.min(1, delta * 10);
-                        model.rotation.y += (0 - model.rotation.y) * Math.min(1, delta * 10);
-                        model.rotation.z += (0 - model.rotation.z) * Math.min(1, delta * 10);
+                        const eFlags = enemyDebuffFlagsRef.current;
+                        const slowMult = (eFlags & EnemyFlags.SLOWED) !== 0 ? 0.5 : 1.0;
+                        const stunWobble = (eFlags & EnemyFlags.STUNNED) !== 0 ? Math.sin(tSec * 14.0) * 0.18 : 0;
+                        const elecJitter = (eFlags & EnemyFlags.ELECTROCUTED) !== 0 ? (Math.random() - 0.5) * 0.12 : 0;
+                        model.rotation.x += ((elecJitter * 0.5) - model.rotation.x) * Math.min(1, delta * 12);
+                        model.rotation.y += (((eFlags & EnemyFlags.BLINDED) !== 0 ? Math.sin(tSec * 2.8) * 0.55 : 0) - model.rotation.y) * Math.min(1, delta * 8);
+                        model.rotation.z += ((stunWobble + elecJitter) - model.rotation.z) * Math.min(1, delta * 14);
                         model.position.x += (0 - model.position.x) * Math.min(1, delta * 10);
                         model.position.y += (baseY - model.position.y) * Math.min(1, delta * 10);
 
-                        if (moveMode === 'wander') {
-                            moveWeight = 0.75;
-                            reachWeight = 0.0;
-                            zombieWalkPhase += delta * 5.2;
-                        } else if (moveMode === 'chase') {
-                            moveWeight = entry.zombieType === EnemyType.RUNNER ? 1.32 : 1.0;
-                            reachWeight = 1.0;
-                            zombieWalkPhase += delta * (entry.zombieType === EnemyType.RUNNER ? 9.5 : 6.8);
+                        if ((eFlags & EnemyFlags.STUNNED) === 0) {
+                            if (moveMode === 'wander') {
+                                moveWeight = 0.75 * slowMult;
+                                reachWeight = 0.0;
+                                zombieWalkPhase += delta * 5.2 * slowMult;
+                            } else if (moveMode === 'chase') {
+                                moveWeight = (entry.zombieType === EnemyType.RUNNER ? 1.32 : 1.0) * slowMult;
+                                reachWeight = 1.0;
+                                zombieWalkPhase += delta * (entry.zombieType === EnemyType.RUNNER ? 9.5 : 6.8) * slowMult;
+                            }
                         }
+                    }
+
+                    // 1:1 SSoT EnemyStatusFX for live zombies (debuff particles, arcs, color tint, 3D SLOWED stars & audio)
+                    const zInst = model.userData.zombieInst as THREE.InstancedMesh | undefined;
+                    if (dMode === 'alive') {
+                        const eFlags = enemyDebuffFlagsRef.current;
+                        const bs = model.userData.baseScaleVec as THREE.Vector3 | undefined;
+                        const s = bs ? bs.y : 1.0;
+                        const vh = model.userData.viewerHeight || (2.4 * s);
+                        if (eFlags !== 0) {
+                            _studioEnemyFxCtx.x = model.position.x;
+                            _studioEnemyFxCtx.feetY = 0;
+                            _studioEnemyFxCtx.z = model.position.z;
+                            _studioEnemyFxCtx.height = vh;
+                            _studioEnemyFxCtx.scale = s;
+                            _studioEnemyFxCtx.isBoss = false;
+                            _studioEnemyFxCtx.flags = eFlags;
+                            EnemyStatusFX.stepVisuals(_studioEnemyFxCtx, delta, now);
+                        }
+                        if ((eFlags & EnemyFlags.SLOWED) !== 0) {
+                            studioSlowStarsMesh.count = EnemyStatusFX.updateSlowStars(
+                                studioSlowStarsMesh, 0, 3, model.position.x, vh + 0.18 * s, model.position.z, s, tSec, 0
+                            );
+                            studioSlowStarsMesh.visible = true;
+                            studioSlowStarsMesh.instanceMatrix.needsUpdate = true;
+                        }
+                        if (zInst) {
+                            if (!EnemyStatusFX.applyZombieDebuffColor(eFlags, now, 0xffffff, _zTintColor)) {
+                                _zTintColor.setHex(0xffffff);
+                            }
+                            zInst.setColorAt(0, _zTintColor);
+                            if (zInst.instanceColor) zInst.instanceColor.needsUpdate = true;
+                        }
+                    } else if (zInst) {
+                        _zTintColor.setHex(0xffffff);
+                        zInst.setColorAt(0, _zTintColor);
+                        if (zInst.instanceColor) zInst.instanceColor.needsUpdate = true;
                     }
 
                     if (animAttr && extraAttr) {
@@ -1532,8 +1720,13 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                             }
                         } else if (enemyMoveModeRef.current === 'wander' || enemyMoveModeRef.current === 'chase') {
                             const isChase = enemyMoveModeRef.current === 'chase';
-                            zombieWalkPhase += delta * (isChase ? 5.8 : 3.8);
-                            bossAnimScratch.mode = isChase ? 'chase' : 'wander';
+                            const slowMult = (enemyDebuffFlagsRef.current & EnemyFlags.SLOWED) !== 0 ? 0.5 : 1.0;
+                            if ((enemyDebuffFlagsRef.current & EnemyFlags.STUNNED) === 0) {
+                                zombieWalkPhase += delta * (isChase ? 5.8 : 3.8) * slowMult;
+                                bossAnimScratch.mode = isChase ? 'chase' : 'wander';
+                            } else {
+                                bossAnimScratch.mode = 'idle';
+                            }
                             bossAnimScratch.attackProgress = 0;
                         } else {
                             bossAnimScratch.mode = 'idle';
@@ -1545,6 +1738,30 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                         bossAnimScratch.baseY = baseY;
                         bossAnimScratch.driveRootTransform = true;
                         BossAnimator.update(model, rig, bossAnimScratch, now, delta);
+
+                        // 1:1 SSoT EnemyStatusFX for live bosses (debuff particles, arcs, emissive glow, 3D SLOWED stars & audio)
+                        const bFlags = enemyDebuffFlagsRef.current;
+                        const bs = model.userData.baseScaleVec as THREE.Vector3 | undefined;
+                        const s = bs ? bs.y : 1.8;
+                        const vh = model.userData.viewerHeight || (3.8 * s);
+                        if (bFlags !== 0) {
+                            _studioEnemyFxCtx.x = model.position.x;
+                            _studioEnemyFxCtx.feetY = 0;
+                            _studioEnemyFxCtx.z = model.position.z;
+                            _studioEnemyFxCtx.height = vh;
+                            _studioEnemyFxCtx.scale = s;
+                            _studioEnemyFxCtx.isBoss = true;
+                            _studioEnemyFxCtx.flags = bFlags;
+                            EnemyStatusFX.stepVisuals(_studioEnemyFxCtx, delta, now);
+                        }
+                        if ((bFlags & EnemyFlags.SLOWED) !== 0) {
+                            studioSlowStarsMesh.count = EnemyStatusFX.updateSlowStars(
+                                studioSlowStarsMesh, 0, 3, model.position.x, vh + 0.22 * Math.min(2.0, s), model.position.z, Math.min(1.6, s * 0.7), tSec, 0
+                            );
+                            studioSlowStarsMesh.visible = true;
+                            studioSlowStarsMesh.instanceMatrix.needsUpdate = true;
+                        }
+                        EnemyStatusFX.applyBossDebuffTint(model, bFlags, now);
                     }
                 } else if (entry.category === 'weapons') {
                     const baseY = model.userData.viewerBaseY ?? 1.25;
@@ -1654,12 +1871,23 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
 
         return () => {
             restoreModelColors();
+            if (activeModelRef.current) {
+                EnemyStatusFX.clearBossTint(activeModelRef.current, true);
+            }
+            PerkFX.clear();
+            EnemyStatusFX.resetAudioTimers();
+            TREE_WIND_UNIFORMS.uWind.value.set(prevWindX, prevWindY);
             cancelAnimationFrame(rafId);
             ro.disconnect();
             clearStudioFX();
             studioFxCtxRef.current = null;
             studioSceneRef.current = null;
             controls.dispose();
+            particleRenderer.dispose();
+            projectileRenderer.dispose();
+            studioSlowStarsMesh.dispose();
+            studioSlowStarGeo.dispose();
+            studioSlowStarMat.dispose();
             pedestalGeo.dispose();
             pedestalMat.dispose();
             ringGeo.dispose();
@@ -1669,6 +1897,12 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
             renderer.dispose();
             if (renderer.domElement.parentNode === container) {
                 container.removeChild(renderer.domElement);
+            }
+            // Re-attach global FXSystem & WeaponFX back to the main WinterEngine scene so live gameplay never renders into the destroyed studio scene!
+            const mainScene = WinterEngine.getInstance()?.scene;
+            if (mainScene) {
+                FXSystem.preload(mainScene);
+                WeaponFX.reAttach(mainScene);
             }
         };
     }, []);
@@ -1680,6 +1914,11 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         const controls = controlsRef.current;
         if (!stage || !camera || !controls || !currentItem) return;
 
+        PerkFX.clear();
+        if (activeModelRef.current) {
+            EnemyStatusFX.clearBossTint(activeModelRef.current, true);
+        }
+        EnemyStatusFX.resetAudioTimers();
         restoreModelColors();
         while (stage.children.length > 0) {
             const old = stage.children[0];
@@ -1721,6 +1960,12 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
             model.position.z -= center.z;
             model.position.y -= box.min.y;
             model.userData.viewerBaseY = model.position.y;
+        }
+        model.userData.viewerHeight = size.y;
+
+        // Attach 1:1 SSoT PerkFX (shield aura + body emissive tint cache) for human characters
+        if (currentItem.category === 'characters' && currentItem.isHumanCharacter) {
+            PerkFX.init(model as THREE.Group);
         }
 
         model.updateMatrixWorld(true);
@@ -1785,6 +2030,12 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         const amberRowWrap = compact
             ? 'flex flex-nowrap items-center gap-1 overflow-x-auto w-full bg-black/75 border border-amber-500/30 px-2 py-1 backdrop-blur-md'
             : 'flex flex-wrap items-center justify-end gap-1 bg-black/75 border border-amber-500/30 px-2 py-1 backdrop-blur-md';
+        const greenRowWrap = compact
+            ? 'flex flex-nowrap items-center gap-1 overflow-x-auto w-full bg-black/75 border border-emerald-500/35 px-2 py-1 backdrop-blur-md'
+            : 'flex flex-wrap items-center justify-end gap-1 bg-black/75 border border-emerald-500/35 px-2 py-1 backdrop-blur-md';
+        const purpleRowWrap = compact
+            ? 'flex flex-nowrap items-center gap-1 overflow-x-auto w-full bg-black/75 border border-purple-500/35 px-2 py-1 backdrop-blur-md'
+            : 'flex flex-wrap items-center justify-end gap-1 bg-black/75 border border-purple-500/35 px-2 py-1 backdrop-blur-md';
 
         return (
             <>
@@ -1822,11 +2073,11 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                     </button>
                 </div>
 
-                {/* CHARACTERS: Movement + Death + Weapon */}
+                {/* CHARACTERS: Movement + Buffs + Debuffs + Death + Weapon */}
                 {currentItem?.isHumanCharacter && animateModel && (
                     <>
                         <div className={rowWrap}>
-                            <span className="shrink-0 text-[9px] font-mono uppercase text-zinc-500 mr-1">Rörelse:</span>
+                            <span className="shrink-0 text-[9px] font-mono uppercase text-zinc-500 mr-1">{t('ui.mv_movement')}:</span>
                             {(['idle', 'walk', 'run', 'strafe', 'dodge', 'swim', 'campfire'] as CharAnimMode[]).map((mode) => (
                                 <button
                                     key={mode}
@@ -1840,8 +2091,44 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                             ))}
                         </div>
 
+                        <div className={greenRowWrap}>
+                            <span className="shrink-0 text-[9px] font-mono uppercase text-emerald-400/90 mr-1">{t('ui.mv_buffs')}:</span>
+                            {CHAR_BUFF_OPTIONS.map((b) => {
+                                const isOn = deathMode === 'alive' && (charStatusFlags & b.flag) !== 0;
+                                return (
+                                    <button
+                                        key={b.statusId}
+                                        onClick={() => toggleCharStatus(b.statusId, b.flag)}
+                                        className={`shrink-0 px-2 py-0.5 text-[10px] font-mono uppercase cursor-pointer transition-colors ${
+                                            isOn ? b.activeCls : 'text-zinc-400 hover:text-white'
+                                        }`}
+                                    >
+                                        {t(b.labelKey)}
+                                    </button>
+                                );
+                            })}
+                        </div>
+
+                        <div className={purpleRowWrap}>
+                            <span className="shrink-0 text-[9px] font-mono uppercase text-purple-300/90 mr-1">{t('ui.mv_debuffs')}:</span>
+                            {CHAR_DEBUFF_OPTIONS.map((d) => {
+                                const isOn = deathMode === 'alive' && (charStatusFlags & d.flag) !== 0;
+                                return (
+                                    <button
+                                        key={d.statusId}
+                                        onClick={() => toggleCharStatus(d.statusId, d.flag)}
+                                        className={`shrink-0 px-2 py-0.5 text-[10px] font-mono uppercase cursor-pointer transition-colors ${
+                                            isOn ? d.activeCls : 'text-zinc-400 hover:text-white'
+                                        }`}
+                                    >
+                                        {t(d.labelKey)}
+                                    </button>
+                                );
+                            })}
+                        </div>
+
                         <div className={redRowWrap}>
-                            <span className="shrink-0 text-[9px] font-mono uppercase text-red-400/80 mr-1">Död:</span>
+                            <span className="shrink-0 text-[9px] font-mono uppercase text-red-400/80 mr-1">{t('ui.mv_death')}:</span>
                             {DEATH_MODES_CHAR.map((dm) => (
                                 <button
                                     key={dm.id}
@@ -1850,7 +2137,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                                         deathMode === dm.id ? 'bg-red-600 text-white font-bold' : 'text-zinc-400 hover:text-white'
                                     }`}
                                 >
-                                    {dm.label}
+                                    {t(dm.labelKey)}
                                 </button>
                             ))}
                         </div>
@@ -1868,7 +2155,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                                 className="bg-zinc-900 border border-white/20 text-white text-xs font-mono px-2 py-0.5 outline-none cursor-pointer"
                             >
                                 {CHARACTER_HOLDABLES.map((w) => (
-                                    <option key={w.id} value={w.id}>{w.label}</option>
+                                    <option key={w.id} value={w.id}>{t(w.labelKey)}</option>
                                 ))}
                             </select>
                         </div>
@@ -1877,7 +2164,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                                 onClick={triggerWeaponFire}
                                 className="shrink-0 px-2.5 py-0.5 bg-amber-600 hover:bg-amber-500 text-white text-[10px] font-mono font-bold uppercase cursor-pointer"
                             >
-                                Skjut
+                                {t('ui.mv_fire')}
                             </button>
                         )}
                     </div>
@@ -1888,7 +2175,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                     <>
                         {/* Row 1: Movement */}
                         <div className={rowWrap}>
-                            <span className="shrink-0 text-[9px] font-mono uppercase text-zinc-500 mr-1">Rörelse:</span>
+                            <span className="shrink-0 text-[9px] font-mono uppercase text-zinc-500 mr-1">{t('ui.mv_movement')}:</span>
                             {enemyMoveModes.map((m) => (
                                 <button
                                     key={m.id}
@@ -1905,22 +2192,43 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                         {/* Row 2: Attacks */}
                         {currentItem.attacks && currentItem.attacks.length > 0 && (
                             <div className={amberRowWrap}>
-                                <span className="shrink-0 text-[9px] font-mono uppercase text-amber-400 mr-1">Attacker:</span>
+                                <span className="shrink-0 text-[9px] font-mono uppercase text-amber-400 mr-1">{t('ui.mv_attacks')}:</span>
                                 {currentItem.attacks.map((att, i) => (
                                     <button
                                         key={`${att.type}_${i}`}
                                         onClick={() => triggerEnemyAttack(att)}
                                         className="shrink-0 px-2.5 py-0.5 text-[10px] font-mono uppercase bg-amber-600/80 hover:bg-amber-500 text-white font-bold cursor-pointer transition-colors"
                                     >
-                                        {ATTACK_LABELS[att.type] || `Attack ${att.type}`}
+                                        {t(DataResolver.getAttackName(att.type))}
                                     </button>
                                 ))}
                             </div>
                         )}
 
+                        {/* Row 2b: Debuffs (1:1 SSoT EnemyStatusFX — Visuals + Audio) */}
+                        <div className={purpleRowWrap}>
+                            <span className="shrink-0 text-[9px] font-mono uppercase text-purple-300/90 mr-1">{t('ui.mv_debuffs')}:</span>
+                            {ENEMY_DEBUFF_OPTIONS
+                                .filter((opt) => !opt.zombiesOnly || currentItem.category === 'zombies')
+                                .map((opt) => {
+                                    const isOn = deathMode === 'alive' && (enemyDebuffFlags & opt.flag) !== 0;
+                                    return (
+                                        <button
+                                            key={opt.flag}
+                                            onClick={() => toggleEnemyDebuff(opt.flag)}
+                                            className={`shrink-0 px-2 py-0.5 text-[10px] font-mono uppercase cursor-pointer transition-colors ${
+                                                isOn ? opt.activeCls : 'text-zinc-400 hover:text-white'
+                                            }`}
+                                        >
+                                            {t(opt.labelKey)}
+                                        </button>
+                                    );
+                                })}
+                        </div>
+
                         {/* Row 3: Death Animations */}
                         <div className={redRowWrap}>
-                            <span className="shrink-0 text-[9px] font-mono uppercase text-red-400/80 mr-1">Död:</span>
+                            <span className="shrink-0 text-[9px] font-mono uppercase text-red-400/80 mr-1">{t('ui.mv_death')}:</span>
                             {DEATH_MODES_ENEMY.map((dm) => (
                                 <button
                                     key={dm.id}
@@ -1929,7 +2237,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                                         deathMode === dm.id ? 'bg-red-600 text-white font-bold' : 'text-zinc-400 hover:text-white'
                                     }`}
                                 >
-                                    {dm.label}
+                                    {t(dm.labelKey)}
                                 </button>
                             ))}
                         </div>
@@ -1947,7 +2255,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                                                     zombieGender === g ? 'bg-white text-black font-bold' : 'text-zinc-400 hover:text-white'
                                                 }`}
                                             >
-                                                {g === 'male' ? 'Man' : 'Kvinna'}
+                                                {g === 'male' ? t('ui.mv_male') : t('ui.mv_female')}
                                             </button>
                                         ))}
                                     </div>
@@ -1973,12 +2281,12 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                 {/* WEAPONS: Fire / Auto-Fire / Reload / Overheat Studio Controls */}
                 {currentItem?.category === 'weapons' && (
                     <div className={amberRowWrap}>
-                        <span className="shrink-0 text-[9px] font-mono uppercase text-amber-400 mr-1">Vapen-FX:</span>
+                        <span className="shrink-0 text-[9px] font-mono uppercase text-amber-400 mr-1">{t('ui.mv_weapon_fx')}:</span>
                         <button
                             onClick={triggerWeaponFire}
                             className="shrink-0 px-3 py-1 text-[10px] font-mono font-bold uppercase bg-amber-600 hover:bg-amber-500 text-white cursor-pointer transition-colors"
                         >
-                            Skjut / Utlös
+                            {t('ui.mv_fire_trigger')}
                         </button>
                         <button
                             onClick={toggleWeaponAutoFire}
@@ -1986,13 +2294,13 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                                 weaponAutoFire ? 'bg-red-600 border-red-400 text-white font-bold' : 'bg-zinc-900 border-white/15 text-zinc-300 hover:text-white'
                             }`}
                         >
-                            Auto-skjut
+                            {t('ui.mv_auto_fire')}
                         </button>
                         <button
                             onClick={triggerWeaponReload}
                             className="shrink-0 px-2.5 py-1 text-[10px] font-mono uppercase bg-zinc-900 hover:bg-zinc-800 border border-white/15 text-zinc-200 cursor-pointer transition-colors"
                         >
-                            Ladda om
+                            {t('ui.mv_reload')}
                         </button>
                         <button
                             onClick={toggleWeaponOverheat}
@@ -2000,7 +2308,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                                 weaponOverheat ? 'bg-orange-600 border-orange-400 text-white font-bold' : 'bg-zinc-900 border-white/15 text-zinc-300 hover:text-white'
                             }`}
                         >
-                            Överhettning
+                            {t('ui.mv_overheat')}
                         </button>
                     </div>
                 )}
@@ -2121,8 +2429,14 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                                     deathModeRef.current = 'alive';
                                     setCharAnimMode('idle');
                                     charAnimModeRef.current = 'idle';
+                                    setCharStatusFlags(0);
+                                    charStatusFlagsRef.current = 0;
                                     setEnemyMoveMode('idle');
                                     enemyMoveModeRef.current = 'idle';
+                                    setEnemyDebuffFlags(0);
+                                    enemyDebuffFlagsRef.current = 0;
+                                    PerkFX.reset();
+                                    EnemyStatusFX.resetAudioTimers();
                                     activeAttackRef.current = null;
                                     setWeaponAutoFire(false);
                                     weaponAutoFireRef.current = false;

@@ -22,16 +22,27 @@ import { EnemyManager } from '../../entities/enemies/EnemyManager';
 import { AssetLoader } from '../../utils/assets/AssetLoader';
 import { FAMILY_MEMBERS, CAMERA_HEIGHT, BOSSES, PLAYER, FamilyMemberID, INITIAL_ENEMY_POOL, MAX_ENTITIES } from '../../content/constants';
 import { ModelFactory, createProceduralTextures } from '../../utils/assets';
-import { SubEffectType } from '../../systems/EffectManager';
+import { SubEffectType, clearEffects } from '../../systems/EffectManager';
 import { StatID, PlayerStatusFlags } from '../../types/CareerStats';
 import { PlayerDeathState, DamageID, DamageType, EnemyAttackType } from '../../entities/player/CombatTypes';
 import { StatusEffectID } from '../../types/StatusEffects';
-import { SoundID, ToneType, MusicID } from '../../utils/audio/AudioTypes';
+import { SoundID, ToneType, MusicID, AudioSnapshot } from '../../utils/audio/AudioTypes';
 import { TriggerType, TriggerActionType, TriggerStatus } from '../../types/TriggerTypes';
 import { audioEngine } from '../../utils/audio/AudioEngine';
 import { WEAPONS } from '../../content/weapons';
 import { PlayerMovementSystem } from '../../systems/PlayerMovementSystem';
 import { VehicleMovementSystem } from '../../systems/VehicleMovementSystem';
+import { VehicleManager } from '../../systems/VehicleManager';
+import { WeaponHandler } from '../../systems/WeaponHandler';
+import { EnemyAttackHandler } from '../../entities/enemies/EnemyAttackHandler';
+import { EnemyStatusFX } from '../../entities/enemies/EnemyStatusFX';
+import { RagdollPhysics } from '../../utils/physics/RagdollPhysics';
+import { clearParticles } from '../../core/pools/ParticlePool';
+import { worldStateRegistry } from '../../core/world/WorldStateRegistry';
+import { PopupQueue } from '../../systems/ui/PopupQueue';
+import { UIEventRingBuffer } from '../../systems/ui/UIEventRingBuffer';
+import { StatusStore } from '../../store/StatusStore';
+import { NavigationSystem } from '../../systems/NavigationSystem';
 import { PlayerCombatSystem } from '../../systems/PlayerCombatSystem';
 import { PlayerStatsSystem } from '../../systems/PlayerStatsSystem';
 import { PlayerManager } from '../../systems/PlayerManager';
@@ -127,8 +138,20 @@ export class GameSessionSetup {
 
         refs.isBuildingSectorRef.current = true;
         refs.deathPhaseRef.current = DeathPhase.NONE;
+        // CRITICAL: Reset hasEndedSector on every sector setup so subsequent sectors can trigger ScreenBossKilled!
+        // (GameSession stays mounted across Sector 0 -> BOSS_KILLED -> RECAP -> Next Sector)
+        if (refs.hasEndedSector) refs.hasEndedSector.current = false;
 
         // Centralized Zero-GC Reset
+        engine.simTime = 0;
+        worldStateRegistry.clear();
+        UIEventRingBuffer.clear();
+        PopupQueue.clear();
+        HudSystem.reset();
+        StatusStore.setStatusFlags(0);
+        engine.input.state.flashlightOn = true;
+        audioEngine.setReverb(0);
+        audioEngine.setSnapshot(AudioSnapshot.GAMEPLAY, 0.1);
         GameSessionLogic.resetState(state, props);
 
         // Clear HudStore map items count so opening the map during sector generation doesn't show old sector data
@@ -511,12 +534,13 @@ export class GameSessionSetup {
 
             const boss = EnemyManager.spawnBoss(engine.scene, bossPos, bossData);
             if (boss) {
-                state.enemies.pool.push(boss);
                 state.enemies.bossSpawned = true;
 
-                const seen = props.gameState.stats.discoveredBosses[bossId] === 1;
-                if (!seen && callbacks.onDiscovery) {
-                    callbacks.onDiscovery(DiscoveryType.BOSS as any, bossId as any, 'ui.discovered_boss', DataResolver.getBossName(bossId));
+                if (!state.world.isPlayground) {
+                    const seen = props.gameState.stats.discoveredBosses[bossId] === 1;
+                    if (!seen && callbacks.onDiscovery) {
+                        callbacks.onDiscovery(DiscoveryType.BOSS as any, bossId as any, 'ui.discovered_boss', DataResolver.getBossName(bossId));
+                    }
                 }
             }
             return boss;
@@ -579,11 +603,27 @@ export class GameSessionSetup {
                 return CombatEngine.handlePlayerHit(session, damage, attacker, damageType, damageSource, isDoT, effectType, duration, intensity, specificAttackType);
             },
             onDiscovery: (type: DiscoveryType, id: string, titleKey: string, detailsKey: string, payload?: any) => {
+                // Playground NEVER mutates careerStats or awards career SP!
+                const isRespawnable = payload?.respawnable || false;
+                if (state.world.isPlayground) {
+                    if (isRespawnable) {
+                        if (callbacks.onDiscovery) {
+                            callbacks.onDiscovery(type, id, titleKey, detailsKey, payload);
+                        }
+                        HudStore.patch({
+                            discoveryTitle: titleKey,
+                            discoveryDetails: detailsKey,
+                            discoveryId: id,
+                            discoveryType: type
+                        });
+                    }
+                    return;
+                }
+
                 // O(1) Optimization: Avoid React overhead if already found in this session or prior
                 const careerStats = state.careerStats;
                 if (!careerStats) return;
 
-                const isRespawnable = payload?.respawnable || false;
                 let alreadyFound = false;
 
                 // Replaced .some() and .includes() with Zero-GC for-loops
@@ -705,6 +745,9 @@ export class GameSessionSetup {
                 }
             },
             onBossKilled: (idStr: string) => {
+                // In Playground, killing a boss NEVER ends the sector or logs boss kills!
+                if (state.world.isPlayground) return;
+
                 const id = parseInt(idStr);
                 const stats = state.sessionStats;
 
@@ -934,7 +977,7 @@ export class GameSessionSetup {
                 if (callbacks.onDiscovery) {
                     const col = DataResolver.getCollectibles()[id];
                     if (col) {
-                        callbacks.onDiscovery(DiscoveryType.COLLECTIBLE, col.id, 'ui.discovered_collectible', `collectibles.${col.id}.title`, { respawnable });
+                        callbacks.onDiscovery(DiscoveryType.COLLECTIBLE, col.id, 'ui.discovered_collectible', DataResolver.getCollectibleName(col.id), { respawnable });
                     }
                 }
             }
@@ -948,6 +991,17 @@ export class GameSessionSetup {
             t: callbacks.t,
             onBossKilled: (id: number) => {
                 engine.camera.shake(10.0);
+
+                // PLAYGROUND: Killing a boss NEVER ends the sector, shows Recap/ScreenBossKilled,
+                // awards SP, or saves career stats — gameplay continues seamlessly!
+                if (state.world.isPlayground) {
+                    if (refs.bossGrowlLoopIndexRef && refs.bossGrowlLoopIndexRef.current !== -1) {
+                        audioEngine.stopVoice(refs.bossGrowlLoopIndexRef.current);
+                        refs.bossGrowlLoopIndexRef.current = -1;
+                    }
+                    return;
+                }
+
                 let seen = false;
                 for (let j = 0; j < state.enemies.bossesDefeated.length; j++) {
                     if (state.enemies.bossesDefeated[j] === id) { seen = true; break; }
@@ -956,8 +1010,12 @@ export class GameSessionSetup {
                 state.enemies.bossDefeatedTime = engine.simTime;
                 state.world.familyFound = true;
 
-                // Immediate SP/State updates via App.tsx props
-                if (props.onBossKilled) props.onBossKilled(id);
+                // Trigger unified GameSession onBossKilled (plays UI_VICTORY, rewards SP, forwards to App.tsx)
+                if (callbacks.onBossKilled) {
+                    callbacks.onBossKilled(id);
+                } else if (props.onBossKilled) {
+                    props.onBossKilled(id);
+                }
 
                 const currentFM = refs.familyMemberRef.current;
                 if (currentFM && !currentFM.rescued) {
@@ -1128,12 +1186,51 @@ export class GameSessionSetup {
      * */
     static respawnPlayer(session: GameSessionLogic, engine: WinterEngine, state: GameSessionState, refs: any, props: any, setDeathPhase: (phase: DeathPhase) => void, atBossCheckpoint?: boolean) {
         const scene = engine.scene;
+        const playerGroup = refs.playerGroupRef.current;
+        const playerMesh = refs.playerMeshRef.current;
+
+        // --- 0. CLEAN VEHICLE EXIT (Restores flashlight to playerGroup, unlocks vehicle, stops engine audio!) ---
+        if (state.vehicle.active && state.vehicle.mesh && playerGroup) {
+            const vMesh = state.vehicle.mesh;
+            const vDef = vMesh.userData?.vehicleDef;
+            if (vDef) {
+                VehicleManager.exitVehicle(playerGroup, vMesh, state, vDef);
+                if (vMesh.userData) vMesh.userData.isInteractable = true;
+            }
+        }
 
         // --- 1. RESET PLAYER STATE (DOD / Zero-GC) ---
         // --- STATUS & EFFECT RESET (Zero-GC Clean Slate) ---
         engine.input.clearActions();
+        engine.input.state.flashlightOn = true;
+        WeaponHandler.stopContinuousSounds();
+        audioEngine.setReverb(0);
+        audioEngine.stopAllGameplayLoops(0.1);
+        audioEngine.setSnapshot(AudioSnapshot.GAMEPLAY, 0.15);
+
+        if ((state as any)._waterShoreVoiceIdx !== undefined && (state as any)._waterShoreVoiceIdx !== -1) {
+            audioEngine.stopVoice((state as any)._waterShoreVoiceIdx, 0.15);
+            (state as any)._waterShoreVoiceIdx = -1;
+        }
+        (state as any)._lastEnvAudioSync = 0;
+
+        if (refs.bossGrowlLoopIndexRef && refs.bossGrowlLoopIndexRef.current !== -1) {
+            audioEngine.stopVoice(refs.bossGrowlLoopIndexRef.current, 0.15);
+            refs.bossGrowlLoopIndexRef.current = -1;
+        }
+        if (refs.bossIntroRef?.current) refs.bossIntroRef.current.active = false;
+        if (refs.bossIntroTimerRef?.current) {
+            clearTimeout(refs.bossIntroTimerRef.current);
+            refs.bossIntroTimerRef.current = null;
+        }
+        if (refs.cameraOverrideRef) refs.cameraOverrideRef.current = null;
+        if (refs.pendingBossSpawnRef) refs.pendingBossSpawnRef.current = null;
+
         state.combat.statusFlags = PlayerStatusFlags.NONE; // Reset all flags (Dead, Airborne, etc.)
         state.ui.hudVisible = true;
+        state.ui.flashlightOn = true;
+        state.ui.cinematicActive = false;
+        state.ui.bossIntroActive = false;
         refs.deathPhaseRef.current = DeathPhase.NONE;
         state.player.deathState = PlayerDeathState.ALIVE;
         state.player.statsBuffer[StatID.HP] = state.player.statsBuffer[StatID.MAX_HP];
@@ -1142,23 +1239,64 @@ export class GameSessionSetup {
         state.triggers.isInteractionOpen = false;
         state.vehicle.active = false;
         state.vehicle.mesh = null;
+        state.vehicle.nodes = null;
         state.vehicle.speed = 0;
+        state.vehicle.engineState = VehicleEngineState.OFF;
+        state.vehicle.velocity.set(0, 0, 0);
+        state.vehicle.angularVelocity.set(0, 0, 0);
 
-        // --- 1.1 RESET VISUALS ---
-        const playerGroup = refs.playerGroupRef.current;
-        const playerMesh = refs.playerMeshRef.current;
+        // Reset locomotion, dodge, rush, swimming & animation state
+        state.player.isDodging = false;
+        state.player.dodgeStartTime = 0;
+        state.player.dodgeDir.set(0, 0, 0);
+        state.player.dodgeSmokeSpawned = false;
+        state.player.isRushing = false;
+        state.player.rushCostPaid = false;
+        state.player.rushFactor = 0;
+        state.player.currentSpeedRatio = 1.0;
+        state.player.spacePressTime = 0;
+        state.player.lastRushEndTime = 0;
+        state.player.lastDodgeEndTime = 0;
+        state.player.isMoving = false;
+        state.player.isSwimming = false;
+        state.player.isWading = false;
+        state.player.velocity.set(0, 0, 0);
+        state.player.deathVel.set(0, 0, 0);
+        state.player.invulnerableUntil = 0;
+        state.player.thinkingUntil = 0;
+        state.player.speakingUntil = 0;
+        state.player.speakBounce = 0;
+
+        // Reset slow-motion time scale & killstreaks (fixes stuck 0.2x slow-mo after QUICK_FINGER death!)
+        state.metrics.globalTimeScale = 1.0;
+        state.metrics.hurtShake = 0;
+        state.metrics.cameraShake = 0;
+        state.metrics.hitStopTime = 0;
+        state.metrics.killStreakBuffer.fill(0);
+        CareerStatsSystem.resetKillstreak();
+
+        // --- 1.1 RESET VISUALS (Restore original material colors if player died burned/charred!) ---
         if (playerMesh) {
             playerMesh.visible = true;
             const baseScale = playerMesh.userData.baseScale || 1.0;
             playerMesh.scale.setScalar(baseScale);
             playerMesh.rotation.set(0, 0, 0);
+            RagdollPhysics.reset(playerMesh);
+            playerMesh.traverse((child: any) => {
+                if (child.isMesh && child.material) {
+                    const mats = Array.isArray(child.material) ? child.material : [child.material];
+                    for (let mi = 0; mi < mats.length; mi++) {
+                        const m = mats[mi];
+                        if (m && m.color && m.userData?._origColor) {
+                            m.color.copy(m.userData._origColor);
+                        }
+                    }
+                }
+            });
         }
 
         if (playerGroup) {
             playerGroup.visible = true;
-            // Restore laser sight — it's hidden by PlayerCombatSystem on death lock and
-            // won't be shown again until the next update cycle clears _wasLocked.
-            // Force it visible here so it appears the instant the player respawns.
             const laserSight = playerGroup.getObjectByName('laserSight');
             if (laserSight) laserSight.visible = true;
         }
@@ -1167,12 +1305,21 @@ export class GameSessionSetup {
         state.player.playerBloodSpawned = false;
         state.player.playerAshSpawned = false;
         state.player.hasLastTrailPos = false;
-        state.combat.lastBiteTime = 0;
-        state.vehicle.engineState = VehicleEngineState.OFF;
 
-        // Reset Numeric Effect Buffers (Zero-GC: Filling contiguous arrays with 0)
+        // Reset Numeric Effect Buffers & Perk Cooldowns (Zero-GC)
         state.combat.effectDurations.fill(0);
+        state.combat.effectMaxDurations.fill(0);
         state.combat.effectIntensities.fill(0);
+        state.combat.effectSources.fill(0);
+        state.combat.activeResistPerkIdx = -1;
+        state.combat.lastReflexShieldTime = 0;
+        state.combat.lastAdrenalinePatchTime = 0;
+        state.combat.lastPerfectDodgeTime = 0;
+        state.combat.lastAdrenalineTime = 0;
+        state.combat.lastGibMasterTime = 0;
+        state.combat.lastQuickFingerTime = 0;
+        (state.combat as any).lastFireState = false;
+        (state.combat as any).flashbangAudioUntil = 0;
 
         // Clear Dynamic Status Effect Collections
         state.combat.activePassivesCount = 0;
@@ -1191,7 +1338,8 @@ export class GameSessionSetup {
         state.combat.activeBuffs.fill(0);
         state.combat.activeDebuffs.fill(0);
 
-        // Reset simulation timers to prevent lockout
+        // Synchronize engine & session simulation clocks + emitter lastEmit timers
+        engine.simTime = 0;
         state.simTime = 0;
         state.combat.lastShotTime = 0;
         state.combat.reloadEndTime = 0;
@@ -1204,32 +1352,62 @@ export class GameSessionSetup {
         state.player.lastDrownTick = 0;
         state.triggers.isInteractionOpen = false;
         state.inputState.eDepressed = false;
+        state.inputState.spaceDepressed = false;
+        state.inputState.fire = false;
         state.triggers.interaction.active = false;
 
-        // Empty pools:
+        if (state.world.activeEffects) {
+            for (let i = 0; i < state.world.activeEffects.length; i++) {
+                const effs = state.world.activeEffects[i]?.userData?.effects;
+                if (effs) {
+                    for (let j = 0; j < effs.length; j++) effs[j].lastEmit = 0;
+                }
+            }
+        }
+
+        // Empty enemy pool (NOTE: do NOT empty bloodDecals before FXSystem.clearActive recycles them!)
         state.enemies.pool.length = 0;
-        state.world.bloodDecals.length = 0;
 
         // Weapons:
         for (const key in state.combat.weaponAmmo) {
             state.combat.weaponAmmo[key as any] = WEAPONS[key as any]?.magSize || 0;
         }
 
-        // --- 2. SECTOR SPECIFC RESET ---
-        // Clear stale grid state and reset sector spawns 
-        // Note: Do not entirely clear the collision grid to retain static world obstacles/chests
+        // --- 2. SECTOR SPECIFIC RESET ---
         if (state.sectorState) {
             for (const key in state.sectorState.spawns) {
                 state.sectorState.spawns[key] = false;
             }
             state.sectorState.zombiesKilled = 0;
             state.sectorState.zombiesKillTarget = 0;
+            if ((state.sectorState as any).lastSmokeTime !== undefined) (state.sectorState as any).lastSmokeTime = 0;
         }
 
         // --- 3. SYSTEM CLEARING ---
-        ProjectileSystem.clear(scene, state.combat.projectiles, state.combat.fireZones);
+        if (session.systems.projectile) session.systems.projectile.clear();
+        else ProjectileSystem.clear(scene, state.combat.projectiles, state.combat.fireZones);
+        clearParticles();
+        FXSystem.clearActive(state.combat.particles, state.world.bloodDecals);
         FXSystem.reset();
+        EnemyAttackHandler.clearWorldFX();
+        PerkFX.reset();
+        session.systems.perkSystem?.reset();
+        session.systems.damageNumber?.reset();
+        session.systems.loot?.clear();
+        session.systems.interaction?.clear();
+        session.systems.enemyDetection?.clear();
+        session.systems.enemyWave?.reset();
+        session.systems.cinematic?.clear();
+        engine.systems.water?.resetForRespawn();
+        NavigationSystem.reset();
+        UIEventRingBuffer.clear();
+        PopupQueue.clear();
+        HudSystem.reset();
+        StatusStore.setStatusFlags(0);
+
+        // Clear and re-initialize EnemyManager so zombieRenderer, corpseRenderer & ashRenderer all stay alive!
         EnemyManager.clear();
+        EnemyManager.init(session, INITIAL_ENEMY_POOL);
         if (!atBossCheckpoint) {
             // Keep trigger states at the boss checkpoint
             session.systems.triggerSystem.resetTriggerStates();
@@ -1290,6 +1468,8 @@ export class GameSessionSetup {
             refs.playerGroupRef.current.position.set(spawnX, spawnY, spawnZ);
             engine.camera.snapToTarget();
         }
+        // Prevent death->spawn teleport delta from inflating distanceTraveled stats!
+        session.systems.playerStats?.resetPosition(spawnX, spawnY, spawnZ);
 
         // --- 8. FAMILY MEMBERS ---
         // Status & positioning (player or world position)
@@ -1301,6 +1481,10 @@ export class GameSessionSetup {
 
         for (let i = 0; i < fmArr.length; i++) {
             const fm = fmArr[i];
+            fm.wasInVehicle = false;
+            fm.lastMoveTime = 0;
+            fm.speakingUntil = 0;
+            fm.thinkingUntil = 0;
 
             if (fm.id === currentFamilyMemberId) {
                 if (checkpointFamilyMember) {
@@ -1371,7 +1555,19 @@ export class GameSessionSetup {
         }
 
         // --- 12. UI FIX ---
-        HudStore.patch({ isDead: false, hp: state.player.statsBuffer[StatID.MAX_HP] });
+        HudStore.patch({
+            isDead: false,
+            hp: state.player.statsBuffer[StatID.MAX_HP],
+            bossActive: false,
+            bossSpawned: false,
+            bossDefeated: false,
+            waveActive: false,
+            isDriving: false,
+            interactionActive: false,
+            statusEffectsCount: 0,
+            activeBuffsCount: 0,
+            activeDebuffsCount: 0
+        });
 
         setDeathPhase(DeathPhase.NONE);
     }
@@ -1380,39 +1576,74 @@ export class GameSessionSetup {
      * Restarts the sector completely.
      */
     static async restartSector(ctx: SetupContext, currentSetupId: number) {
-        const { engine, state, ui } = ctx;
+        const { engine, state, ui, refs, session } = ctx;
 
         ui.setIsSectorLoading(true);
+        if (refs.hasEndedSector) refs.hasEndedSector.current = false;
+
+        if (state.vehicle.active && state.vehicle.mesh && refs.playerGroupRef.current) {
+            const vDef = state.vehicle.mesh.userData?.vehicleDef;
+            if (vDef) VehicleManager.exitVehicle(refs.playerGroupRef.current, state.vehicle.mesh, state, vDef);
+        }
+
+        WeaponHandler.stopContinuousSounds();
+        audioEngine.setReverb(0);
+        audioEngine.stopAllGameplayLoops(0.1);
+        audioEngine.setSnapshot(AudioSnapshot.GAMEPLAY, 0.15);
+
+        if ((state as any)._waterShoreVoiceIdx !== undefined && (state as any)._waterShoreVoiceIdx !== -1) {
+            audioEngine.stopVoice((state as any)._waterShoreVoiceIdx, 0.15);
+            (state as any)._waterShoreVoiceIdx = -1;
+        }
+        (state as any)._lastEnvAudioSync = 0;
+
+        if (refs.bossGrowlLoopIndexRef && refs.bossGrowlLoopIndexRef.current !== -1) {
+            audioEngine.stopVoice(refs.bossGrowlLoopIndexRef.current, 0.15);
+            refs.bossGrowlLoopIndexRef.current = -1;
+        }
+        if (refs.bossIntroRef?.current) refs.bossIntroRef.current.active = false;
+        if (refs.bossIntroTimerRef?.current) {
+            clearTimeout(refs.bossIntroTimerRef.current);
+            refs.bossIntroTimerRef.current = null;
+        }
+        if (refs.cameraOverrideRef) refs.cameraOverrideRef.current = null;
+        if (refs.pendingBossSpawnRef) refs.pendingBossSpawnRef.current = null;
 
         EnemyManager.clear();
-        ProjectileSystem.clear(engine.scene, state.combat.projectiles, state.combat.fireZones);
+        if (session?.systems.projectile) session.systems.projectile.clear();
+        else ProjectileSystem.clear(engine.scene, state.combat.projectiles, state.combat.fireZones);
+        clearParticles();
+        FXSystem.clearActive(state.combat.particles, state.world.bloodDecals);
         FXSystem.reset();
+        EnemyAttackHandler.clearWorldFX();
+        EnemyStatusFX.resetAudioTimers();
+        PerkFX.clear();
+        clearEffects();
+        worldStateRegistry.clear();
+        UIEventRingBuffer.clear();
+        PopupQueue.clear();
+        HudSystem.reset();
+        StatusStore.setStatusFlags(0);
+        CareerStatsSystem.resetKillstreak();
 
-        const toRemove: THREE.Object3D[] = [];
-        engine.scene.traverse(obj => {
-            if (obj.userData?.generated || obj.userData?.isEnemy || obj.userData?.isPlayer) {
-                toRemove.push(obj);
-            }
-        });
-
-        // Zero-GC Loop instead of forEach
-        for (let i = 0; i < toRemove.length; i++) {
-            const obj = toRemove[i];
-            if (obj.parent) obj.parent.remove(obj);
-        }
+        // Full scene & non-persistent system teardown so runSectorSetup never duplicates systems or static meshes!
+        engine.clearActiveScene(false);
+        engine.clearSystems();
 
         // Zero-GC Arrays reset
         state.enemies.pool.length = 0;
         state.world.obstacles.length = 0;
         state.world.chests.length = 0;
-        ctx.session.systems.triggerSystem.clear();
         state.world.bloodDecals.length = 0;
+        state.metrics.globalTimeScale = 1.0;
+        state.metrics.killStreakBuffer.fill(0);
 
         state.combat.statusFlags &= ~PlayerStatusFlags.DEAD;
         state.player.statsBuffer[StatID.HP] = state.player.statsBuffer[StatID.MAX_HP];
         state.player.statsBuffer[StatID.STAMINA] = state.player.statsBuffer[StatID.MAX_STAMINA];
 
         // Reset simulation timers to prevent lockout
+        engine.simTime = 0;
         state.simTime = 0;
         state.combat.lastShotTime = 0;
         state.combat.reloadEndTime = 0;
@@ -1441,11 +1672,30 @@ export class GameSessionSetup {
         if (engine.onUpdateContext === session) {
             engine.input.disable();
         }
+        WeaponHandler.stopContinuousSounds();
+        if ((state as any)._waterShoreVoiceIdx !== undefined && (state as any)._waterShoreVoiceIdx !== -1) {
+            audioEngine.stopVoice((state as any)._waterShoreVoiceIdx, 0.1);
+            (state as any)._waterShoreVoiceIdx = -1;
+        }
+        (state as any)._lastEnvAudioSync = 0;
         audioEngine.setReverb(0);
+        audioEngine.setSnapshot(AudioSnapshot.GAMEPLAY, 0.1);
         audioEngine.stopAll();
 
-        ProjectileSystem.clear(engine.scene, state.combat.projectiles, state.combat.fireZones);
+        if (session?.systems.projectile) session.systems.projectile.clear();
+        else ProjectileSystem.clear(engine.scene, state.combat.projectiles, state.combat.fireZones);
+        clearParticles();
+        FXSystem.clearActive(state.combat.particles, state.world.bloodDecals);
         FXSystem.reset();
+        EnemyAttackHandler.clearWorldFX();
+        EnemyStatusFX.resetAudioTimers();
+        PerkFX.clear();
+        clearEffects();
+        worldStateRegistry.clear();
+        UIEventRingBuffer.clear();
+        PopupQueue.clear();
+        HudSystem.reset();
+        StatusStore.setStatusFlags(0);
 
         if (session) {
             session.dispose();

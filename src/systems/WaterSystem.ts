@@ -5,12 +5,26 @@ import { MATERIALS } from '../utils/assets/materials';
 import { NoiseType, EnemyDeathState, EnemyFlags } from '../entities/enemies/EnemyTypes';
 import { System, SystemID } from './System';
 import { FXParticleType } from '../types/FXTypes';
+import { SoundID } from '../utils/audio/AudioTypes';
+import { audioEngine } from '../utils/audio/AudioEngine';
 import { ChunkManager } from '../core/world/ChunkManager';
 import { SPATIAL_CONFIG } from '../config/SpatialConfig';
 import { WinterEngine } from '../core/engine/WinterEngine';
 import { GameSessionLogic } from '../game/session/GameSessionLogic';
 
 import { WaterFloraType, WaterBodyType, WaterShape, WaterBodyDef } from '../types/WaterTypes';
+
+export enum WaterSplashType {
+    STEP = 0,
+    SWIM = 1,
+    SURFACE_BREAK = 2,
+    BUBBLE = 3,
+    VEHICLE_PLUNGE = 4,
+    PROJECTILE = 5,
+    EXPLOSION = 6,
+    BOSS_STEP = 7,
+    ELECTRIC_ARC = 8
+}
 
 export interface LakeFloraInstance {
     type: WaterFloraType;
@@ -20,7 +34,18 @@ export interface LakeFloraInstance {
 }
 
 /** PERFORMANCE SCRATCHPADS (Zero-GC) */
-export const _buoyancyResult = { inWater: false, waterLevel: 0, depth: 0, maxDepth: 0, groundY: 0, baseWaterLevel: 0 };
+export const _buoyancyResult = {
+    inWater: false,
+    waterLevel: 0,
+    depth: 0,
+    flatDepth: 0,
+    maxDepth: 0,
+    groundY: 0,
+    baseWaterLevel: 0.35,
+    edgeDist: 0,
+    slopeX: 0,
+    slopeZ: 0
+};
 
 // Shared instances to avoid GC thrashing in update loops
 const _sharedDummy = new THREE.Object3D();
@@ -136,12 +161,27 @@ export class WaterSystem implements System {
     // Pre-allocated array to prevent GC during ground uniform updates
     private _groundUniformData: THREE.Vector4[] = [];
 
+    // Pre-allocated dynamic foam disturbance slots (e.g., sinking/submerged vehicles emitting surface foam)
+    private _dynamicFoamX = new Float32Array(8);
+    private _dynamicFoamZ = new Float32Array(8);
+    private _dynamicFoamR = new Float32Array(8);
+    private _dynamicFoamCount = 0;
+
+    // Per-frame precomputed wave constants (eliminates redundant sqrt/mul inside checkBuoyancy!)
+    private _normDirX: number = 1.0;
+    private _normDirY: number = 0.0;
+    private _waveStrength: number = 0.6;
+    private _phaseT1: number = 0.0;
+    private _phaseT2: number = 0.0;
+    private _lastWaveNow: number = -1;
+    private _lastSplashSoundMs: number = 0;
+    private _splashPosScratch = new THREE.Vector3();
+
     // Instanced Vegetation
     private lilyPads: THREE.InstancedMesh | null = null;
     private lilyStems: THREE.InstancedMesh | null = null;
     private lilyFlowers: THREE.InstancedMesh | null = null;
     private seaweedMesh: THREE.InstancedMesh | null = null;
-    private lilyData: { position: THREE.Vector3, velocity: number, scale: THREE.Vector3, rotationY: number, hasFlower: boolean, flowerRot: THREE.Euler }[] = [];
 
     // Internal dynamics disconnected from the Engine Wind
     private waterStrength: number = 2.0;
@@ -376,35 +416,180 @@ export class WaterSystem implements System {
         return _buoyancyResult;
     }
 
+    /**
+     * Registers a transient surface foam disturbance for the current frame (e.g. bubbling sunken vehicle).
+     * Zero-GC: cleared at the end of WaterSystem.update().
+     */
+    public pushSurfaceFoam(x: number, z: number, radius: number): void {
+        if (this._dynamicFoamCount < 8) {
+            const idx = this._dynamicFoamCount++;
+            this._dynamicFoamX[idx] = x;
+            this._dynamicFoamZ[idx] = z;
+            this._dynamicFoamR[idx] = radius;
+        }
+    }
+
+    /**
+     * Central SSoT for water splashes, ripples, bubbles, spatial audio & AI noise.
+     * Replaces duplicated ripple/particle/sound snippets across entities, vehicles & projectiles.
+     */
+    public emitSplash(type: WaterSplashType, x: number, z: number, now: number, intensity: number = 1.0): void {
+        const surfaceY = _buoyancyResult.inWater ? _buoyancyResult.waterLevel : 0.35;
+
+        switch (type) {
+            case WaterSplashType.STEP:
+                this.spawnRipple(x, z, now, 0.55 * intensity);
+                if (this.spawnParticleCb && Math.random() < 0.35) {
+                    this.spawnParticleCb(x, surfaceY, z, FXParticleType.SPLASH, 1 + (intensity > 1.2 ? 1 : 0));
+                }
+                break;
+
+            case WaterSplashType.SWIM:
+                this.spawnRipple(x, z, now, 0.75 * intensity);
+                if (this.spawnParticleCb && Math.random() < 0.45) {
+                    this.spawnParticleCb(x, surfaceY, z, FXParticleType.SPLASH, 2);
+                }
+                break;
+
+            case WaterSplashType.SURFACE_BREAK:
+                this.spawnExplosionRipple(x, z, now, 1.5 * intensity);
+                if (this.spawnParticleCb) {
+                    this.spawnParticleCb(x, surfaceY + 0.1, z, FXParticleType.SPLASH, Math.max(4, Math.round(7 * intensity)));
+                }
+                if (now - this._lastSplashSoundMs > 180) {
+                    this._lastSplashSoundMs = now;
+                    this._splashPosScratch.set(x, surfaceY, z);
+                    audioEngine.playSpatialSound(SoundID.WATER_SPLASH, this._splashPosScratch, Math.min(1.0, 0.6 * intensity), 45);
+                }
+                break;
+
+            case WaterSplashType.BUBBLE:
+                this.spawnRipple(x, z, now, 0.42 * intensity);
+                this.pushSurfaceFoam(x, z, 2.2 * intensity);
+                if (this.spawnParticleCb) {
+                    // Rising white foam/bubble puffs breaking at surface
+                    this.spawnParticleCb(x, surfaceY + 0.05, z, FXParticleType.SPLASH, Math.max(1, Math.round(2 * intensity)), undefined, undefined, 0xdff6ff, 0.65);
+                }
+                break;
+
+            case WaterSplashType.VEHICLE_PLUNGE: {
+                const clamped = Math.max(0.6, Math.min(3.5, intensity));
+                this.spawnExplosionRipple(x, z, now, 2.4 * clamped);
+                this.pushSurfaceFoam(x, z, 3.6 + clamped);
+                if (this.spawnParticleCb) {
+                    const count = Math.round(12 + clamped * 10);
+                    this.spawnParticleCb(x, surfaceY + 0.15, z, FXParticleType.SPLASH, count, undefined, undefined, 0xd8f3ff, 1.15 + clamped * 0.25);
+                    this.spawnParticleCb(x, surfaceY + 0.25, z, FXParticleType.SMOKE, Math.round(4 + clamped * 2), undefined, undefined, 0xe8f6ff, 0.9);
+                }
+                this._splashPosScratch.set(x, surfaceY, z);
+                audioEngine.playSpatialSound(SoundID.WATER_SPLASH, this._splashPosScratch, Math.min(1.0, 0.65 + clamped * 0.15), 80, 0.72);
+                if (this.emitNoiseCb) {
+                    this.emitNoiseCb(this._splashPosScratch, NoiseType.OTHER, 35 + clamped * 15);
+                }
+                break;
+            }
+
+            case WaterSplashType.PROJECTILE:
+                this.spawnRipple(x, z, now, 0.9 * intensity);
+                if (this.spawnParticleCb) {
+                    this.spawnParticleCb(x, surfaceY + 0.1, z, FXParticleType.SPLASH, Math.round(6 * intensity));
+                }
+                if (now - this._lastSplashSoundMs > 120) {
+                    this._lastSplashSoundMs = now;
+                    this._splashPosScratch.set(x, surfaceY, z);
+                    audioEngine.playSpatialSound(SoundID.WATER_SPLASH, this._splashPosScratch, Math.min(0.85, 0.45 * intensity), 50);
+                }
+                break;
+
+            case WaterSplashType.EXPLOSION:
+                this.spawnExplosionRipple(x, z, now, 4.5 * intensity);
+                if (this.spawnParticleCb) {
+                    this.spawnParticleCb(x, surfaceY + 0.2, z, FXParticleType.SPLASH, Math.round(18 * intensity), undefined, undefined, 0xcceeff, 1.4);
+                }
+                break;
+
+            case WaterSplashType.BOSS_STEP:
+                this.spawnRipple(x, z, now, 2.1 * intensity);
+                if (this.spawnParticleCb) {
+                    this.spawnParticleCb(x, surfaceY + 0.1, z, FXParticleType.SPLASH, 5, undefined, undefined, 0xdaf2ff, 1.15);
+                }
+                if (now - this._lastSplashSoundMs > 280) {
+                    this._lastSplashSoundMs = now;
+                    this._splashPosScratch.set(x, surfaceY, z);
+                    audioEngine.playSpatialSound(SoundID.WATER_SPLASH, this._splashPosScratch, 0.75, 65, 0.7);
+                }
+                break;
+
+            case WaterSplashType.ELECTRIC_ARC:
+                this.spawnRipple(x, z, now, 0.9 * intensity);
+                if (this.spawnParticleCb) {
+                    this.spawnParticleCb(x, surfaceY + 0.15, z, FXParticleType.ELECTRIC_FLASH, 2, undefined, undefined, 0x77ffff, 1.0);
+                    this.spawnParticleCb(x, surfaceY + 0.15, z, FXParticleType.SPARK, 4, undefined, undefined, 0x55eeff, 0.95);
+                }
+                break;
+        }
+    }
+
+    private _syncFrameWaveConstants(now: number): void {
+        if (this._lastWaveNow === now) return;
+        this._lastWaveNow = now;
+        const dirX = this.waterDirection.x;
+        const dirY = this.waterDirection.y;
+        const lenSq = dirX * dirX + dirY * dirY;
+        if (lenSq > 0.0001) {
+            const invLen = 1.0 / Math.sqrt(lenSq);
+            this._normDirX = dirX * invLen;
+            this._normDirY = dirY * invLen;
+        } else {
+            this._normDirX = 1.0;
+            this._normDirY = 0.0;
+        }
+        this._waveStrength = 0.4 + (this.waterStrength * 0.1);
+        const speedFactor = 0.5 + this._waveStrength * 0.5;
+        this._phaseT1 = now * 0.0012 * speedFactor;
+        this._phaseT2 = now * 0.0009 * speedFactor;
+    }
+
     public update(session: GameSessionLogic, delta: number, simTime: number, renderTime: number): void {
+        const bLen = this.waterBodies.length;
+        if (bLen === 0) {
+            this._dynamicFoamCount = 0;
+            return;
+        }
+
         // Auto-sync with Engine Wind
         const engine = session?.engine || WinterEngine.getInstance();
         if (engine && engine.systems.wind) {
             this.setWaterDynamics(engine.systems.wind.strength, engine.systems.wind.current);
         }
 
-        // Bind strictly aquatic vegetation shaders
         // Apply water inertia (mass) - water reacts much slower than leaves
-        // Significant mass increase (0.2 -> 0.05, 0.1 -> 0.02)
         this.waterStrength += (this.targetWaterStrength - this.waterStrength) * (delta * 0.05);
         this.waterDirection.lerp(this.targetWaterDirection, Math.min(1.0, delta * 0.02));
+
+        // Precompute wave constants ONCE for the entire frame!
+        this._syncFrameWaveConstants(renderTime);
 
         // Animate shared vegetation shaders directly with absolute zero-GC
         SHARED_WATER_VEG_UNIFORMS.uTime.value = renderTime * 0.001;
         SHARED_WATER_VEG_UNIFORMS.uWaterDirection.value.copy(this.waterDirection);
-        SHARED_WATER_VEG_UNIFORMS.uWaveStrength.value = 0.4 + (this.waterStrength * 0.1);
+        SHARED_WATER_VEG_UNIFORMS.uWaveStrength.value = this._waveStrength;
 
         let objIdx = 0;
-        const bLen = this.waterBodies.length;
 
         // --- 1. Fill Object Positions for Foam ---
-        if (this.playerGroup) {
+        if (this.playerGroup && !session?.state?.vehicle?.active) {
             const pPos = this.playerGroup.position;
-            this.checkBuoyancy(pPos.x, pPos.y, pPos.z, renderTime);
-            if (_buoyancyResult.inWater && objIdx < WATER_SYSTEM.MAX_FLOATING_OBJECTS) {
+            if (this.sampleWaterStatic(pPos.x, pPos.z) && objIdx < WATER_SYSTEM.MAX_FLOATING_OBJECTS) {
                 this.objectPositions[objIdx++].set(pPos.x, pPos.z, 1.8, 1.0);
             }
         }
+
+        // Dynamic surface foam sources (e.g., sinking/submerged bubbling vehicles)
+        for (let i = 0; i < this._dynamicFoamCount && objIdx < WATER_SYSTEM.MAX_FLOATING_OBJECTS; i++) {
+            this.objectPositions[objIdx++].set(this._dynamicFoamX[i], this._dynamicFoamZ[i], this._dynamicFoamR[i], 1.0);
+        }
+        this._dynamicFoamCount = 0;
 
         for (let i = 0; i < bLen; i++) {
             const props = this.waterBodies[i].floatingProps;
@@ -483,8 +668,6 @@ export class WaterSystem implements System {
 
         this.updateEntitiesWaterLogic(session, delta, renderTime);
 
-        this.updateInstancedLilies(delta, renderTime);
-
         // Ripples and splashes for moving objects
         for (let i = 0; i < bLen; i++) {
             const props = this.waterBodies[i].floatingProps;
@@ -532,7 +715,9 @@ export class WaterSystem implements System {
             }
 
             const vel = prop.userData.velocity as THREE.Vector3;
-            this.checkBuoyancy(prop.position.x, prop.position.y, prop.position.z, now);
+            const isPassive = !!prop.userData.isBall;
+            // Single-pass buoyancy + analytical wave slope (eliminates 2 extra checkBuoyancy calls per prop!)
+            this.checkBuoyancy(prop.position.x, prop.position.y, prop.position.z, now, !isPassive);
             vel.y -= 19.8 * dt;
 
             if (_buoyancyResult.inWater) {
@@ -548,7 +733,7 @@ export class WaterSystem implements System {
                 const targetY = _buoyancyResult.waterLevel + floatOffset;
 
                 // Waterlilies smoothly lerp to the surface to prevent "hysterical bouncing"
-                if (prop.userData.isBall) {
+                if (isPassive) {
                     prop.position.y += (targetY - prop.position.y) * Math.min(1.0, 8.0 * dt);
                     vel.y = 0;
                     vel.x *= 0.85;
@@ -567,16 +752,10 @@ export class WaterSystem implements System {
                         vel.z *= 0.85;
                     }
 
-                    // Coupled wave-slope pitch & roll rocking (Zero-GC finite-difference wave normal)
-                    const centerH = _buoyancyResult.waterLevel;
-                    const probe = isHeavy ? 1.4 : 0.7;
-                    this.checkBuoyancy(prop.position.x + probe, prop.position.y, prop.position.z, now);
-                    const hX = _buoyancyResult.waterLevel;
-                    this.checkBuoyancy(prop.position.x, prop.position.y, prop.position.z + probe, now);
-                    const hZ = _buoyancyResult.waterLevel;
-
-                    const slopeX = Math.max(-0.32, Math.min(0.32, (centerH - hX) / probe));
-                    const slopeZ = Math.max(-0.32, Math.min(0.32, (hZ - centerH) / probe));
+                    // Coupled analytical wave-slope pitch & roll rocking (Zero extra buoyancy calls!)
+                    const slopeScale = isHeavy ? 0.85 : 1.15;
+                    const slopeX = Math.max(-0.32, Math.min(0.32, _buoyancyResult.slopeX * slopeScale));
+                    const slopeZ = Math.max(-0.32, Math.min(0.32, _buoyancyResult.slopeZ * slopeScale));
                     const rockSmooth = Math.min(1.0, (isHeavy ? 3.5 : 6.0) * dt);
                     prop.rotation.z += (slopeX - prop.rotation.z) * rockSmooth;
                     prop.rotation.x += (slopeZ - prop.rotation.x) * rockSmooth;
@@ -608,24 +787,22 @@ export class WaterSystem implements System {
     }
 
     private updateEntitiesWaterLogic(session: GameSessionLogic, dt: number, now: number): void {
-        // 1. Player
-        if (this.playerGroup) {
+        // 1. Player ripples (2D XZ movement check, uses fast static bounds!)
+        if (this.playerGroup && !session?.state?.vehicle?.active) {
             const pos = this.playerGroup.position;
-            this.checkBuoyancy(pos.x, pos.y, pos.z, now);
-            if (_buoyancyResult.inWater) {
-                const distSq = pos.distanceToSquared(this.lastPlayerPos);
+            if (this.sampleWaterStatic(pos.x, pos.z)) {
+                const dx = pos.x - this.lastPlayerPos.x;
+                const dz = pos.z - this.lastPlayerPos.z;
+                const distSq = dx * dx + dz * dz;
 
                 if (distSq > 0.49) { // ~0.7m movement threshold
-                    this.spawnRipple(pos.x, pos.z, now, 0.7);
-                    if (this.spawnParticleCb && Math.random() < 0.4) {
-                        this.spawnParticleCb(pos.x, _buoyancyResult.waterLevel, pos.z, FXParticleType.SPLASH, 2);
-                    }
+                    this.emitSplash(session?.state?.player?.isSwimming ? WaterSplashType.SWIM : WaterSplashType.STEP, pos.x, pos.z, now, 1.0);
                     this.lastPlayerPos.copy(pos);
                     this.stepTimer = 0;
                 } else if (distSq < 0.001) {
                     this.stepTimer += dt;
-                    if (this.stepTimer > 0.4) {
-                        this.spawnRipple(pos.x, pos.z, now, 0.5);
+                    if (this.stepTimer > 0.45) {
+                        this.spawnRipple(pos.x, pos.z, now, 0.48);
                         this.stepTimer = 0;
                         this.lastPlayerPos.copy(pos);
                     }
@@ -637,19 +814,18 @@ export class WaterSystem implements System {
 
         if (!session) return;
 
-        // 2. Vehicle interaction
+        // 2. Active Vehicle interaction (boats & driving in shallow water)
         const vehicleMesh = session.state?.vehicle?.mesh;
         if (vehicleMesh) {
             const vPos = vehicleMesh.position;
-            this.checkBuoyancy(vPos.x, vPos.y, vPos.z, now);
-            if (_buoyancyResult.inWater) {
-                const vel = vehicleMesh.userData.velocity as THREE.Vector3;
-                const speedSq = vel ? vel.lengthSq() : 0;
-                if (speedSq > 0.1) {
+            if (this.sampleWaterStatic(vPos.x, vPos.z)) {
+                const vel = vehicleMesh.userData.state?.velocity || vehicleMesh.userData.velocity;
+                const speedSq = vel ? (vel.x * vel.x + vel.z * vel.z) : 0;
+                if (speedSq > 0.25) {
                     if (!vehicleMesh.userData.nextWaterRipple || now > vehicleMesh.userData.nextWaterRipple) {
                         this.spawnRipple(vPos.x, vPos.z, now, 1.4);
                         if (this.spawnParticleCb && speedSq > 4.0) {
-                            this.spawnParticleCb(vPos.x, _buoyancyResult.waterLevel + 0.1, vPos.z, FXParticleType.SPLASH, 4);
+                            this.spawnParticleCb(vPos.x, _buoyancyResult.baseWaterLevel + 0.1, vPos.z, FXParticleType.SPLASH, 4);
                         }
                         vehicleMesh.userData.nextWaterRipple = now + 150;
                     }
@@ -657,65 +833,31 @@ export class WaterSystem implements System {
             }
         }
 
-        // 3. Family Members
+        // 3. Family Members (Zero-GC scalar tracking, 2D XZ)
         const engine = session?.engine || WinterEngine.getInstance();
         const familySys = session?.systems?.family || engine?.systems?.family;
         const familyMembers = familySys?.getMembers();
         if (familyMembers && Array.isArray(familyMembers)) {
             for (let i = 0; i < familyMembers.length; i++) {
                 const member = familyMembers[i];
-                if (member && member.mesh && member.following) {
+                if (member && member.mesh && member.following && !session.state?.vehicle?.active) {
                     const mPos = member.mesh.position;
-                    this.checkBuoyancy(mPos.x, mPos.y, mPos.z, now);
-                    if (_buoyancyResult.inWater) {
-                        if (!member.mesh.userData.lastWaterPos) member.mesh.userData.lastWaterPos = mPos.clone();
-                        const dSq = mPos.distanceToSquared(member.mesh.userData.lastWaterPos);
-                        if (dSq > 0.49) {
-                            this.spawnRipple(mPos.x, mPos.z, now, 0.6);
-                            if (this.spawnParticleCb && Math.random() < 0.3) {
-                                this.spawnParticleCb(mPos.x, _buoyancyResult.waterLevel, mPos.z, FXParticleType.SPLASH, 1);
-                            }
-                            member.mesh.userData.lastWaterPos.copy(mPos);
+                    if (this.sampleWaterStatic(mPos.x, mPos.z)) {
+                        const ud = member.mesh.userData;
+                        const lx = ud._lastWaterX ?? (mPos.x + 99);
+                        const lz = ud._lastWaterZ ?? (mPos.z + 99);
+                        const dx = mPos.x - lx;
+                        const dz = mPos.z - lz;
+                        if (dx * dx + dz * dz > 0.49) {
+                            this.emitSplash(WaterSplashType.STEP, mPos.x, mPos.z, now, 0.85);
+                            ud._lastWaterX = mPos.x;
+                            ud._lastWaterZ = mPos.z;
                         }
                     }
                 }
             }
         }
-
-        // 4. Nearby Enemies (Zombies & Bosses)
-        const grid = session.systems?.worldStreamer;
-        const pPos = this.playerGroup?.position;
-        if (grid && pPos) {
-            const enPool = grid.getEnemyPool();
-            const enPoolIdx = enPool.nextIndex();
-            grid.getNearbyEnemies(pPos.x, pPos.z, 30, enPoolIdx);
-
-            const nearby = enPool.getPool(enPoolIdx);
-            const nLen = enPool.getCount(enPoolIdx);
-
-            for (let i = 0; i < nLen; i++) {
-                const e = nearby[i];
-                if (!e || e.deathState !== EnemyDeathState.ALIVE) continue;
-
-                const ePos = e.mesh.position;
-                this.checkBuoyancy(ePos.x, ePos.y, ePos.z, now);
-                if (_buoyancyResult.inWater) {
-                    if (!e.mesh.userData.lastWaterPos) e.mesh.userData.lastWaterPos = ePos.clone();
-                    const dSq = ePos.distanceToSquared(e.mesh.userData.lastWaterPos);
-
-                    if (dSq > 0.49) {
-                        const isBoss = (e.statusFlags & EnemyFlags.BOSS) !== 0;
-                        const rippleStrength = isBoss ? 2.0 : 0.6; // High strength triggers geyser in water shader
-                        this.spawnRipple(ePos.x, ePos.z, now, rippleStrength);
-
-                        if (this.spawnParticleCb && Math.random() < (isBoss ? 0.8 : 0.3)) {
-                            this.spawnParticleCb(ePos.x, _buoyancyResult.waterLevel, ePos.z, FXParticleType.SPLASH, isBoss ? 5 : 1);
-                        }
-                        e.mesh.userData.lastWaterPos.copy(ePos);
-                    }
-                }
-            }
-        }
+        // Note: Enemy & Boss water ripples/splashes are driven directly from EnemyAI (no duplicate spatial query!)
     }
 
     public spawnRipple(x: number, z: number, now: number, strength: number = 1.0): void {
@@ -727,79 +869,6 @@ export class WaterSystem implements System {
         this.spawnRipple(x, z, now, strength);
         this.rippleData[this.rippleIndex].set(x, z, now * 2.0, strength / 2.0);
         this.rippleIndex = (this.rippleIndex + 1) % WATER_SYSTEM.MAX_RIPPLES;
-    }
-
-    private updateInstancedLilies(dt: number, now: number): void {
-        if (!this.lilyPads || this.lilyData.length === 0) return;
-
-        let needsUpdate = false;
-        const len = this.lilyData.length;
-        const pPos = this.playerGroup?.position;
-        const throttleSq = SPATIAL_CONFIG.AI_THROTTLED_RADIUS_SQ;
-
-        for (let i = 0; i < len; i++) {
-            const data = this.lilyData[i];
-
-            // --- DISTANCE GATING ---
-            if (pPos) {
-                const dx = data.position.x - pPos.x;
-                const dz = data.position.z - pPos.z;
-                if (dx * dx + dz * dz > throttleSq) continue;
-            }
-
-            let elementNeedsUpdate = false;
-            this.checkBuoyancy(data.position.x, data.position.y, data.position.z, now);
-            data.velocity -= 19.8 * dt;
-
-            if (_buoyancyResult.inWater) {
-                // Waterlilies smoothly lerp to the surface
-                const targetY = _buoyancyResult.waterLevel - 0.05; // Stay flush
-                if (Math.abs(targetY - data.position.y) > 0.005) {
-                    data.position.y += (targetY - data.position.y) * Math.min(1.0, 8.0 * dt);
-                    elementNeedsUpdate = true;
-                }
-                data.velocity = 0;
-            } else {
-                if (data.position.y < 0) {
-                    data.position.y = 0;
-                    data.velocity = 0;
-                    elementNeedsUpdate = true;
-                }
-            }
-            data.position.y += data.velocity * dt;
-
-            if (elementNeedsUpdate) {
-                needsUpdate = true;
-                // Rebuild Matrix Pad
-                _sharedDummy.position.copy(data.position);
-                _sharedDummy.rotation.set(0, data.rotationY, 0);
-                _sharedDummy.scale.set(data.scale.x, 1, data.scale.z * 0.8);
-                _sharedDummy.updateMatrix();
-                this.lilyPads.setMatrixAt(i, _sharedDummy.matrix);
-
-                // Rebuild Matrix Stem
-                _sharedDummy.scale.copy(data.scale);
-                _sharedDummy.updateMatrix();
-                this.lilyStems!.setMatrixAt(i, _sharedDummy.matrix);
-
-                // Rebuild Matrix Flower
-                if (data.hasFlower) {
-                    _sharedDummyFlower.copy(_sharedDummy);
-                    _sharedDummyFlower.position.x += 0.1 * data.scale.x;
-                    _sharedDummyFlower.position.y += 0.1;
-                    _sharedDummyFlower.position.z += 0.1 * data.scale.z;
-                    _sharedDummyFlower.rotation.copy(data.flowerRot);
-                    _sharedDummyFlower.updateMatrix();
-                    this.lilyFlowers!.setMatrixAt(i, _sharedDummyFlower.matrix);
-                }
-            }
-        }
-
-        if (needsUpdate) {
-            this.lilyPads.instanceMatrix.needsUpdate = true;
-            this.lilyStems!.instanceMatrix.needsUpdate = true;
-            this.lilyFlowers!.instanceMatrix.needsUpdate = true;
-        }
     }
 
     /**
@@ -825,29 +894,39 @@ export class WaterSystem implements System {
         return false;
     }
 
-    public checkBuoyancy(x: number, y: number, z: number, now: number): void {
+    /**
+     * Ultra-fast Zero-GC static water query (ZERO Math.sin / Math.pow!).
+     * Populates _buoyancyResult with inWater, groundY, baseWaterLevel, flatDepth, maxDepth & edgeDist.
+     * Ideal for wading/swimming/drowning, boss bed-walking, Arc-Cannon conductivity, decals & projectiles.
+     */
+    public sampleWaterStatic(x: number, z: number): boolean {
         _buoyancyResult.inWater = false;
         _buoyancyResult.depth = 0;
+        _buoyancyResult.flatDepth = 0;
         _buoyancyResult.maxDepth = 0;
+        _buoyancyResult.groundY = 0;
+        _buoyancyResult.baseWaterLevel = 0.35;
+        _buoyancyResult.waterLevel = 0.35;
+        _buoyancyResult.edgeDist = 0;
+        _buoyancyResult.slopeX = 0;
+        _buoyancyResult.slopeZ = 0;
 
         const len = this.waterBodies.length;
+        if (len === 0) return false;
+
         for (let i = 0; i < len; i++) {
             const body = this.waterBodies[i];
             const b = body.surface.bounds;
-            const shape = body.def.shape;
-
             let inBounds = false;
             let edgeDist = 0;
 
-            if (shape === WaterShape.CIRCLE) {
+            if (body.def.shape === WaterShape.CIRCLE) {
                 const dx = x - b.x;
                 const dz = z - b.z;
                 const distSq = dx * dx + dz * dz;
                 const radius = b.width * 0.5;
-
                 if (distSq < radius * radius) {
                     inBounds = true;
-                    // Lazy evaluate Math.sqrt ONLY when we know we are inside bounds
                     edgeDist = radius - Math.sqrt(distSq);
                 }
             } else {
@@ -855,7 +934,6 @@ export class WaterSystem implements System {
                 const halfD = b.depth * 0.5;
                 const dx = Math.abs(x - b.x);
                 const dz = Math.abs(z - b.z);
-
                 if (dx <= halfW && dz <= halfD) {
                     inBounds = true;
                     edgeDist = Math.min(halfW - dx, halfD - dz);
@@ -865,49 +943,60 @@ export class WaterSystem implements System {
             if (inBounds) {
                 _buoyancyResult.inWater = true;
                 _buoyancyResult.maxDepth = body.def.maxDepth;
+                _buoyancyResult.edgeDist = edgeDist;
 
-                // Sync perfectly with the wind-influenced wave logic in the vertex shader
-                const waveScale = 0.45;
-                const dirX = this.waterDirection.x;
-                const dirY = this.waterDirection.y;
-                const lenSq = dirX * dirX + dirY * dirY;
-                const normX = lenSq > 0.0001 ? dirX / Math.sqrt(lenSq) : 1.0;
-                const normY = lenSq > 0.0001 ? dirY / Math.sqrt(lenSq) : 0.0;
-                
-                const windDot = x * normX + z * normY;
-                const phaseWind = windDot * waveScale;
-                const waveStrength = 0.4 + (this.waterStrength * 0.1);
-                const speedFactor = 0.5 + waveStrength * 0.5;
-
-                const sin1 = Math.sin(phaseWind - now * 0.0012 * speedFactor) * 0.5 + 0.5;
-                const sin2 = Math.sin(phaseWind * 0.7 - now * 0.0009 * speedFactor) * 0.5 + 0.5;
-
-                const w1 = pow(sin1, 3.2) * 0.45;
-                const w2 = pow(sin2, 2.5) * 0.35;
-
-                let edgeDampen = 1.0;
-                if (edgeDist <= 0) edgeDampen = 0;
-                else if (edgeDist < 2.0) {
-                    const t = edgeDist / 2.0;
-                    edgeDampen = t * t * (3.0 - 2.0 * t); // smoothstep
-                }
-
-                _buoyancyResult.baseWaterLevel = 0.35;
-                _buoyancyResult.waterLevel = 0.35 + ((w1 + w2) * waveStrength * edgeDampen);
-                _buoyancyResult.depth = _buoyancyResult.waterLevel - y;
-
-                // Calculate physical ground height for this position (sloped lake bed)
-                const dropZone = 10.0; // Slopes over 10 meters to provide a long, realistic wading beach
-                if (edgeDist <= 0) {
-                    _buoyancyResult.groundY = 0;
-                } else if (edgeDist < dropZone) {
+                const dropZone = 10.0;
+                let groundY = 0;
+                if (edgeDist >= dropZone) {
+                    groundY = -body.def.maxDepth;
+                } else if (edgeDist > 0) {
                     const t = edgeDist / dropZone;
-                    _buoyancyResult.groundY = -body.def.maxDepth * (t * t); // Smooth slope
-                } else {
-                    _buoyancyResult.groundY = -body.def.maxDepth;
+                    groundY = -body.def.maxDepth * (t * t);
                 }
-                return; // Break early if found
+                _buoyancyResult.groundY = groundY;
+                _buoyancyResult.flatDepth = 0.35 - groundY;
+                return true;
             }
+        }
+        return false;
+    }
+
+    public checkBuoyancy(x: number, y: number, z: number, now: number, computeSlope: boolean = false): void {
+        if (!this.sampleWaterStatic(x, z)) return;
+
+        // Reuse frame-cached normalized wind direction, strength & phase offsets (zero sqrt!)
+        this._syncFrameWaveConstants(now);
+
+        const waveScale = 0.45;
+        const phaseWind = (x * this._normDirX + z * this._normDirY) * waveScale;
+        const angle1 = phaseWind - this._phaseT1;
+        const angle2 = phaseWind * 0.7 - this._phaseT2;
+
+        const sin1 = Math.sin(angle1) * 0.5 + 0.5;
+        const sin2 = Math.sin(angle2) * 0.5 + 0.5;
+
+        const w1 = pow(sin1, 3.2) * 0.45;
+        const w2 = pow(sin2, 2.5) * 0.35;
+
+        const edgeDist = _buoyancyResult.edgeDist;
+        let edgeDampen = 1.0;
+        if (edgeDist <= 0) edgeDampen = 0;
+        else if (edgeDist < 2.0) {
+            const t = edgeDist / 2.0;
+            edgeDampen = t * t * (3.0 - 2.0 * t); // smoothstep
+        }
+
+        const amp = this._waveStrength * edgeDampen;
+        _buoyancyResult.waterLevel = 0.35 + ((w1 + w2) * amp);
+        _buoyancyResult.depth = _buoyancyResult.waterLevel - y;
+
+        // Analytical wave gradient (eliminates 2 extra checkBuoyancy calls per boat/floating prop!)
+        if (computeSlope && amp > 0.001) {
+            const dw1 = 3.2 * 0.45 * pow(sin1, 2.2) * (0.5 * Math.cos(angle1));
+            const dw2 = 2.5 * 0.35 * pow(sin2, 1.5) * (0.35 * Math.cos(angle2));
+            const dHdPhase = (dw1 + dw2) * amp * waveScale;
+            _buoyancyResult.slopeX = -dHdPhase * this._normDirX;
+            _buoyancyResult.slopeZ = dHdPhase * this._normDirY;
         }
     }
 
@@ -928,8 +1017,9 @@ export class WaterSystem implements System {
 
         this.waterBodies.length = 0;
         this.surfaces.length = 0;
-        this.lilyData.length = 0;
         this.grounds.length = 0;
+        this._dynamicFoamCount = 0;
+        this._lastWaveNow = -1;
 
         if (this.seaweedMesh) { this.scene.remove(this.seaweedMesh); this.seaweedMesh.dispose(); this.seaweedMesh = null; }
         if (this.lilyPads) { this.scene.remove(this.lilyPads); this.lilyPads.dispose(); this.lilyPads = null; }
@@ -946,7 +1036,28 @@ export class WaterSystem implements System {
         for (let i = 0; i < WATER_SYSTEM.MAX_RIPPLES; i++) {
             this.rippleData[i].set(0, 0, -1000, 0);
         }
+        for (let i = 0; i < WATER_SYSTEM.MAX_FLOATING_OBJECTS; i++) {
+            this.objectPositions[i].set(0, 0, 0, 0);
+        }
         this.playerWasInWater = false;
+        this.stepTimer = 0;
+        this._lastSplashSoundMs = 0;
+        this.lastPlayerPos.set(0, 0, 0);
+        this.playerGroup = null;
+        this.emitNoiseCb = null;
+        this.spawnParticleCb = null;
+    }
+
+    /** Lightweight reset on player respawn inside the same sector (keeps water surfaces intact). */
+    public resetForRespawn(): void {
+        this.rippleIndex = 0;
+        for (let i = 0; i < WATER_SYSTEM.MAX_RIPPLES; i++) {
+            this.rippleData[i].set(0, 0, -1000, 0);
+        }
+        this._dynamicFoamCount = 0;
+        this.playerWasInWater = false;
+        this.stepTimer = 0;
+        this._lastSplashSoundMs = 0;
     }
 
     /**

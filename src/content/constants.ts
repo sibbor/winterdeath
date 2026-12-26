@@ -12,14 +12,14 @@ export const OVERRIDE_DEFAULT_SECTOR = -1;       // Set to -1 to disable overrid
 // SPATIAL CONFIG (DOD Optimized)
 export const WORLD_CHUNK_SIZE = 256;             // 256m x 256m active simulation area
 export const POOL_PARTICLE_MAX = 5000;          // Max hardware-accelerated particles
-export const POOL_ENEMY_MAX = 120;              // Current contiguous enemy pool limit
+export const POOL_ENEMY_MAX = 2500;             // Contiguous enemy pool limit (supports 500x4 zombies + mass boss stress tests)
 
 // RENDERER POOL SIZES (Magic Number Eradication)
 export const POOL_CORPSE_MAX = 2000;
 export const POOL_ASH_MAX = 2000;
 export const POOL_ASH_ANIM_MAX = 500;
 export const POOL_PROJECTILE_MAX = 2000;
-export const POOL_ZOMBIE_PER_TYPE_MAX = 500;
+export const POOL_ZOMBIE_PER_TYPE_MAX = 600;
 
 export const KMH_TO_MS = 1.0 / 3.6; // km/h to m/s
 export const CAMERA_HEIGHT = 30;
@@ -80,7 +80,7 @@ export const COMBAT = {
 
 export const MAX_ENTITIES = {
     PERKS: 128,
-    FIRE_ZONES: 16,
+    FIRE_ZONES: 32,
     BUCKET_CAPACITY: 16,
     MAX_BOSS_IDS: 32,
     STREAK_BUFFER_SIZE: 5,

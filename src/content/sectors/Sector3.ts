@@ -144,9 +144,9 @@ const epilogueEvent: SectorEvent = {
         }
 
         // ── Boss-defeat signal absorbed here before GameSessionLoop fires endSector ──
-        if (gameState.bossDefeatedTime > 0 && !eventState[KEYS.epilogueBossDefeated]) {
+        if (gameState.enemies && gameState.enemies.bossDefeatedTime > 0 && !eventState[KEYS.epilogueBossDefeated]) {
             eventState[KEYS.epilogueBossDefeated] = true;
-            gameState.bossDefeatedTime = -1;
+            gameState.enemies.bossDefeatedTime = -1;
             eventState[KEYS.epilogueState] = EP.FAMILY_EXIT;
             eventState[KEYS.epilogueTimer] = simTime;
         }

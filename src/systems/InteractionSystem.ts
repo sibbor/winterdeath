@@ -424,7 +424,9 @@ export class InteractionSystem implements System {
                     }
                 } else {
                     const r = obj.userData.interactionRadius || 4.0;
-                    if (playerPos.distanceToSquared(_v1) < r * r) {
+                    const idx = playerPos.x - _v1.x;
+                    const idz = playerPos.z - _v1.z;
+                    if (idx * idx + idz * idz < r * r) {
                         inRange = true;
                     }
                 }
@@ -649,13 +651,38 @@ export class InteractionSystem implements System {
                 }
             }
 
-            if (chest.subType === InteractionSubType.BIG_CHEST) {
-                if (state.sessionStats) state.sessionStats.bigChestsOpened++;
-                state.player.statsBuffer[StatID.TOTAL_BIG_CHESTS_OPENED]++;
-            } else {
-                if (state.sessionStats) state.sessionStats.chestsOpened++;
-                state.player.statsBuffer[StatID.TOTAL_CHESTS_OPENED]++;
+            if (!state.world.isPlayground) {
+                if (chest.subType === InteractionSubType.BIG_CHEST) {
+                    if (state.sessionStats) state.sessionStats.bigChestsOpened++;
+                    state.player.statsBuffer[StatID.TOTAL_BIG_CHESTS_OPENED]++;
+                } else {
+                    if (state.sessionStats) state.sessionStats.chestsOpened++;
+                    state.player.statsBuffer[StatID.TOTAL_CHESTS_OPENED]++;
+                }
             }
         }
+    }
+
+    public clear() {
+        _detectionResult.type = InteractionType.NONE;
+        _detectionResult.subType = InteractionSubType.NONE;
+        _detectionResult.promptId = InteractionPromptId.NONE;
+        _detectionResult.id = '';
+        _detectionResult.object = null;
+        _detectionResult.label = '';
+        this.lastDetectionTime = 0;
+        for (let i = 0; i < this.activeAnimations.length; i++) {
+            const a = this.activeAnimations[i];
+            a.obj = null;
+            this.animPool.push(a);
+        }
+        this.activeAnimations.length = 0;
+        for (let i = 0; i < this.activeChests.length; i++) {
+            const c = this.activeChests[i];
+            c.lid = null;
+            this.chestPool.push(c);
+        }
+        this.activeChests.length = 0;
+        this.ownerCache.clear();
     }
 }

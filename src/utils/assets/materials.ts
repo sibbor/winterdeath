@@ -208,6 +208,7 @@ export const getSharedFireTexture = (): THREE.CanvasTexture => {
         _sharedFireTexture = new THREE.CanvasTexture(canvas);
         _sharedFireTexture.generateMipmaps = false;
         _sharedFireTexture.minFilter = THREE.LinearFilter;
+        _sharedFireTexture.userData.isSharedAsset = true;
     }
     return _sharedFireTexture;
 };
@@ -245,6 +246,7 @@ export const getSharedGlowTexture = (): THREE.CanvasTexture => {
         // Zero-GC Optimization: Disable mipmaps for smooth gradients
         _sharedGlowTexture.generateMipmaps = false;
         _sharedGlowTexture.minFilter = THREE.LinearFilter;
+        _sharedGlowTexture.userData.isSharedAsset = true;
     }
     return _sharedGlowTexture;
 };

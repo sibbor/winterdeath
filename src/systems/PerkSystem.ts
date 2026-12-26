@@ -13,6 +13,7 @@ import { DiscoveryType } from '../components/ui/hud/game/HudTypes';
 import { KMH_TO_MS, MAX_ENTITIES, COMBAT } from '../content/constants';
 import { CombatEngine } from '../game/session/CombatEngine';
 import { CareerStatsSystem } from './CareerStatsSystem';
+import { PerkFX } from './PerkFX';
 
 // --- PERFORMANCE SCRATCHPADS (Zero-GC) ---
 // Module-level allocation ensures a single fixed hidden class for the lifetime of the module.
@@ -95,22 +96,18 @@ export class PerkSystem implements System {
             state.combat.activeResistPerkIdx = id;
         }
 
-        // 2. Telemetry & Discovery Signal
-        if (state.combat.perkTimesGained[id] === 0) {
+        // 2. Telemetry & Discovery Signal (never persist in Playground!)
+        if (!state.world.isPlayground && state.combat.perkTimesGained[id] === 0) {
             session.systems.discovery!.handleDiscovery(session, DiscoveryType.PERK, id, id, perk.displayName, perk.description);
         }
 
         if (!isAlreadyActive) {
-            state.combat.perkTimesGained[id]++;
-
-            // Visual/Audio Feedback based on category
-            if (perk.category === PerkCategory.BUFF) {
-                audioEngine.playSound(SoundID.BUFF_GAINED);
-            } else if (perk.category === PerkCategory.DEBUFF) {
-                audioEngine.playSound(SoundID.DEBUFF_GAINED);
-            } else if (perk.category === PerkCategory.PASSIVE) {
-                audioEngine.playSound(SoundID.PASSIVE_GAINED);
+            if (!state.world.isPlayground) {
+                state.combat.perkTimesGained[id]++;
             }
+
+            // Visual/Audio Feedback via 1:1 SSoT PerkFX (shared identically with Model Viewer)
+            PerkFX.playStatusActivationAudio(id);
         }
 
         // 3. Perk-Specific Trigger Logic (Phase 11 Refactor)
@@ -147,12 +144,10 @@ export class PerkSystem implements System {
             }
         }
 
-        if (cleansedCount > 0) {
+        if (cleansedCount > 0 && !state.world.isPlayground) {
             state.combat.perkDebuffsCleansed[perkID] += cleansedCount;
             CareerStatsSystem.recordDebuffsResisted(session, cleansedCount);
         }
-
-        audioEngine.playSound(SoundID.UI_CHIME);
     }
 
     private handleAdrenalinePatchActivation(session: GameSessionLogic) {
@@ -169,12 +164,10 @@ export class PerkSystem implements System {
             }
         }
 
-        if (cleansedCount > 0) {
+        if (cleansedCount > 0 && !state.world.isPlayground) {
             state.combat.perkDebuffsCleansed[perkID] += cleansedCount;
             CareerStatsSystem.recordDebuffsResisted(session, cleansedCount);
         }
-
-        audioEngine.playSound(SoundID.UI_CHIME);
     }
 
     update(session: GameSessionLogic, delta: number, simTime: number) {
@@ -415,7 +408,9 @@ export class PerkSystem implements System {
 
         CombatEngine.handlePlayerHit(session, totalDamage, null, dmgType, dmgID, true, i);
 
-        state.combat.perkDamageDealt[i] += totalDamage;
+        if (!state.world.isPlayground) {
+            state.combat.perkDamageDealt[i] += totalDamage;
+        }
         this.spawnTickFX(session, perk.id);
     }
 
@@ -446,6 +441,12 @@ export class PerkSystem implements System {
         }
     }
 
-    clear() { }
+    reset() {
+        this._effectNextTicks.fill(0);
+    }
+
+    clear() {
+        this._effectNextTicks.fill(0);
+    }
 }
 

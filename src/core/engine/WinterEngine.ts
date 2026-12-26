@@ -102,7 +102,7 @@ export class WinterEngine {
         this.onRender = null;
         this.lastTime = performance.now();
         this._accumulator = 0;
-        this.renderTime = 0;
+        // Keep renderTime strictly monotonic so persistent systems (WaterSystem, WindSystem, HudSystem) never freeze!
         this.simTime = 0;
         this.isSimulationPaused = false;
         this.isRenderingPaused = false;
@@ -513,6 +513,11 @@ export class WinterEngine {
                             const isSharedMat = this.sharedMatSet!.has(child.material) || child.material.userData?.isSharedAsset;
                             if (!isSharedMat && child.material.dispose) child.material.dispose();
                         }
+                    }
+
+                    // Free per-sector InstancedMesh GPU instance matrix/color buffers
+                    if (child.isInstancedMesh && typeof child.dispose === 'function') {
+                        child.dispose();
                     }
                 }
 
@@ -943,9 +948,22 @@ export class WinterEngine {
             }
         }
 
+        // Evict any prior system at the same slot to prevent duplicate entries in _tickableSystems on restart/switch!
+        const prev = this._getRegistryProp(id);
+        if (prev && prev !== sys) {
+            const prevIdx = this._tickableSystems.indexOf(prev);
+            if (prevIdx !== -1) {
+                this._tickableSystems[prevIdx] = this._tickableSystems[this._tickableSystems.length - 1];
+                this._tickableSystems.pop();
+            }
+            if (prev.clear) prev.clear();
+        }
+
         this._updateRegistryProp(id, sys);
         if (isTickable && typeof sys.update === 'function') {
-            this._tickableSystems.push(sys);
+            if (this._tickableSystems.indexOf(sys) === -1) {
+                this._tickableSystems.push(sys);
+            }
         }
     }
 

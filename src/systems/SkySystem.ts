@@ -856,6 +856,7 @@ export class SkySystem implements System {
         // if (this.cloudMaterial) this.cloudMaterial.dispose();
         if (this.cloudMesh) {
             this.root.remove(this.cloudMesh);
+            this.cloudMesh.geometry.dispose();
             this.cloudMesh.dispose();
             this.cloudMesh = null;
         }

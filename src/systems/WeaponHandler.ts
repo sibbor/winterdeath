@@ -71,7 +71,7 @@ function _executeThrow(
         WeaponSounds.playMagOut();
     }
 
-    if (state.combat.weaponAmmo[state.combat.activeWeapon] <= 0) {
+    if (!isUnlimited && state.combat.weaponAmmo[state.combat.activeWeapon] <= 0) {
         state.combat.activeWeapon = loadout.primary;
     }
 
@@ -115,7 +115,7 @@ export const WeaponHandler = {
 
         const nextDef = (WEAPONS as any)[next] || (TOOLS as any)[next];
 
-        if (nextDef?.category === WeaponCategory.THROWABLE && (state.combat.weaponAmmo[next] || 0) <= 0) {
+        if (nextDef?.category === WeaponCategory.THROWABLE && !state.sectorState?.unlimitedThrowables && (state.combat.weaponAmmo[next] || 0) <= 0) {
             UISounds.playClick();
             return;
         }
@@ -487,7 +487,7 @@ export const WeaponHandler = {
                 break;
             }
             case WeaponBehavior.THROWABLE: {
-                const canCharge = (state.combat.weaponAmmo[wepId] > 0) && simTime > (state.combat.lastShotTime || 0) + 500;
+                const canCharge = (state.combat.weaponAmmo[wepId] > 0 || !!state.sectorState?.unlimitedThrowables) && simTime > (state.combat.lastShotTime || 0) + 500;
 
                 if (input.actions[InputAction.FIRE] && canCharge) {
                     if (state.combat.throwChargeStart === 0) {

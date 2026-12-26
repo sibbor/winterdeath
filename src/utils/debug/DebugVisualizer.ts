@@ -40,7 +40,7 @@ export const DebugVisualizer = {
             existing.traverse((child: any) => {
                 if (child.userData.isSharedAsset) return; // Skip shared engine assets
 
-                if (child.geometry) {
+                if (child.geometry && !child.geometry.userData?.isSharedAsset) {
                     child.geometry.dispose();
                 }
 
@@ -48,11 +48,11 @@ export const DebugVisualizer = {
                     if (Array.isArray(child.material)) {
                         for (let i = 0; i < child.material.length; i++) {
                             const mat = child.material[i];
-                            if (mat.map) mat.map.dispose();
-                            mat.dispose();
+                            if (!mat.userData?.isSharedAsset) {
+                                mat.dispose();
+                            }
                         }
-                    } else {
-                        if (child.material.map) child.material.map.dispose();
+                    } else if (!child.material.userData?.isSharedAsset) {
                         child.material.dispose();
                     }
                 }

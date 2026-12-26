@@ -153,12 +153,14 @@ export class LootSystem implements System {
             const dx = px - item.position.x;
             const dy = py - item.position.y;
             const dz = pz - item.position.z;
-            const distSq = dx * dx + dy * dy + dz * dz;
+            // Pure 2D XZ for magnetism trigger so ground loot always pulls in on slopes/vehicles
+            const distSq2D = dx * dx + dz * dz;
+            const distSq = distSq2D + dy * dy;
 
             const canMagnetize = (simTime - item.spawnTime) > magnetismDelay;
 
             // 1. State logic
-            if (!item.magnetized && canMagnetize && distSq < magnetRangeSq) {
+            if (!item.magnetized && canMagnetize && distSq2D < magnetRangeSq) {
                 item.magnetized = true;
                 item.grounded = false;
                 item.needsUpdate = true;
@@ -328,5 +330,6 @@ export class LootSystem implements System {
 
         this.spawnHead = 0;
         this.spawnTail = 0;
+        this.lastSoundTime = 0;
     }
 }

@@ -255,12 +255,15 @@ export class DeathSystem implements System {
                         this.fxCallbacks.spawnParticle(pgPos.x + (Math.random() - 0.5) * 1.2, pgPos.y + 0.25, pgPos.z + (Math.random() - 0.5) * 1.2, FXParticleType.CAMPFIRE_SMOKE, 1);
                     }
 
-                    // Zero-GC iterative traversal for smooth charring (keep full-size charred body visible!)
+                    // Zero-GC iterative traversal for smooth charring (snapshot origColor so respawnPlayer can restore cleanly!)
                     _traverseStack.length = 0;
                     _traverseStack.push(playerMesh);
                     while (_traverseStack.length > 0) {
                         const child = _traverseStack.pop() as any;
                         if (child.isMesh && child.material && child.material.color) {
+                            if (!child.material.userData._origColor) {
+                                child.material.userData._origColor = child.material.color.clone();
+                            }
                             child.material.color.lerp(_blackColor, charProg * 0.08);
                         }
                         if (child.children) {

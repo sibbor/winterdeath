@@ -40,6 +40,9 @@ const SHARED_GEO = {
     rock: new THREE.DodecahedronGeometry(1, 0),
     terminalBeam: new THREE.CylinderGeometry(0.6, 0.6, 8, 16, 1, true)
 };
+for (const geo of Object.values(SHARED_GEO)) {
+    geo.userData.isSharedAsset = true;
+}
 
 // Unique geometries cache
 let _scarecrowHeadGeo: THREE.SphereGeometry | null = null;
@@ -160,6 +163,7 @@ export const ObjectGenerator = {
             if (!woodCache[0x4a3728]) {
                 woodCache[0x4a3728] = MATERIALS.wood.clone();
                 woodCache[0x4a3728].color.setHex(0x4a3728);
+                woodCache[0x4a3728].userData.isSharedAsset = true;
             }
             fenceMat = woodCache[0x4a3728];
         }
@@ -248,6 +252,7 @@ export const ObjectGenerator = {
 
         if (!streetLampConeGeo) {
             streetLampConeGeo = new THREE.ConeGeometry(4.2, 7.4, 14, 1, true);
+            streetLampConeGeo.userData.isSharedAsset = true;
         }
         if (!streetLampConeMat) {
             let coneTex: THREE.CanvasTexture | null = null;
@@ -276,6 +281,7 @@ export const ObjectGenerator = {
                 depthWrite: false,
                 side: THREE.DoubleSide
             });
+            streetLampConeMat.userData.isSharedAsset = true;
         }
         const lightCone = new THREE.Mesh(streetLampConeGeo, streetLampConeMat);
         lightCone.position.set(0, 3.7, 1.5);
@@ -291,6 +297,7 @@ export const ObjectGenerator = {
         if (!brickCache[color]) {
             brickCache[color] = MATERIALS.brick.clone();
             brickCache[color].color.setHex(color);
+            brickCache[color].userData.isSharedAsset = true;
         }
         const material = brickCache[color];
 
@@ -412,17 +419,26 @@ export const ObjectGenerator = {
         arms.position.y = 1.8;
         group.add(arms);
 
-        if (!_scarecrowHeadGeo) _scarecrowHeadGeo = new THREE.SphereGeometry(0.3);
+        if (!_scarecrowHeadGeo) {
+            _scarecrowHeadGeo = new THREE.SphereGeometry(0.3);
+            _scarecrowHeadGeo.userData.isSharedAsset = true;
+        }
         const head = new THREE.Mesh(_scarecrowHeadGeo, MATERIALS.scarecrowHead);
         head.position.y = 2.4;
         group.add(head);
 
-        if (!_scarecrowShirtGeo) _scarecrowShirtGeo = new THREE.CylinderGeometry(0.3, 0.4, 1.0);
+        if (!_scarecrowShirtGeo) {
+            _scarecrowShirtGeo = new THREE.CylinderGeometry(0.3, 0.4, 1.0);
+            _scarecrowShirtGeo.userData.isSharedAsset = true;
+        }
         const shirt = new THREE.Mesh(_scarecrowShirtGeo, MATERIALS.scarecrowShirt);
         shirt.position.y = 1.6;
         group.add(shirt);
 
-        if (!_scarecrowHatGeo) _scarecrowHatGeo = new THREE.ConeGeometry(0.4, 0.5);
+        if (!_scarecrowHatGeo) {
+            _scarecrowHatGeo = new THREE.ConeGeometry(0.4, 0.5);
+            _scarecrowHatGeo.userData.isSharedAsset = true;
+        }
         const hat = new THREE.Mesh(_scarecrowHatGeo, MATERIALS.scarecrowHat);
         hat.position.y = 2.75;
         group.add(hat);
@@ -537,6 +553,7 @@ export const ObjectGenerator = {
         if (!containerCache[color]) {
             containerCache[color] = MATERIALS.container.clone();
             if (colorOverride !== undefined) containerCache[color].color.setHex(colorOverride);
+            containerCache[color].userData.isSharedAsset = true;
         }
         const mat = containerCache[color];
 
@@ -564,6 +581,7 @@ export const ObjectGenerator = {
             if (!neonSignCache[backgroundColor]) {
                 neonSignCache[backgroundColor] = MATERIALS.blackMetal.clone();
                 neonSignCache[backgroundColor].color.setHex(backgroundColor);
+                neonSignCache[backgroundColor].userData.isSharedAsset = true;
             }
             const base = new THREE.Mesh(SHARED_GEO.box, neonSignCache[backgroundColor]);
             base.scale.set(text.length * 0.4 + 1, 0.8, 0.2);
@@ -689,6 +707,7 @@ export const ObjectGenerator = {
                     (clones as any).bumpMap.updateMatrix();
                     (clones as any).bumpMap.needsUpdate = true;
                 }
+                clones.userData.isSharedAsset = true;
                 concreteCache[cacheKey] = clones as any;
             }
             finalLowerMat = concreteCache[cacheKey];
@@ -730,6 +749,7 @@ export const ObjectGenerator = {
                     (clones as any).bumpMap.updateMatrix();
                     (clones as any).bumpMap.needsUpdate = true;
                 }
+                clones.userData.isSharedAsset = true;
                 concreteCache[cacheKey] = clones as any;
             }
             finalUpperMat = concreteCache[cacheKey];
@@ -876,9 +896,13 @@ export const ObjectGenerator = {
             _sharedNeonHeartGeo = new THREE.ShapeGeometry(heartShape);
             _sharedNeonHeartGeo.scale(0.10, -0.10, 0.10);
             _sharedNeonHeartGeo.translate(-0.2, 0.4, 0);
+            _sharedNeonHeartGeo.userData.isSharedAsset = true;
         }
 
-        if (!neonHeartCache[color]) neonHeartCache[color] = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide });
+        if (!neonHeartCache[color]) {
+            neonHeartCache[color] = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide });
+            neonHeartCache[color].userData.isSharedAsset = true;
+        }
 
         group.add(new THREE.Mesh(_sharedNeonHeartGeo, neonHeartCache[color]));
 
@@ -949,6 +973,7 @@ export const ObjectGenerator = {
             terminalMaterialCache[screenCacheKey] = new THREE.MeshBasicMaterial({
                 color: color
             });
+            terminalMaterialCache[screenCacheKey].userData.isSharedAsset = true;
         }
 
         const screen = new THREE.Mesh(SHARED_GEO.plane, terminalMaterialCache[screenCacheKey]);

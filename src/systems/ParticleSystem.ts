@@ -1,5 +1,5 @@
 import { System, SystemID } from './System';
-import { ParticlePool, ParticlePoolState } from '../core/pools/ParticlePool';
+import { ParticlePool, ParticlePoolState, clearParticles } from '../core/pools/ParticlePool';
 
 /**
  * Instanced Particle System (Phase 10)
@@ -76,5 +76,9 @@ export class ParticleSystem implements System {
                 pool.velZ[i] *= 0.7;
             }
         }
+    }
+
+    clear() {
+        clearParticles();
     }
 }

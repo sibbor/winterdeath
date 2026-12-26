@@ -79,6 +79,9 @@ const SHARED_GEO = {
     lilyFlower: new THREE.ConeGeometry(0.15, 0.2, 5),
     seaweed: new THREE.PlaneGeometry(0.3, 3.0, 2, 4).translate(0, 1.5, 0)
 };
+for (const geo of Object.values(SHARED_GEO)) {
+    geo.userData.isSharedAsset = true;
+}
 
 // --- HELPERS ---
 const safeMerge = (geos: THREE.BufferGeometry[]): THREE.BufferGeometry => {
@@ -677,11 +680,18 @@ export const VegetationGenerator = {
                 const key = `${name}_${i}`;
 
                 if (!prototypes[key]) {
-                    if (type === VEGETATION_TYPE.PINE) prototypes[key] = generatePinePrototype(i);
-                    else if (type === VEGETATION_TYPE.SPRUCE) prototypes[key] = generateSprucePrototype(i);
-                    else if (type === VEGETATION_TYPE.OAK) prototypes[key] = generateOakPrototype(i);
-                    else if (type === VEGETATION_TYPE.BIRCH) prototypes[key] = generateBirchPrototype(i);
-                    else if (type === VEGETATION_TYPE.DEAD_TREE) prototypes[key] = generateDeadTreePrototype(i);
+                    let p: TreePrototype | undefined;
+                    if (type === VEGETATION_TYPE.PINE) p = generatePinePrototype(i);
+                    else if (type === VEGETATION_TYPE.SPRUCE) p = generateSprucePrototype(i);
+                    else if (type === VEGETATION_TYPE.OAK) p = generateOakPrototype(i);
+                    else if (type === VEGETATION_TYPE.BIRCH) p = generateBirchPrototype(i);
+                    else if (type === VEGETATION_TYPE.DEAD_TREE) p = generateDeadTreePrototype(i);
+                    if (p) {
+                        p.trunkGeo.userData.isSharedAsset = true;
+                        if (p.leavesGeo) p.leavesGeo.userData.isSharedAsset = true;
+                        if (p.snowGeo) p.snowGeo.userData.isSharedAsset = true;
+                        prototypes[key] = p;
+                    }
                 }
             }
             if (yieldToMain) await yieldToMain();
@@ -705,11 +715,18 @@ export const VegetationGenerator = {
                 const key = `${name}_${i}`;
 
                 if (!prototypes[key]) {
-                    if (type === VEGETATION_TYPE.PINE) prototypes[key] = generatePinePrototype(i);
-                    else if (type === VEGETATION_TYPE.SPRUCE) prototypes[key] = generateSprucePrototype(i);
-                    else if (type === VEGETATION_TYPE.OAK) prototypes[key] = generateOakPrototype(i);
-                    else if (type === VEGETATION_TYPE.BIRCH) prototypes[key] = generateBirchPrototype(i);
-                    else if (type === VEGETATION_TYPE.DEAD_TREE) prototypes[key] = generateDeadTreePrototype(i);
+                    let p: TreePrototype | undefined;
+                    if (type === VEGETATION_TYPE.PINE) p = generatePinePrototype(i);
+                    else if (type === VEGETATION_TYPE.SPRUCE) p = generateSprucePrototype(i);
+                    else if (type === VEGETATION_TYPE.OAK) p = generateOakPrototype(i);
+                    else if (type === VEGETATION_TYPE.BIRCH) p = generateBirchPrototype(i);
+                    else if (type === VEGETATION_TYPE.DEAD_TREE) p = generateDeadTreePrototype(i);
+                    if (p) {
+                        p.trunkGeo.userData.isSharedAsset = true;
+                        if (p.leavesGeo) p.leavesGeo.userData.isSharedAsset = true;
+                        if (p.snowGeo) p.snowGeo.userData.isSharedAsset = true;
+                        prototypes[key] = p;
+                    }
                 }
             }
         }
@@ -947,7 +964,6 @@ export const VegetationGenerator = {
             trunkMesh.castShadow = !materialOverride;
             trunkMesh.receiveShadow = !materialOverride;
             trunkMesh.userData.windAffected = true;
-            trunkMesh.userData.isEngineStatic = true;
             GeneratorUtils.freeze(trunkMesh);
 
             let leavesMesh: THREE.InstancedMesh | undefined;
@@ -957,7 +973,6 @@ export const VegetationGenerator = {
                 leavesMesh.castShadow = !materialOverride;
                 leavesMesh.receiveShadow = !materialOverride;
                 leavesMesh.userData.windAffected = true;
-                leavesMesh.userData.isEngineStatic = true;
                 GeneratorUtils.freeze(leavesMesh);
 
                 if (!materialOverride) {
@@ -972,7 +987,6 @@ export const VegetationGenerator = {
                 // Underlying leavesMesh already casts the exact same canopy shadow — skip duplicate shadow draw!
                 snowMesh.castShadow = false;
                 snowMesh.userData.windAffected = true;
-                snowMesh.userData.isEngineStatic = true;
                 GeneratorUtils.freeze(snowMesh);
             }
 

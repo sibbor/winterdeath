@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { FXSystem } from './FXSystem';
-import { MATERIALS } from '../utils/assets';
+import { GEOMETRY, MATERIALS } from '../utils/assets';
 import { LogicalLight } from './LightSystem';
 import { FXParticleType, FXDecalType } from '../types/FXTypes';
 import { COLORS } from '../utils/ui/ColorUtils';
 import { ParticlePool } from '../core/pools/ParticlePool';
 import { WeaponID, ToolID, HoldableID } from '../entities/player/CombatTypes';
-import { COMBAT } from '../content/constants';
+import { COMBAT, MAX_ENTITIES } from '../content/constants';
 import { WEAPONS, WeaponStats, DEFAULT_MUZZLE } from '../content/weapons';
 import { BossRig } from '../utils/assets/models/BossModels';
 import { ProjectileSystem } from './ProjectileSystem';
@@ -27,8 +27,9 @@ const _colorScratch = new THREE.Color();
 // --- POOLS ---
 const LIGHTNING_POOL_SIZE = 64;
 const LIGHTNING_SEGMENTS = 6;
-const LIGHT_POOL_SIZE = 12;
+const LIGHT_POOL_SIZE = 16;
 const BEAM_CYL_POOL_SIZE = 8;
+const FIRE_POOL_MAX_INSTANCES = (MAX_ENTITIES.FIRE_ZONES || 32) * 2; // 2 layered glowing pools per active Molotov zone
 
 interface LightningNode {
     lineMain: THREE.Line;
@@ -56,8 +57,11 @@ interface WeaponLightNode extends LogicalLight {
 const _lightningPool: LightningNode[] = [];
 const _beamPool: PlasmaBeamNode[] = [];
 const _lightPool: WeaponLightNode[] = [];
+let _firePoolMesh: THREE.InstancedMesh | null = null;
+let _firePoolPrevCount = -1;
 let _poolsInitialized = false;
-let _lightsInjected = false;
+let _injectedLightsRef: LogicalLight[] | null = null;
+let _injectedLightIdx = -1;
 let _beamGeo: THREE.CylinderGeometry | null = null;
 let _beamCoreMat: THREE.MeshBasicMaterial | null = null;
 let _beamSheathMat: THREE.MeshBasicMaterial | null = null;
@@ -67,6 +71,12 @@ const _bEnd = new THREE.Vector3();
 const _bStartSpread = new THREE.Vector3();
 const _bChainStart = new THREE.Vector3();
 const _bChainEnd = new THREE.Vector3();
+const _fpMat = new THREE.Matrix4();
+const _fpPos = new THREE.Vector3();
+const _fpQuat = new THREE.Quaternion();
+const _fpScale = new THREE.Vector3();
+const _fpEuler = new THREE.Euler();
+const _fpColor = new THREE.Color();
 
 const initPools = (scene: THREE.Scene) => {
     if (_poolsInitialized) {
@@ -84,6 +94,8 @@ const initPools = (scene: THREE.Scene) => {
     for (let i = 0; i < LIGHTNING_POOL_SIZE; i++) {
         const geoMain = new THREE.BufferGeometry();
         const geoCore = new THREE.BufferGeometry();
+        geoMain.userData.isSharedAsset = true;
+        geoCore.userData.isSharedAsset = true;
         const posMain = new Float32Array((LIGHTNING_SEGMENTS + 1) * 3);
         const posCore = new Float32Array((LIGHTNING_SEGMENTS + 1) * 3);
 
@@ -97,6 +109,10 @@ const initPools = (scene: THREE.Scene) => {
         lineCore.frustumCulled = false;
         lineMain.visible = false;
         lineCore.visible = false;
+        lineMain.userData.isSharedAsset = true;
+        lineMain.userData.isEngineStatic = true;
+        lineCore.userData.isSharedAsset = true;
+        lineCore.userData.isEngineStatic = true;
 
         scene.add(lineMain);
         scene.add(lineCore);
@@ -106,6 +122,7 @@ const initPools = (scene: THREE.Scene) => {
     // Pooled 2-layer composite plasma beam cylinders (Frekvensen ELECTRIC_BEAM — 1:1 Gameplay & Model Viewer!)
     _beamGeo = new THREE.CylinderGeometry(1, 1, 1, 8, 1, true);
     _beamGeo.rotateX(Math.PI * 0.5);
+    _beamGeo.userData.isSharedAsset = true;
     _beamCoreMat = new THREE.MeshBasicMaterial({
         color: 0xffffff,
         transparent: true,
@@ -113,6 +130,7 @@ const initPools = (scene: THREE.Scene) => {
         blending: THREE.AdditiveBlending,
         depthWrite: false
     });
+    _beamCoreMat.userData.isSharedAsset = true;
     _beamSheathMat = new THREE.MeshBasicMaterial({
         color: 0x33ddff,
         transparent: true,
@@ -120,6 +138,7 @@ const initPools = (scene: THREE.Scene) => {
         blending: THREE.AdditiveBlending,
         depthWrite: false
     });
+    _beamSheathMat.userData.isSharedAsset = true;
     for (let i = 0; i < BEAM_CYL_POOL_SIZE; i++) {
         const core = new THREE.Mesh(_beamGeo, _beamCoreMat);
         const sheath = new THREE.Mesh(_beamGeo, _beamSheathMat);
@@ -127,10 +146,28 @@ const initPools = (scene: THREE.Scene) => {
         sheath.frustumCulled = false;
         core.visible = false;
         sheath.visible = false;
+        core.userData.isSharedAsset = true;
+        core.userData.isEngineStatic = true;
+        sheath.userData.isSharedAsset = true;
+        sheath.userData.isEngineStatic = true;
         scene.add(core);
         scene.add(sheath);
         _beamPool.push({ core, sheath, life: 0, maxLife: 0.1, active: false });
     }
+
+    // Pooled highest-priority glowing ground Molotov fire pools (reuses pre-compiled GEOMETRY.plane + MATERIALS.fire!)
+    _firePoolMesh = new THREE.InstancedMesh(GEOMETRY.plane, MATERIALS.fire, FIRE_POOL_MAX_INSTANCES);
+    _firePoolMesh.frustumCulled = false;
+    _firePoolMesh.castShadow = false;
+    _firePoolMesh.receiveShadow = false;
+    _firePoolMesh.renderOrder = 80;
+    _firePoolMesh.count = 0;
+    _firePoolMesh.visible = false;
+    _firePoolMesh.userData.isSharedAsset = true;
+    _firePoolMesh.userData.isEngineStatic = true;
+    _firePoolMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(FIRE_POOL_MAX_INSTANCES * 3), 3);
+    _firePoolMesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    scene.add(_firePoolMesh);
 
     for (let i = 0; i < LIGHT_POOL_SIZE; i++) {
         _lightPool.push({
@@ -169,6 +206,9 @@ export const WeaponFX = {
             if (bn.core.parent !== scene) scene.add(bn.core);
             if (bn.sheath.parent !== scene) scene.add(bn.sheath);
         }
+        if (_firePoolMesh && _firePoolMesh.parent !== scene) {
+            scene.add(_firePoolMesh);
+        }
     },
 
     clear: () => {
@@ -194,17 +234,114 @@ export const WeaponFX = {
             ln.intensity = 0;
             ln.position.set(0, -1000, 0);
         }
+        if (_firePoolMesh) {
+            _firePoolMesh.count = 0;
+            _firePoolMesh.visible = false;
+            _firePoolPrevCount = 0;
+        }
+        _injectedLightsRef = null;
+        _injectedLightIdx = -1;
+    },
+
+    /**
+     * Syncs the highest-priority glowing molten-fuel ground pool InstancedMesh for ALL active Molotov FireZones.
+     * Guarantees 100% visibility on the ground even when 5+ Molotovs are thrown rapidly in a row!
+     */
+    syncFireZonePools: (scene: THREE.Scene, fireZones: { x: number; y: number; z: number; radius: number; life: number }[], count: number, renderTime: number) => {
+        if (count <= 0) {
+            if (_firePoolMesh && _firePoolPrevCount !== 0) {
+                _firePoolMesh.count = 0;
+                _firePoolMesh.visible = false;
+                _firePoolPrevCount = 0;
+            }
+            return;
+        }
+
+        initPools(scene);
+        if (!_firePoolMesh) return;
+        if (_firePoolMesh.parent !== scene) scene.add(_firePoolMesh);
+
+        const tSec = renderTime * 0.001;
+        let instIdx = 0;
+        const maxZones = Math.min(count, FIRE_POOL_MAX_INSTANCES >> 1);
+
+        for (let i = 0; i < maxZones; i++) {
+            const fz = fireZones[i];
+            if (!fz || fz.life <= 0) continue;
+
+            const fade = fz.life < 1.2 ? Math.max(0.05, fz.life / 1.2) : 1.0;
+            const pulseA = 0.90 + 0.14 * Math.sin(tSec * 9.5 + i * 2.13);
+            const pulseB = 0.85 + 0.18 * Math.cos(tSec * 14.0 + i * 3.71);
+            const baseY = (fz.y || 0) + 0.14;
+
+            // Layer 1: Wide glowing orange-red burning fuel puddle covering the exact AoE radius
+            const outerScale = fz.radius * 2.15 * (0.96 + 0.05 * Math.sin(tSec * 7.2 + i));
+            _fpPos.set(fz.x, baseY, fz.z);
+            _fpEuler.set(-Math.PI * 0.5, 0, tSec * 0.35 + i * 1.1);
+            _fpQuat.setFromEuler(_fpEuler);
+            _fpScale.set(outerScale, outerScale, 1.0);
+            _fpMat.compose(_fpPos, _fpQuat, _fpScale);
+            _firePoolMesh.setMatrixAt(instIdx, _fpMat);
+            _fpColor.setRGB(1.0 * fade * pulseA, 0.44 * fade * pulseA, 0.06 * fade * pulseA);
+            _firePoolMesh.setColorAt(instIdx, _fpColor);
+            instIdx++;
+
+            // Layer 2: Hot golden-white inner burning core
+            const innerScale = fz.radius * 1.15 * (0.94 + 0.08 * Math.cos(tSec * 11.5 + i * 1.7));
+            _fpPos.set(fz.x, baseY + 0.03, fz.z);
+            _fpEuler.set(-Math.PI * 0.5, 0, -tSec * 0.55 + i * 2.3);
+            _fpQuat.setFromEuler(_fpEuler);
+            _fpScale.set(innerScale, innerScale, 1.0);
+            _fpMat.compose(_fpPos, _fpQuat, _fpScale);
+            _firePoolMesh.setMatrixAt(instIdx, _fpMat);
+            _fpColor.setRGB(1.0 * fade * pulseB, 0.72 * fade * pulseB, 0.18 * fade * pulseB);
+            _firePoolMesh.setColorAt(instIdx, _fpColor);
+            instIdx++;
+        }
+
+        if (instIdx > 0) {
+            _firePoolMesh.visible = true;
+            _firePoolMesh.count = instIdx;
+            _firePoolMesh.instanceMatrix.clearUpdateRanges();
+            _firePoolMesh.instanceMatrix.addUpdateRange(0, instIdx * 16);
+            _firePoolMesh.instanceMatrix.needsUpdate = true;
+            if (_firePoolMesh.instanceColor) {
+                _firePoolMesh.instanceColor.clearUpdateRanges();
+                _firePoolMesh.instanceColor.addUpdateRange(0, instIdx * 3);
+                _firePoolMesh.instanceColor.needsUpdate = true;
+            }
+        } else {
+            _firePoolMesh.count = 0;
+            _firePoolMesh.visible = false;
+        }
+        _firePoolPrevCount = instIdx;
     },
 
     updateFX: (ctx: any, delta: number) => {
         if (!_poolsInitialized) return;
 
-        if (!_lightsInjected && ctx) {
+        if (ctx) {
             const state = ctx.state || ctx.session?.state || ctx;
             if (state && state.world) {
                 if (!state.world.lights) state.world.lights = [];
-                state.world.lights.push(..._lightPool);
-                _lightsInjected = true;
+                const lights = state.world.lights;
+                // O(1) verification: automatically re-inject _lightPool whenever sector resets/clears state.world.lights,
+                // without duplicating if _lightPool is already inside lights (e.g. after respawnPlayer)!
+                if (
+                    _injectedLightsRef !== lights ||
+                    _injectedLightIdx < 0 ||
+                    _injectedLightIdx >= lights.length ||
+                    lights[_injectedLightIdx] !== _lightPool[0]
+                ) {
+                    const existingIdx = lights.indexOf(_lightPool[0]);
+                    if (existingIdx !== -1) {
+                        _injectedLightIdx = existingIdx;
+                    } else {
+                        _injectedLightIdx = lights.length;
+                        lights.push(..._lightPool);
+                    }
+                    _injectedLightsRef = lights;
+                }
             }
         }
 
@@ -256,33 +393,50 @@ export const WeaponFX = {
     spawnDynamicLight: (scene: THREE.Scene, pos: THREE.Vector3, color: number, intensity: number, distance: number, life: number, type: WeaponLightType = WeaponLightType.ELECTRIC) => {
         initPools(scene);
 
-        // Light Recycling: Prevent pool starvation by moving the existing active light
+        // Distance-aware Light Recycling: only merge with an existing same-type light within 3.5m
+        // so 5+ separate Molotov fire pools EACH keep their own glowing ground light!
         for (let i = 0; i < LIGHT_POOL_SIZE; i++) {
             const node = _lightPool[i];
             if (node.active && node.type === type) {
-                node.position.lerp(pos, 0.5);
-                node.life = life;
-                node.initialIntensity = intensity;
-                node.color = color;
-                node.distance = distance;
-                return;
+                const dx = node.position.x - pos.x;
+                const dz = node.position.z - pos.z;
+                if (dx * dx + dz * dz < 12.25) {
+                    node.position.lerp(pos, 0.35);
+                    node.life = Math.max(node.life, life);
+                    node.maxLife = Math.max(node.maxLife, life);
+                    node.initialIntensity = Math.max(node.initialIntensity, intensity);
+                    node.color = color;
+                    node.distance = Math.max(node.distance, distance);
+                    return;
+                }
             }
         }
 
+        // Allocate a free slot, or recycle the oldest (lowest remaining life) slot so new Molotovs NEVER starve!
+        let bestSlot = -1;
+        let minLife = Infinity;
         for (let i = 0; i < LIGHT_POOL_SIZE; i++) {
             const node = _lightPool[i];
             if (!node.active || node.life < 0.02) {
-                node.color = color;
-                node.distance = distance;
-                node.position.copy(pos);
-                node.intensity = intensity;
-                node.type = type;
-                node.initialIntensity = intensity;
-                node.life = life;
-                node.maxLife = life;
-                node.active = true;
+                bestSlot = i;
                 break;
             }
+            if (node.life < minLife) {
+                minLife = node.life;
+                bestSlot = i;
+            }
+        }
+        if (bestSlot !== -1) {
+            const node = _lightPool[bestSlot];
+            node.color = color;
+            node.distance = distance;
+            node.position.copy(pos);
+            node.intensity = intensity;
+            node.type = type;
+            node.initialIntensity = intensity;
+            node.life = life;
+            node.maxLife = life;
+            node.active = true;
         }
     },
 
@@ -323,6 +477,24 @@ export const WeaponFX = {
             _v1.copy(start).addScaledVector(direction, range * 0.5);
             _v1.y += 0.5;
             WeaponFX.spawnDynamicLight(scene, _v1, COLORS.FIRE_ORANGE.num, 6.0 + Math.random() * 4.0, range * 1.5, 0.15, WeaponLightType.FIRE);
+        }
+    },
+
+    // Water conductivity burst: 3-4 crackling electric arcs radiating around an electrified target in water!
+    drawWaterArcBurst: (scene: THREE.Scene, targetPos: THREE.Vector3, radius: number = 2.2, surfaceY: number = 0.35) => {
+        initPools(scene);
+        const arcCount = 3;
+        const baseY = Math.max(surfaceY + 0.15, targetPos.y * 0.45);
+        for (let a = 0; a < arcCount; a++) {
+            const angle = (a / arcCount) * Math.PI * 2 + Math.random() * 1.4;
+            const reach = radius * (0.65 + Math.random() * 0.55);
+            _bChainStart.set(targetPos.x, baseY + Math.random() * 0.5, targetPos.z);
+            _bChainEnd.set(
+                targetPos.x + Math.cos(angle) * reach,
+                surfaceY + 0.12 + Math.random() * 0.25,
+                targetPos.z + Math.sin(angle) * reach
+            );
+            WeaponFX.drawArcLightning(scene, _bChainStart, _bChainEnd, false);
         }
     },
 
@@ -474,20 +646,32 @@ export const WeaponFX = {
             ctx.spawnParticle(pos.x, pos.y, pos.z, FXParticleType.SPLASH, 12);
             return;
         }
-        ctx.spawnParticle(pos.x, pos.y + 0.5, pos.z, FXParticleType.GLASS, 15);
-        ctx.spawnParticle(pos.x, pos.y + 0.5, pos.z, FXParticleType.FLASH, 1, undefined, _v2.set(0, 0, 0), COLORS.FIRE_ORANGE.num, 1.0, 0.15);
-        ctx.spawnParticle(pos.x, pos.y + 0.5, pos.z, FXParticleType.LARGE_FIRE, 8, undefined, undefined, undefined, 1.8);
-        ctx.spawnParticle(pos.x, pos.y + 1.0, pos.z, FXParticleType.BLACK_SMOKE, 6, undefined, undefined, undefined, 2.0);
+        const baseY = pos.y;
+        ctx.spawnParticle(pos.x, baseY + 0.5, pos.z, FXParticleType.GLASS, 15);
+        ctx.spawnParticle(pos.x, baseY + 0.5, pos.z, FXParticleType.FLASH, 1, undefined, _v2.set(0, 0, 0), COLORS.FIRE_ORANGE.num, 1.3, 0.22);
+        ctx.spawnParticle(pos.x, baseY + 0.45, pos.z, FXParticleType.LARGE_FIRE, 10, undefined, undefined, undefined, 1.85);
+        ctx.spawnParticle(pos.x, baseY + 1.0, pos.z, FXParticleType.BLACK_SMOKE, 6, undefined, undefined, undefined, 2.0);
+
+        // Instant blazing fire ring on frame 0 so Molotov ground fire is unmistakably visible immediately!
+        for (let i = 0; i < 16; i++) {
+            const angle = (i / 16) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+            const dist = (0.2 + Math.random() * 0.72) * radius;
+            const fx = pos.x + Math.cos(angle) * dist;
+            const fz = pos.z + Math.sin(angle) * dist;
+            const core = 1.0 - (dist / radius);
+            ctx.spawnParticle(fx, baseY + 0.25 + core * 0.4, fz, FXParticleType.FIRE, 1, undefined, undefined, undefined, 1.05 + core * 1.15);
+        }
 
         // Intensity Buff (3.0 -> 15.0)
-        WeaponFX.spawnDynamicLight(ctx.scene, pos, COLORS.FIRE_RED.num, 15.0, radius * 5, 0.4, WeaponLightType.FIRE);
+        WeaponFX.spawnDynamicLight(ctx.scene, pos, COLORS.FIRE_RED.num, 15.0, radius * 5, 0.45, WeaponLightType.FIRE);
         ctx.spawnDecal(pos.x, pos.z, radius * 2.0, MATERIALS.scorchDecal, FXDecalType.SCORCH);
     },
 
     updateFireZoneVisuals: (pos: THREE.Vector3, radius: number, delta: number, ctx: any) => {
-        // Camp-style volumetric fire pool for Molotov cocktails (flames + soft smoke + embers)
-        const fireDensity = 3.2;
-        const targetFlameCount = Math.min(14, (radius * radius * fireDensity) * delta);
+        // High-priority Camp-style volumetric fire pool for Molotov cocktails (relative to pos.y so slopes/overpasses work!)
+        const baseY = pos.y;
+        const fireDensity = 4.2;
+        const targetFlameCount = Math.min(18, (radius * radius * fireDensity) * delta);
         let flameCount = Math.floor(targetFlameCount);
         if (Math.random() < (targetFlameCount - flameCount)) flameCount++;
 
@@ -498,8 +682,8 @@ export const WeaponFX = {
             const fzZ = pos.z + r * Math.sin(theta);
             const norm = r / radius;
             const core = (1.0 - norm) * (1.0 - norm);
-            const scale = 0.75 + (core * 1.35);
-            const y = 0.25 + (core * 0.45);
+            const scale = 0.85 + (core * 1.45);
+            const y = baseY + 0.28 + (core * 0.45);
             ctx.spawnParticle(fx, y, fzZ, FXParticleType.FIRE, 1, undefined, undefined, undefined, scale);
         }
 
@@ -507,20 +691,19 @@ export const WeaponFX = {
         if (Math.random() < Math.min(0.6, delta * 9.0)) {
             const r = Math.random() * radius * 0.65;
             const theta = Math.random() * Math.PI * 2;
-            ctx.spawnParticle(pos.x + r * Math.cos(theta), 1.2, pos.z + r * Math.sin(theta), FXParticleType.SMOKE, 1, undefined, undefined, undefined, 1.2 + Math.random() * 0.6);
+            ctx.spawnParticle(pos.x + r * Math.cos(theta), baseY + 1.2, pos.z + r * Math.sin(theta), FXParticleType.SMOKE, 1, undefined, undefined, undefined, 1.2 + Math.random() * 0.6);
         }
 
         // Rising glowing embers
         if (Math.random() < Math.min(0.8, delta * 18.0)) {
             const r = Math.random() * radius * 0.85;
             const theta = Math.random() * Math.PI * 2;
-            ctx.spawnParticle(pos.x + r * Math.cos(theta), 0.7, pos.z + r * Math.sin(theta), FXParticleType.SPARK, 1, undefined, undefined, undefined, 0.8);
+            ctx.spawnParticle(pos.x + r * Math.cos(theta), baseY + 0.7, pos.z + r * Math.sin(theta), FXParticleType.SPARK, 1, undefined, undefined, undefined, 0.8);
         }
 
-        if (Math.random() < 0.12) {
-            _v1.copy(pos);
-            _v1.y += 1.2;
-            WeaponFX.spawnDynamicLight(ctx.scene, _v1, COLORS.FIRE_ORANGE.num, 6.0 + Math.random() * 4.0, radius * 4.0, 0.18, WeaponLightType.FIRE);
+        if (Math.random() < 0.14) {
+            _v1.set(pos.x, baseY + 1.2, pos.z);
+            WeaponFX.spawnDynamicLight(ctx.scene, _v1, COLORS.FIRE_ORANGE.num, 7.0 + Math.random() * 4.0, radius * 4.0, 0.22, WeaponLightType.FIRE);
         }
     },
 

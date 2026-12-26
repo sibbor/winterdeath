@@ -424,11 +424,6 @@ const jordanRescueEvent: SectorEvent = {
                             streamer.updateObstacle(sectorState.doorObstacleFrame);
                         }
                     }
-
-                    // --- OPTIMIZATION: SEQUENTIAL CALLS AVOIDING ARRAY ALLOCATIONS ---
-                    if (ctx.onAction) {
-                        ctx.onAction({ type: TriggerActionType.SPAWN_BOSS, payload: { pos: LOCATIONS.SPAWN.BOSS } });
-                    }
                 }
             }
             else if (jcState === 7) {

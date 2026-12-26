@@ -148,6 +148,9 @@ export const CONST_GEO = {
     spark: new THREE.BoxGeometry(0.05, 0.05, 0.05),
     smoke: new THREE.PlaneGeometry(1, 1) // Using plane for soft sprite behavior
 };
+CONST_GEO.flame.userData.isSharedAsset = true;
+CONST_GEO.spark.userData.isSharedAsset = true;
+CONST_GEO.smoke.userData.isSharedAsset = true;
 
 
 
@@ -268,12 +271,18 @@ const setupCampfire = (scene: THREE.Scene, textures: Textures, isWarmup = false)
 
     // 1. Cache Geometries and Materials (Zero-GC)
     if (!CAMP_ENV_CACHE.fire) {
+        const ashGeo = new THREE.CircleGeometry(1.8, 16);
+        const stoneGeo = new THREE.DodecahedronGeometry(0.4);
+        const logGeo = new THREE.CylinderGeometry(0.15, 0.15, 2.2);
+        ashGeo.userData.isSharedAsset = true;
+        stoneGeo.userData.isSharedAsset = true;
+        logGeo.userData.isSharedAsset = true;
         CAMP_ENV_CACHE.fire = {
-            ashGeo: new THREE.CircleGeometry(1.8, 16),
+            ashGeo,
             ashMat: MATERIALS.camp_ash,
-            stoneGeo: new THREE.DodecahedronGeometry(0.4),
+            stoneGeo,
             stoneMat: MATERIALS.camp_stone,
-            logGeo: new THREE.CylinderGeometry(0.15, 0.15, 2.2),
+            logGeo,
             logMat: MATERIALS.camp_log
         };
     }
@@ -599,7 +608,6 @@ export const CampWorld = {
         const flameCount = 40;
         const flames = new THREE.InstancedMesh(CONST_GEO.flame, MATERIALS.camp_flame, flameCount);
         flames.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        flames.userData.isEngineStatic = true;
         for (let i = 0; i < flameCount; i++) flames.setMatrixAt(i, zeroMatrix);
         scene.add(flames);
         const flameData = new Float32Array(flameCount * FLAME_VARS);
@@ -607,18 +615,17 @@ export const CampWorld = {
         const sparkleCount = 60;
         const sparkles = new THREE.InstancedMesh(CONST_GEO.spark, MATERIALS.camp_spark, sparkleCount);
         sparkles.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        sparkles.userData.isEngineStatic = true;
         for (let i = 0; i < sparkleCount; i++) sparkles.setMatrixAt(i, zeroMatrix);
         scene.add(sparkles);
         const sparkleData = new Float32Array(sparkleCount * SPARKLE_VARS);
 
         const smokeCount = 30;
-        const smokes = new THREE.InstancedMesh(CONST_GEO.smoke, MATERIALS.camp_smoke, smokeCount);
+        const smokeGeo = CONST_GEO.smoke.clone();
+        const smokes = new THREE.InstancedMesh(smokeGeo, MATERIALS.camp_smoke, smokeCount);
         smokes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        smokes.userData.isEngineStatic = true;
         for (let i = 0; i < smokeCount; i++) smokes.setMatrixAt(i, zeroMatrix);
 
-        // Setup custom alpha attribute for smoke
+        // Setup custom alpha attribute on cloned per-visit smoke geometry so CONST_GEO.smoke stays clean
         const smokeAlphas = new Float32Array(smokeCount);
         smokes.geometry.setAttribute('instanceAlpha', new THREE.InstancedBufferAttribute(smokeAlphas, 1));
 

@@ -101,6 +101,7 @@ function getGroundCrackMaterial(): THREE.MeshBasicMaterial | null {
         polygonOffsetUnits: -3
     });
     mat.userData.instantScale = true;
+    mat.userData.isSharedAsset = true;
     _groundCrackMat = mat;
     return mat;
 }
@@ -122,9 +123,11 @@ function spawnWorldIcicleRing(scene: THREE.Scene, cx: number, cy: number, cz: nu
     if (!_icicleGeo) {
         _icicleGeo = new THREE.ConeGeometry(0.28, 1.0, 5);
         _icicleGeo.translate(0, 0.5, 0);
+        _icicleGeo.userData.isSharedAsset = true;
     }
     if (!_icicleMat) {
         _icicleMat = createIceMaterial();
+        _icicleMat.userData.isSharedAsset = true;
     }
     for (let i = 0; i < count; i++) {
         if (_worldIcicles.length >= MAX_WORLD_ICICLES) {
@@ -257,7 +260,7 @@ export const EnemyAttackHandler = {
                 spawnDecal(x, z, radius * 1.05, crackMat, FXDecalType.BLOOD);
             } else if (scene) {
                 const session = WinterEngine.getInstance().onUpdateContext;
-                const decals = session?.state?.fx?.decals;
+                const decals = session?.state?.world?.bloodDecals;
                 if (decals) {
                     FXSystem.spawnDecal(scene, decals, x, z, radius * 1.05, crackMat, FXDecalType.BLOOD);
                 }
@@ -484,6 +487,7 @@ export const EnemyAttackHandler = {
                         if (other === e || other.hp <= 0) continue;
 
                         _v1.subVectors(other.mesh.position, pos);
+                        _v1.y = 0;
                         const dSq = _v1.lengthSq();
                         const totalRad = radius + (other.originalScale * 0.5);
 
@@ -560,7 +564,8 @@ export const EnemyAttackHandler = {
         const dx = playerPos.x - pos.x;
         const dy = playerPos.y - pos.y;
         const dz = playerPos.z - pos.z;
-        const currentDistSq = dx * dx + dy * dy + dz * dz;
+        // Top-down 2D horizontal distance so tall bosses (y = 3.0-3.5m) don't lose attack radius!
+        const currentDistSq = dx * dx + dz * dz;
 
         const r = att.range || 10.0;
         const rangeSq = r * r;

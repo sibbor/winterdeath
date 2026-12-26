@@ -243,9 +243,9 @@ export class GameSessionLogic {
         // --- TRACK PERSISTENT GAME TIME (Zero-GC) ---
         if (!this.state.world.isPlayground) {
             this.state.player.statsBuffer[StatID.TOTAL_GAME_TIME] += delta;
+            this.state.sessionStats.timePlayed += delta;
+            this.state.sessionStats.timeElapsed = this.state.sessionStats.timePlayed;
         }
-        this.state.sessionStats.timePlayed += delta;
-        this.state.sessionStats.timeElapsed = this.state.sessionStats.timePlayed;
     }
 
     makeNoise(pos: THREE.Vector3, type: NoiseType = NoiseType.OTHER, radius?: number) {

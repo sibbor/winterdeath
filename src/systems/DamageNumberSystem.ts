@@ -101,7 +101,7 @@ export class DamageNumberSystem implements System {
             depthTest: true
         });
 
-        mat.userData = { isSharedAsset: true };
+        // Remove isSharedAsset on per-instance SpriteMaterials so clear() frees them cleanly
         const mesh = new THREE.Sprite(mat);
 
         mesh.scale.set(3.0, 0.75, 2.0);
@@ -228,5 +228,26 @@ export class DamageNumberSystem implements System {
                 t.mesh.scale.y = Math.max(0.75, t.mesh.scale.y - 1.0 * safeDelta);
             }
         }
+    }
+
+    /** Hides all active floating damage numbers without disposing the pool (for respawnPlayer). */
+    public reset() {
+        for (let i = 0; i < this.pool.length; i++) {
+            const t = this.pool[i];
+            t.active = false;
+            t.life = 0;
+            t.mesh.visible = false;
+        }
+    }
+
+    /** Disposes per-session CanvasTextures & SpriteMaterials cleanly on sector exit/restart. */
+    public clear() {
+        for (let i = 0; i < this.pool.length; i++) {
+            const t = this.pool[i];
+            if (t.mesh.parent) t.mesh.parent.remove(t.mesh);
+            t.texture.dispose();
+            t.mesh.material.dispose();
+        }
+        this.pool.length = 0;
     }
 }

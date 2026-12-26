@@ -106,6 +106,12 @@ export const NavigationSystem = {
         streamer.resetQueryPools();
     },
 
+    /** Invalidates cached FlowField player cell & throttle timer (e.g. on player respawn). */
+    reset: () => {
+        lastPlayerIndex = -1;
+        lastUpdateSimTime = 0;
+    },
+
     /**
      * Re-calculates the FlowField Wavefront centered on the player.
      * Early-outs if player remains in the same 2m cell; caps BFS at MAX_BFS_STEPS (96m).

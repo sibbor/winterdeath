@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CareerStats, StatID, StatWeaponIndex, StatPerkIndex, StatEnemyIndex, PlayerNodes } from '../../types/CareerStats';
 import { SessionStats } from '../../types/SessionStats';
 import { SectorState, GameState } from '../../types/StateTypes';
-import { MAX_SECTOR_EVENTS } from './SectorTypes';
+import { MAX_SECTOR_EVENTS, SectorID } from './SectorTypes';
 import { PlayerDeathState, DamageID, DamageType, WeaponID, HoldableID } from '../../entities/player/CombatTypes';
 import { StatusEffectID } from '../../types/StatusEffects';
 import { MAX_ENTITIES } from '../../content/constants';
@@ -11,7 +11,7 @@ import { Enemy } from '../../entities/enemies/EnemyManager';
 import { ScrapItem } from '../../systems/LootSystem';
 import { ParticleState } from '../../types/FXTypes';
 import { InteractionType, InteractionSubType, InteractionPromptId } from '../../systems/ui/UIEventBridge';
-import { VehicleState, VehicleNodes, VehicleID, VehicleEngineState } from '../../entities/vehicles/VehicleTypes';
+import { VehicleState, VehicleNodes, VehicleID, VehicleEngineState, VehicleWaterState } from '../../entities/vehicles/VehicleTypes';
 import { LogicalLight } from '../../systems/LightSystem';
 
 export interface PreallocatedaimDirection {
@@ -88,6 +88,7 @@ export interface PreallocatedPlayerState {
 
 export interface FireZone {
     x: number;
+    y: number;
     z: number;
     radius: number;
     life: number;
@@ -397,7 +398,7 @@ export function allocateGameSessionState(): GameSessionState {
 
             particles: [],
             projectiles: [],
-            fireZones: Array.from({ length: MAX_ENTITIES?.FIRE_ZONES || 16 }, () => ({ x: 0, z: 0, radius: 0, life: 0, damage: 0, sourceId: 0, nextTick: 0 })),
+            fireZones: Array.from({ length: MAX_ENTITIES?.FIRE_ZONES || 32 }, () => ({ x: 0, y: 0, z: 0, radius: 0, life: 0, damage: 0, sourceId: 0, nextTick: 0 })),
             fireZoneCount: 0,
 
             perkTimesGained: new Float64Array(StatPerkIndex.COUNT),
@@ -508,6 +509,12 @@ export function allocateGameSessionState(): GameSessionState {
             engineVoiceIdx: -1,
             skidVoiceIdx: -1,
             engineStartTime: 0,
+            waterState: VehicleWaterState.DRY,
+            waterDestroyed: false,
+            sinkPitch: 0,
+            lightShortTimer: 0,
+            bubbleTimer: 0,
+            submergedBubbleRemaining: 0,
             prevPos: new THREE.Vector3(0, -1000, 0)
         },
 
@@ -676,7 +683,7 @@ export function resetGameSessionState(state: GameSessionState, props: any): void
     }
     state.world.obstacles.length = 0;
     state.world.mapItems.length = 0;
-    state.world.isPlayground = props.gameState.currentSector === 4; // playground indicator
+    state.world.isPlayground = props.gameState.currentSector === SectorID.PLAYGROUND;
     state.world.clueActive = false;
     state.world.busUnlocked = false;
     state.world.familyFound = false;

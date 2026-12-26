@@ -90,7 +90,13 @@ const initTypedArrays = () => {
     INSTANCED_FLAGS[FXParticleType.DEBRIS] = 1;
     INSTANCED_FLAGS[FXParticleType.GLASS] = 1;
 
-    // --- ESSENTIAL FLAGS ---
+    // --- ESSENTIAL FLAGS (Highest priority: bypass ambientQueue cap & spatial dedup!) ---
+    ESSENTIAL_FLAGS[FXParticleType.FIRE] = 1;
+    ESSENTIAL_FLAGS[FXParticleType.FLAME] = 1;
+    ESSENTIAL_FLAGS[FXParticleType.LARGE_FIRE] = 1;
+    ESSENTIAL_FLAGS[FXParticleType.ENEMY_EFFECT_FLAME] = 1;
+    ESSENTIAL_FLAGS[FXParticleType.ENEMY_EFFECT_SPARK] = 1;
+    ESSENTIAL_FLAGS[FXParticleType.SNOW_PUFF] = 1;
     ESSENTIAL_FLAGS[FXParticleType.FLASH] = 1;
     ESSENTIAL_FLAGS[FXParticleType.ELECTRIC_FLASH] = 1;
     ESSENTIAL_FLAGS[FXParticleType.SPARK] = 1;
@@ -256,11 +262,20 @@ export const FXSystem = {
                 const d = decalList[i];
                 if (d) {
                     if (d.parent) d.parent.remove(d);
+                    d.userData._chunkKey = undefined;
+                    d.userData._registryIdx = undefined;
                     FXSystem.recycleMesh(d as THREE.Mesh<THREE.BufferGeometry, THREE.Material>);
                 }
             }
             decalList.length = 0;
         }
+        // Clear spatial decal registry so chunk hibernation never hides newly spawned decals in the next sector!
+        for (const arr of FXSystem._decalRegistry.values()) {
+            arr.length = 0;
+            FXSystem._registryArrayPool.push(arr);
+        }
+        FXSystem._decalRegistry.clear();
+        FXSystem._decalPoolIdx = 0;
 
         // Drain queues back to pools
         while (FXSystem._essentialQueueCount > 0) {
@@ -289,6 +304,13 @@ export const FXSystem = {
         _goreBufferHead = 0;
         _goreBufferCount = 0;
 
+        for (const arr of FXSystem._decalRegistry.values()) {
+            arr.length = 0;
+            FXSystem._registryArrayPool.push(arr);
+        }
+        FXSystem._decalRegistry.clear();
+        FXSystem._decalPoolIdx = 0;
+
         const iKeys = FXSystem._activeInstancedKeys;
         for (let k = 0; k < iKeys.length; k++) {
             const t = iKeys[k];
@@ -303,24 +325,47 @@ export const FXSystem = {
     },
 
     reset: () => {
+        // Drain queues back to pools so sector restarts/transitions NEVER leak REQUEST_POOL / DECAL_REQUEST_POOL!
+        while (FXSystem._essentialQueueCount > 0) {
+            const req = FXSystem.essentialQueue[FXSystem._essentialQueueHead];
+            FXSystem.essentialQueue[FXSystem._essentialQueueHead] = null;
+            FXSystem._essentialQueueHead = (FXSystem._essentialQueueHead + 1) % MAX_PARTICLE_REQUESTS;
+            FXSystem._essentialQueueCount--;
+            if (req) REQUEST_POOL.push(req);
+        }
         FXSystem._essentialQueueHead = 0;
         FXSystem._essentialQueueTail = 0;
-        FXSystem._essentialQueueCount = 0;
-        FXSystem.essentialQueue.fill(null);
 
+        while (FXSystem._ambientQueueCount > 0) {
+            const req = FXSystem.ambientQueue[FXSystem._ambientQueueHead];
+            FXSystem.ambientQueue[FXSystem._ambientQueueHead] = null;
+            FXSystem._ambientQueueHead = (FXSystem._ambientQueueHead + 1) % MAX_PARTICLE_REQUESTS;
+            FXSystem._ambientQueueCount--;
+            if (req) REQUEST_POOL.push(req);
+        }
         FXSystem._ambientQueueHead = 0;
         FXSystem._ambientQueueTail = 0;
-        FXSystem._ambientQueueCount = 0;
-        FXSystem.ambientQueue.fill(null);
 
+        while (FXSystem._decalQueueCount > 0) {
+            const req = FXSystem.decalQueue[FXSystem._decalQueueHead];
+            FXSystem.decalQueue[FXSystem._decalQueueHead] = null;
+            FXSystem._decalQueueHead = (FXSystem._decalQueueHead + 1) % MAX_DECALS;
+            FXSystem._decalQueueCount--;
+            if (req) DECAL_REQUEST_POOL.push(req);
+        }
         FXSystem._decalQueueHead = 0;
         FXSystem._decalQueueTail = 0;
-        FXSystem._decalQueueCount = 0;
-        FXSystem.decalQueue.fill(null);
 
         _goreStatesBuffer.fill(null);
         _goreBufferHead = 0;
         _goreBufferCount = 0;
+
+        for (const arr of FXSystem._decalRegistry.values()) {
+            arr.length = 0;
+            FXSystem._registryArrayPool.push(arr);
+        }
+        FXSystem._decalRegistry.clear();
+        FXSystem._decalPoolIdx = 0;
 
         // Initialize pool if empty
         if (FXSystem._registryArrayPool.length === 0) {
@@ -465,7 +510,12 @@ export const FXSystem = {
         d.userData._registryIdx = registryArr.length;
         registryArr.push(d);
 
-        d.position.set(req.x, 0.2 + Math.random() * 0.05, req.z);
+        const eng = WinterEngine.getInstance();
+        const groundSys = eng?.systems.ground;
+        const groundY = (groundSys && eng?.onUpdateContext)
+            ? groundSys.getGroundHeight(req.x, req.z, eng.onUpdateContext, 0)
+            : 0;
+        d.position.set(req.x, groundY + 0.16 + Math.random() * 0.04, req.z);
         d.rotation.set(-Math.PI / 2, 0, Math.random() * Math.PI * 2);
         d.userData.targetScale = req.scale || 1.0;
 
@@ -475,7 +525,7 @@ export const FXSystem = {
             d.scale.set(0.01, 0.01, 0.01);
         }
 
-        d.renderOrder = (req.material === MATERIALS.scorchDecal) ? -1 : 50;
+        d.renderOrder = (req.material === MATERIALS.scorchDecal) ? 10 : 50;
     },
 
     hibernateChunkDecals: (chunkKey: number) => {
@@ -500,11 +550,12 @@ export const FXSystem = {
 
         const t = req.type as FXParticleType;
 
-        // Bounded list safety checks
+        // Bounded list safety checks — NEVER evict active Molotov FIRE/FLAME/LARGE_FIRE or GORE!
         if (particlesList.length >= 6000) {
             let killed = false;
             for (let idx = 0; idx < particlesList.length; idx++) {
-                if (particlesList[idx].type !== FXParticleType.GORE) {
+                const pt = particlesList[idx].type;
+                if (pt !== FXParticleType.GORE && pt !== FXParticleType.FIRE && pt !== FXParticleType.LARGE_FIRE && pt !== FXParticleType.FLAME) {
                     FXSystem._killParticle(idx, particlesList);
                     killed = true;
                     break;
@@ -887,12 +938,27 @@ export const FXSystem = {
                         const windForce = 12.0 + ageRatio * 20.0;
                         driftX = windX * windForce;
                         driftZ = windZ * windForce;
+                        const dSq = driftX * driftX + driftZ * driftZ;
+                        if (dSq > 36.0) { // Cap at 6.0 m/s so gale-force wind doesn't blow smoke off-screen
+                            const s = 6.0 / Math.sqrt(dSq);
+                            driftX *= s; driftZ *= s;
+                        }
                     } else if (isCampFire) {
-                        driftX = windX * 22.0;
-                        driftZ = windZ * 22.0;
+                        driftX = windX * 14.0;
+                        driftZ = windZ * 14.0;
+                        const dSq = driftX * driftX + driftZ * driftZ;
+                        if (dSq > 9.0) { // Cap at 3.0 m/s so Playground gale-force wind NEVER blows Molotov flames off the fire pool!
+                            const s = 3.0 / Math.sqrt(dSq);
+                            driftX *= s; driftZ *= s;
+                        }
                     } else if (isCampSpark) {
-                        driftX = windX * 45.0;
-                        driftZ = windZ * 45.0;
+                        driftX = windX * 32.0;
+                        driftZ = windZ * 32.0;
+                        const dSq = driftX * driftX + driftZ * driftZ;
+                        if (dSq > 64.0) { // Cap at 8.0 m/s
+                            const s = 8.0 / Math.sqrt(dSq);
+                            driftX *= s; driftZ *= s;
+                        }
                     }
                 }
 
@@ -1255,6 +1321,7 @@ export const FXSystem = {
                 case FXParticleType.SNOW_PUFF: {
                     const smokeGeo = GEOMETRY.plane.clone();
                     smokeGeo.setAttribute('instanceAlpha', new THREE.InstancedBufferAttribute(new Float32Array(MAX_INSTANCES_PER_MESH), 1));
+                    smokeGeo.userData.isSharedAsset = true;
                     geo = smokeGeo;
                     mat = MATERIALS.smoke;
                     break;
@@ -1320,10 +1387,13 @@ export const FXSystem = {
             if (!mat) mat = MATERIALS.bullet;
             const imesh = new THREE.InstancedMesh(geo, mat, MAX_INSTANCES_PER_MESH);
             imesh.frustumCulled = false;
+            imesh.userData.isSharedAsset = true;
+            imesh.userData.isEngineStatic = true;
             if (type === FXParticleType.DEBRIS || type === FXParticleType.GLASS || type === FXParticleType.GORE) {
                 imesh.castShadow = true; imesh.receiveShadow = !(imesh.material as any).isMeshBasicMaterial;
             } else { imesh.castShadow = false; imesh.receiveShadow = false; }
-            imesh.renderOrder = 60;
+            const isPriorityFire = (type === FXParticleType.FIRE || type === FXParticleType.LARGE_FIRE || type === FXParticleType.FLAME || type === FXParticleType.FLAMETHROWER_FIRE);
+            imesh.renderOrder = isPriorityFire ? 85 : 60;
             if (!imesh.instanceColor) imesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_INSTANCES_PER_MESH * 3), 3);
             const alphaAttr = imesh.geometry.getAttribute('instanceAlpha') as THREE.InstancedBufferAttribute | undefined;
             FXSystem._instancedAlphaAttrs[type] = alphaAttr || null;

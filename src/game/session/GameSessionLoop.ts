@@ -158,10 +158,7 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
     let lastVisualRenderTime = -1;
     ChunkManager.clear();
 
-    // Cache system references to avoid Map/registry lookup overhead
-    let discoverySystem: any = null;
-    let windSystem: any = null;
-
+    // Read session.systems.discovery & session.systems.wind dynamically (never cache stale instances across sector/restart!)
     const getActiveCallbacks = () => state.callbacks || callbacks || EMPTY_OBJECT;
 
     // Initial binding for FX (will be updated in loop if needed)
@@ -188,8 +185,8 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
     _sectorUpdateContext.setCameraOverride = callbacks.setCameraOverride;
     _sectorUpdateContext.makeNoise = (pos: THREE.Vector3, type: any, radius?: number) => session.makeNoise(pos, type, radius);
     _sectorUpdateContext.handleDiscovery = (type: any, id: any, smi?: number, title?: string, details?: string, payload?: any) => {
-        if (!discoverySystem) discoverySystem = session.systems.discovery;
-        return discoverySystem ? discoverySystem.handleDiscovery(session, type, id, smi, title, details, payload) : false;
+        const ds = session.systems.discovery;
+        return ds ? ds.handleDiscovery(session, type, id, smi, title, details, payload) : false;
     };
     _sectorUpdateContext.setWeather = (type: any, count?: number) => engine.systems.weather?.sync(type, count || 2000);
     _sectorUpdateContext.setFog = (density: number, height?: number, color?: THREE.Color) => engine.systems.fog?.sync(density, height, color);
@@ -486,16 +483,14 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
             }
         }
 
-        // 5. Sector Flow
-        if (state.enemies.bossDefeatedTime > 0) {
-            if (simTime - state.enemies.bossDefeatedTime < 10000) {
-                state.player.invulnerableUntil = simTime + 10000;
-                if (simTime - state.enemies.bossDefeatedTime > 4000) {
-                    callbacks.endSector(state.world.familyFound);
-                    return;
-                }
-            } else {
+        // 5. Sector Flow (In Playground, killing a boss NEVER ends the sector or shows ScreenBossKilled/Recap!)
+        if (!state.world.isPlayground && state.enemies.bossDefeatedTime > 0) {
+            state.player.invulnerableUntil = simTime + 10000;
+            if (simTime - state.enemies.bossDefeatedTime > 4000) {
+                // Reset bossDefeatedTime before ending so choosing "Explore More" on ScreenBossKilled won't re-trigger it
                 state.enemies.bossDefeatedTime = 0;
+                callbacks.endSector(state.world.familyFound);
+                return;
             }
         }
 
@@ -758,8 +753,8 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
         );
 
         // 20. VEGETATION INTERACTION (Once per rendered frame — never 3x during fixed-step catch-up!)
-        if (!windSystem) windSystem = session.systems.wind;
-        if (isFirstTickOfFrame && windSystem && windSystem.enabled) {
+        const windSys = session.systems.wind;
+        if (isFirstTickOfFrame && windSys && windSys.enabled) {
             for (let i = 0; i < 8; i++) {
                 _bendInteractors[i].w = 0.0;
                 _bendDistSq[i] = Infinity;
@@ -846,7 +841,7 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
                 }
             }
 
-            windSystem.setInteractors(_bendInteractors);
+            windSys.setInteractors(_bendInteractors);
         }
 
         // --- HUD TELEMETRY SYNC ---
@@ -901,8 +896,8 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
             // Dynamic wind-synced ambient breathing & lakeside shoreline lapping (~10Hz Zero-GC)
             if (now - ((state as any)._lastEnvAudioSync || 0) >= 100) {
                 (state as any)._lastEnvAudioSync = now;
-                if (windSystem && windSystem.enabled) {
-                    const windNorm = Math.min(1.0, Math.max(0.0, (windSystem.strength || 0) / 0.14));
+                if (windSys && windSys.enabled) {
+                    const windNorm = Math.min(1.0, Math.max(0.0, (windSys.strength || 0) / 0.14));
                     audioEngine.setAmbientWindMod(0.82 + windNorm * 0.42);
                 }
 

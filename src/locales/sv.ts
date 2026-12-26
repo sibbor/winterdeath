@@ -175,6 +175,7 @@ export const sv = {
             walker_exterminator: { title: "Walker-utrotare", desc: "Döda {target} Walkers specifikt." },
             knee_capper: { title: "Knäskålskrossare", desc: "Stympa {target} fiendelemmar." },
             tank_buster: { title: "Tank-knäckare", desc: "Besegra {target} tunga bepansrade fiender." },
+            bloater_gore: { title: "Bombar-slakt", desc: "Eliminera {target} Bombare specifikt." },
             boss_slayer: { title: "Boss-dräpare", desc: "Besegra {target} sektorsbossar." },
             gibber: { title: "Köttkvarn", desc: "Spräng {target} fiender i stycken." },
             pyromaniac: { title: "Pyroman", desc: "Tänd eld på {target} fiender." },
@@ -310,7 +311,7 @@ export const sv = {
         fog_settings: "DIMINSTÄLLNINGAR",
         station_skills: "FÄRDIGHETSSTATION",
         temp_effects: "TILLFÄLLIGA EFFEKTER",
-        invincible: "OÖVERVINNERLIG",
+        invincible: "OÖVERVINNLIG",
         unlimited_ammo: "OÄNDLIG AMMO",
         unlimited_throwables: "OÄNDLIGA KASTVAPEN",
         no_reloading: "INGEN OMLADDNING",
@@ -337,7 +338,7 @@ export const sv = {
         no_damage_hint: "INGEN SKADA TAGEN",
         unlimited_ammo_no_reload: "OÄNDLIG AMMO (INGEN OMLADDNING)",
         stat_calibration: "STATISTIK",
-        temporary_modifiers: "TEMPORÄRA MODIFERARE",
+        temporary_modifiers: "TILLFÄLLIGA MODIFIERARE",
         playground_disclaimer: "Dessa inställningar påverkar endast den nuvarande sessionen och sparas inte i din karriär.",
         playground_only: "ENDAST LEKPLATS",
         stress_test: "STRESSTEST",
@@ -345,7 +346,7 @@ export const sv = {
         randomize: "SLUMPA",
         clear_all: "RENSA ALLA",
         horde_composition: "HORDSAMMANSÄTTNING",
-        boss_spawner: "BOSSSPAWNER",
+        boss_spawner: "BOSS-SPAWNER",
         spawn_parameters: "SPAWNPARAMETRAR",
         spread: "SPRIDNING",
         spawn_location: "SPAWNPLATS",
@@ -470,6 +471,73 @@ export const sv = {
         skip_prologue_error: "Hoppa över prolog (Fel vid laddning)",
         go_to_story_point: "Gå till storypunkt {num}",
         no_data_available: "Ingen data tillgänglig",
+        // Paritet med EN + saknade strids-, skade-, HUD-, terminal- & interaktionsnycklar
+        killing_blow: "Dödande träff",
+        physical: "Fysisk",
+        collectibles_discovered: "Upptäckta samlarobjekt",
+        clues_discovered: "Upptäckta ledtrådar",
+        pois_discovered: "Upptäckta platser (POI)",
+        weapons: "VAPEN",
+        perks: "FÖRMÅGOR",
+        explore_more: "UTFORSKA MER",
+        has_been_killed: "HAR BESEGRATS",
+        bosses: "BOSSAR",
+        environmental: "MILJÖSKADA",
+        debuffs_cleansed: "DEBUFFS RENADE",
+        bite: "Bett",
+        bleed: "Blödning",
+        burn: "Brännskada",
+        drowning: "Drunkning",
+        electric: "Elektricitet",
+        explosion: "Explosion",
+        fall_damage: "Fallskada",
+        dodge: "Undvik",
+        rush: "Rusning",
+        damage_ballistic: "Ballistisk",
+        damage_physical: "Fysisk",
+        damage_burn: "Eld",
+        damage_bleed: "Blödning",
+        damage_drowning: "Drunkning",
+        damage_electric: "Elektrisk",
+        damage_explosion: "Explosion",
+        damage_frost: "Frost",
+        damage_generic: "Skada",
+        description_missing: "Ingen taktisk beskrivning tillgänglig.",
+        boss_undiscovered_hint: "Möt denna sektorsboss i fält för att låsa upp dess biologiska profil och stridsstatistik.",
+        transport: "FORDON",
+        wave_cleared: "VÅG BESEGRAD",
+        skid: "SLADD",
+        interact_enter_car: "KLIV IN I BILEN",
+        interact_turn_on_generator: "SLÅ PÅ / AV GENERATOR",
+        body_color: "HIMLAKROPPENS FÄRG",
+        hemi_color: "HIMMELSLJUSFÄRG",
+        hemi_intensity: "HIMMELSLJUSSTYRKA",
+        light_color: "LJUSFÄRG",
+        stars: "STJÄRNOR",
+        // Modellvisaren
+        mv_movement: "Rörelse",
+        mv_buffs: "Buffar",
+        mv_debuffs: "Debuffar",
+        mv_blinded: "Förblindad",
+        mv_death: "Död",
+        mv_attacks: "Attacker",
+        mv_fire: "Skjut",
+        mv_fire_trigger: "Skjut / Utlös",
+        mv_auto_fire: "Auto-skjut",
+        mv_reload: "Ladda om",
+        mv_overheat: "Överhettning",
+        mv_weapon_fx: "Vapen-FX",
+        mv_male: "Man",
+        mv_female: "Kvinna",
+        mv_no_weapon: "Inget vapen",
+        mv_alive: "Levande",
+        mv_shot: "Skjuten",
+        mv_gibbed: "Sprängd",
+        mv_exploded: "Exploderad",
+        mv_burned: "Bränd",
+        mv_electrocuted: "Elchock",
+        mv_drowned: "Drunknad",
+        mv_frozen: "Frusen",
     },
     status: {
         INFECTED: {
@@ -585,6 +653,8 @@ export const sv = {
         SWIPE: { title: "Svep", description: "Ett brett, svepande slag som täcker ett stort område." },
         SCREECH: { title: "Toxiskt Skrik", description: "En ljudvåg som vibrerar genom ben och själ." },
         SMASH: { title: "Krossande Slag", description: "En överväldigande nedåtgående kraft från en gigantisk mutation." },
+        GRAPPLE_BITE: { title: "Fasthagande Bett", description: "Fastlåst och biten på nära håll. Undvik eller rusa för att slå dig fri." },
+        ENVIRONMENTAL: { title: "Miljöfara", description: "Livsfarlig skada från omgivningen." },
         BURNING: { title: "Brinnande", description: "Extrem hetta som förtär köttet." },
         ELECTRIFIED: { title: "Elektrifierad", description: "Högspänning som rusar genom kroppen." },
         DROWNING: { title: "Drunkning", description: "Lungor som fylls med iskallt vatten." },
@@ -604,6 +674,7 @@ export const sv = {
         spawner: "ZOMBIES",
         skills: "FÄRDIGHETER",
         environment: "MILJÖ",
+        environmental: "MILJÖ",
         ui: "GRÄNSSNITT"
     },
     skills: {
@@ -724,23 +795,28 @@ export const sv = {
         vehicle_desc: "Krossa de infekterade under tyngden av ditt fordon. Höghastighetskollisioner ger betydande fysisk skada och knockback."
     },
     tips: [
-        "Skjut bara! Obegränsad ammunition till pistoler.",
+        "Skjut bara! Obegränsad ammunition till skjutvapen.",
         "Spara på kastvapen, de är begränsade.",
         "Använd kastvapen mot stora grupper.",
         "Utforska för att hitta livsviktigt skrot.",
         "Håll dig i rörelse.",
-        "Håll inne Space för att RUSA, knuffa bort fiender och röra dig snabbare.",
+        "Tryck på [F] för att slå på eller av ficklampan.",
+        "Tryck på [F] för att tända eller släcka strålkastarna i ett fordon.",
+        "Håll inne [Space] för att RUSA, knuffa bort fiender och röra dig snabbare.",
+        "Tryck på [Space] för att UNDVIKA, knuffa bort fiender och komma undan.",
         "Färdighetspoäng höjer karaktärens förmågor.",
         "Tjäna färdighetspoäng genom att rädda familjemedlemmar, hitta samlarobjekt och döda bossar.",
         "Bossar släpper massiva mängder XP och skrot.",
         "Kastvapen är effektiva mot horder.",
-        "Håll dig i rörelse. Att stå stilla är en dödsdom.",
-        "Automatisk omladdning är långsammare än manuell [R].",
+        "Äventyrslogg – Håll koll på din resa och läs detaljer om dina upptäckter.",
+        "Statistik – Följ din speltid, sprungen distans, K/D-ratio, vapenloggar och mycket mer.",
+        "Utmaningar – Massor av utmaningar att klara. Aktivera spårning i Äventyrsloggen.",
+        "Håll dig i rörelse – att stå stilla är en dödsdom.",
+        "Automatisk omladdning är långsammare än manuell omladdning [R].",
         "Att uppgradera 'Vitalitet' hjälper dig att överleva längre.",
         "Att uppgradera 'Adrenalin' hjälper dig att springa under längre perioder.",
         "Att uppgradera 'Reflexer' hjälper dig att springa ifrån zombierna.",
-        "Tryck på [F] för att använda ficklampan.",
-        "Håll nere [CTRL] för att släppa muspekaren och gå in i inspektionsläget",
+        "Håll nere [CTRL] för att släppa muspekaren och gå in i inspektionsläget.",
     ],
     sectors: {
         camp_name: "Lägret",
@@ -759,7 +835,7 @@ export const sv = {
         epilogue: [
             {
                 overlay: "EPILOG",
-                narrative: "Familjen är återförenad. Du har gjort det omöjliga. Men när ni satt runda elden kom din son ihåg en sista sak.\n\nFamiljens husdjur. De lämnades låsta i huset när kaoset började. Området kryllar av odöda, men vi gav ett löfte. Återvänd till Byn en sista gång. Rädda dem.",
+                narrative: "Familjen är återförenad. Du har gjort det omöjliga. Men när ni satt runt elden kom din son ihåg en sista sak.\n\nFamiljens husdjur. De lämnades låsta i huset när kaoset började. Området kryllar av odöda, men vi gav ett löfte. Återvänd till Byn en sista gång. Rädda dem.",
                 image: "",
                 audio: ""
             },
@@ -769,18 +845,18 @@ export const sv = {
                 overlay: "GÅNGHESTER. 48 TIMMAR SEDAN VMA.",
                 narrative: "VMA-signalen har ljudit i 48 timmar. Robert får ett samtal och beordras att inställa sig för att hjälpa till med evakueringen av staden.",
                 image: "Mörkt, snöigt Gånghester på natten och en telefon som ringer.",
-                audio: "Det genomträngande ljudet av det svenska VMA-signalen ('Hesa Fredrik')."
+                audio: "Det genomträngande ljudet av den svenska VMA-signalen ('Hesa Fredrik')."
             },
             {
                 overlay: "STADEN ÄR I KAOS.",
                 narrative: "Robert kör genom staden och ser kaoset. Människor gör upplopp och plundrar. Men det är inte bara människor...",
                 image: "Robert sitter i sin polisbil och tittar ut på kaoset. Panikslagna människor på gatorna.",
                 bubbles: ["Upplopp i staden...", "Vi håller på att tappa kontrollen...", "Infektionen sprider sig..."],
-                audio: "Kaotiskt polisfraktion. Skrik i fjärran. Skottlossning."
+                audio: "Kaotisk polisradio. Skrik i fjärran. Skottlossning."
             },
             {
                 overlay: "SAMHÄLLET KOLLAPSAR.",
-                narrative: "Polisen är överrörd av de infekterade. Robert förstår att samhället har kollapsat.",
+                narrative: "Polisen är översvämmad av de infekterade. Robert förstår att samhället har kollapsat.",
                 image: "Brinnande skyline av det vintriga Borås i fjärran, krossade och brinnande polisbilar och zombier som stönar.",
                 bubbles: ["Vad är det som händer?", "Jag måste hem till min familj.", "Jag måste hem."],
                 audio: "Explosioner i fjärran, skottlossning, zombier stönar."
@@ -847,7 +923,7 @@ export const sv = {
             },
             1: {
                 name: "Valvväktaren",
-                story: "Enrovlysten fasa som huserar i betonglabyrinterna i det kalla krigets skyddsrum. Den frodas i mörkret och livnär sig på terrorn hos de överlevande som fångats inuti. Den slår till med dödlig precision vid ljudet av en stängd dörr.",
+                story: "En rovlysten fasa som huserar i betonglabyrinterna i det kalla krigets skyddsrum. Den frodas i mörkret och livnär sig på terrorn hos de överlevande som fångats inuti. Den slår till med dödlig precision vid ljudet av en stängd dörr.",
                 deathStory: "När den massiva ståldörren slogs igen och skickade ett dånande eko genom tunnlarna, slog Väktaren till. Robert, Loke och Jordan stod emot. Grottorna är tysta igen, och Jordan är äntligen tillbaka i Roberts famn."
             },
             2: {
@@ -891,7 +967,8 @@ export const sv = {
             "1": { title: "Blodfläckar", reaction: "Blodfläckar! Är de skadade?!" },
             "2": { title: "Kaos", reaction: "Det är kaos! De måste vara livrädda." },
             "3": { title: "Spåren fortsätter", reaction: "Spåren fortsätter i den här riktningen." },
-            "4": { title: "Spåren försvinner", reaction: "Spåren försvinner... de måste vara här någonstans." }
+            "4": { title: "Spåren försvinner", reaction: "Spåren försvinner... de måste vara här någonstans." },
+            "5": { title: "Blockerad tunnel", reaction: "Tunneln till tågstationen är blockerad av en krockad buss. Jag måste hitta ett sätt igenom." }
         },
         "1": {
             "0": { title: "Spårning", reaction: "Loke sa att de andra följde dessa skenor. Låt oss se vart det leder oss..." },
@@ -902,8 +979,7 @@ export const sv = {
         },
         "2": {
             "0": { title: "Ljud i skogen", reaction: "Skogen är för högljudd. Varje kvist som bryts låter som en löpare..." },
-            "1": { title: "Makabra syner", reaction: "Stackars jävlar... Barn, titta bort!" },
-            "2": { title: "Traktor", reaction: "Nice traktor. Undrar om den fungerar?" }
+            "1": { title: "Traktor", reaction: "Snygg traktor. Undrar om den fungerar?" }
         },
         "3": {
             "0": { title: "Gnisslande metall", reaction: "Metallen gnisslar i vinden. Eller är det 'Titanen' som Nathalie nämnde?" }
@@ -911,9 +987,9 @@ export const sv = {
     },
     sector_events: {
         "0": {
-            "0": { reaction: "Hmm... Tunneln till tågstationen blockeras av en krocked buss." },
+            "0": { reaction: "Hmm... Tunneln till tågstationen blockeras av en krockad buss." },
             "1": { reaction: "Vilken explosion! Vad i HELVETE var det?! Det kom från tågvagnshallen!" },
-            "2": { reaction: "Låt oss rensa tunneln genom att sprängä den där jävla bussen!" },
+            "2": { reaction: "Låt oss rensa tunneln genom att spränga den där jävla bussen!" },
             "3": { reaction: "Tunneln rensad. Smidigt!" },
             "4": { reaction: "Helvete! Explosionen lockade till sig zombies!" }
         },
@@ -942,7 +1018,7 @@ export const sv = {
             "3": {
                 title: "Gånghester Pizzeria",
                 description: "Den lokala pizzerian. Ugnarna är kalla, men något annat kanske tillagas i mörkret.",
-                reaction: "Uppskattar alltid att köra 'PIZZA TIME!' med min familjen här."
+                reaction: "Uppskattar alltid att köra 'PIZZA TIME!' med min familj här."
             },
             "4": {
                 title: "Ica Hjärtat",
@@ -1057,6 +1133,12 @@ export const sv = {
                 title: "Nathalies polisbricka",
                 description: "Nathalies kriminalinspektörsbricka. Den är repad och lite svedd i kanten. Hon måste ha tappat den under striden på skroten. Hon ger aldrig upp sitt märke frivilligt."
             }
+        },
+        "4": {
+            "0": {
+                title: "Lekplatsens testbricka",
+                description: "Ett testsamlarobjekt i Lekplatsen för att verifiera upptäcktsrutor och spårning."
+            }
         }
     },
     dialogue: {
@@ -1092,7 +1174,7 @@ export const sv = {
         "1_13": "Okej. Öppna porten nu.",
         "1_14": "/Gör oss inte illa, okej? Vi är så ledsna!!/",
         "1_15": "ÖPPNA PORTEN.",
-        "1_16": "(Stålporten in till skyddsrummet öppnas",
+        "1_16": "(Stålporten in till skyddsrummet öppnas)",
 
         // Dialogue: Sector 2 (part 2) 
         "1_17": "PAPPA! LOKE!",
@@ -1133,7 +1215,7 @@ export const sv = {
         "2_23": "ÄLSKLING!!! Jag... *RADIOSTÖRNINGAR*",
         "2_24": "NATHALIE!! *RADIOSTÖRNINGAR*",
         "2_25": "JAÄÄÄH! Hon lever!",
-        "2_26": "Aww... Jag visste det! Hon är en jävla DRAGNING!",
+        "2_26": "Aww... Jag visste det! Hon är en jävla DROTTNING!",
         "2_27": "Nu rör vi på oss. Vi måste hitta bättre mottagning!",
         "2_28": "KOM! KOM!",
 
@@ -1164,6 +1246,6 @@ export const sv = {
         "3_23": "(Viskar i radio) /Jag distraherar monstret. Redo? KOM IN./",
         "3_24": "(Viskar i radio) /Redo. KOM IN./",
         "3_25": "(Viskar) /1... 2... 3, spring!/",
-        "3_26": "KOM OCH TA ME DIG DÅ, DIN JÄVEL!"
+        "3_26": "KOM OCH TA MIG DÅ, DIN JÄVEL!"
     },
 };

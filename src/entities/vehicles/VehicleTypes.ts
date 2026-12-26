@@ -37,6 +37,12 @@ export enum VehicleImpactIntensity {
     HEAVY = 2
 }
 
+export enum VehicleWaterState {
+    DRY = 0,
+    SINKING = 1,
+    SUBMERGED = 2
+}
+
 /**
  * High-performance volatile entity state for vehicles.
  * Replaces string-keyed userData lookups in the physics hot-path.
@@ -58,6 +64,14 @@ export interface VehicleState {
     // Voices
     engineVoiceIdx: number;
     skidVoiceIdx: number;
+
+    // Water sinking & short-circuit state (Zero-GC shape-locked)
+    waterState: VehicleWaterState;
+    waterDestroyed: boolean;
+    sinkPitch: number;
+    lightShortTimer: number;
+    bubbleTimer: number;
+    submergedBubbleRemaining: number;
 
     // Zero-GC: Monitoring
     prevPos: THREE.Vector3;
@@ -98,6 +112,12 @@ export const VehicleTypes = {
         engineStartTime: 0,
         engineVoiceIdx: -1,
         skidVoiceIdx: -1,
+        waterState: VehicleWaterState.DRY,
+        waterDestroyed: false,
+        sinkPitch: 0,
+        lightShortTimer: 0,
+        bubbleTimer: 0,
+        submergedBubbleRemaining: 0,
         prevPos: new THREE.Vector3(Infinity, Infinity, Infinity)
     }),
 

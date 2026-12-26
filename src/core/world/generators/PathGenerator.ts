@@ -23,6 +23,7 @@ const _axisX = new THREE.Vector3(1, 0, 0);
 // --- SHARED CACHED GEOMETRIES (Zero-GC / Snap-to-Base) ---
 // Translation is performed ONCE at initialization to ensure abs(pos.y) in wind shader is 0 at ground.
 const _PLANE_GEO = new THREE.PlaneGeometry(1, 1);
+_PLANE_GEO.userData.isSharedAsset = true;
 
 // Static reset for path layers to prevent Z-fighting
 let _pathLayerIndex = 0;
@@ -168,7 +169,6 @@ export const PathGenerator = {
         const mat = matType === MaterialType.GRAVEL ? MATERIALS.gravel : MATERIALS.asphalt;
         const road = new THREE.Mesh(geo, mat);
         road.receiveShadow = true;
-        road.userData.isEngineStatic = true;
         road.userData.materialId = matType;
 
         GeneratorUtils.freeze(road);
@@ -203,7 +203,6 @@ export const PathGenerator = {
 
         const path = new THREE.Mesh(geo, MATERIALS.dirt);
         path.receiveShadow = true;
-        path.userData.isEngineStatic = true;
         path.userData.materialId = MaterialType.DIRT;
 
         GeneratorUtils.freeze(path);
@@ -230,7 +229,6 @@ export const PathGenerator = {
 
         const path = new THREE.Mesh(geo, (MATERIALS as any).sand || MATERIALS.dirt);
         path.receiveShadow = true;
-        path.userData.isEngineStatic = true;
         path.userData.materialId = MaterialType.SAND;
 
         GeneratorUtils.freeze(path);
@@ -568,6 +566,7 @@ export const PathGenerator = {
             }
             geo.computeVertexNormals();
             (PathGenerator as any)._embankmentGeo = geo;
+            geo.userData.isSharedAsset = true;
         }
 
         for (let i = 0; i < points.length - 1; i++) {
