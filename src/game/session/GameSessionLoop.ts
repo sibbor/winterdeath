@@ -15,7 +15,7 @@ import { DamageID, DamageType, EnemyAttackType } from '../../entities/player/Com
 import { HudStore } from '../../store/HudStore';
 import { DiscoveryType } from '../../components/ui/hud/game/HudTypes';
 import { InteractionType } from '../../systems/ui/UIEventBridge';
-import { SoundID } from '../../utils/audio/AudioTypes';
+import { SoundID, AudioSnapshot } from '../../utils/audio/AudioTypes';
 import { NavigationSystem } from '../../systems/NavigationSystem';
 import { FXParticleType, FXDecalType } from '../../types/FXTypes';
 import { EffectPool, SubEffectType } from '../../systems/EffectManager';
@@ -155,6 +155,7 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
     let lastHudSyncTime = 0;
     let lastThrottledTime = 0;
     let lastBossIntroShakeTime = 0;
+    let lastVisualRenderTime = -1;
     ChunkManager.clear();
 
     // Cache system references to avoid Map/registry lookup overhead
@@ -168,21 +169,32 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
     _fxCallbacks.spawnDecal = callbacks.spawnDecal;
     _fxCallbacks.spawnParticle = callbacks.spawnParticle;
 
-    // --- BIND STABLE CALLBACKS TO SECTOR CONTEXT ---
+    // --- BIND STABLE CALLBACKS TO SECTOR CONTEXT (ONCE — Zero per-frame closure allocations!) ---
     _sectorUpdateContext.onAction = callbacks.onAction;
     _sectorUpdateContext.spawnZombie = callbacks.spawnZombie;
     _sectorUpdateContext.spawnHorde = callbacks.spawnHorde;
     _sectorUpdateContext.setBubble = callbacks.setBubble;
     _sectorUpdateContext.setInteraction = callbacks.setInteraction;
     _sectorUpdateContext.setOverlay = callbacks.setOverlay;
-    _sectorUpdateContext.playSound = callbacks.playSound;
+    _sectorUpdateContext.playSound = (id: any) => audioEngine.playSound(id);
     _sectorUpdateContext.playTone = callbacks.playTone;
     _sectorUpdateContext.cameraShake = callbacks.cameraShake;
     _sectorUpdateContext.spawnParticle = callbacks.spawnParticle;
     _sectorUpdateContext.spawnDecal = callbacks.spawnDecal;
-    _sectorUpdateContext.startCinematic = callbacks.startCinematic;
+    _sectorUpdateContext.handlePlayerHit = callbacks.handlePlayerHit;
+    _sectorUpdateContext.startCinematic = (target?: any, sectorId?: number, dialogueId?: number, params?: any) => {
+        session.startCinematic(target, sectorId, dialogueId, params);
+    };
     _sectorUpdateContext.setCameraOverride = callbacks.setCameraOverride;
-    _sectorUpdateContext.makeNoise = callbacks.makeNoise;
+    _sectorUpdateContext.makeNoise = (pos: THREE.Vector3, type: any, radius?: number) => session.makeNoise(pos, type, radius);
+    _sectorUpdateContext.handleDiscovery = (type: any, id: any, smi?: number, title?: string, details?: string, payload?: any) => {
+        if (!discoverySystem) discoverySystem = session.systems.discovery;
+        return discoverySystem ? discoverySystem.handleDiscovery(session, type, id, smi, title, details, payload) : false;
+    };
+    _sectorUpdateContext.setWeather = (type: any, count?: number) => engine.systems.weather?.sync(type, count || 2000);
+    _sectorUpdateContext.setFog = (density: number, height?: number, color?: THREE.Color) => engine.systems.fog?.sync(density, height, color);
+    _sectorUpdateContext.setWindStrength = (strength: number) => engine.systems.wind?.sync(strength * 0.5, strength);
+    _sectorUpdateContext.setFOV = (fov: number) => engine.camera.set('fov', fov);
     _sectorUpdateContext.rewardXP = callbacks.rewardXP;
     _sectorUpdateContext.rewardSP = callbacks.rewardSP;
     _sectorUpdateContext.rewardScrap = callbacks.rewardScrap;
@@ -510,6 +522,11 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
         session.debugMode = propsRef.current.debugMode;
         session.cameraAngle = engine.camera.angle;
 
+        // Track whether this is the first fixed-step tick in the current rendered frame
+        // so visual-only work (ChunkManager, vegetation bend, fast HUD) runs ONCE per frame, never 3x during catch-up!
+        const isFirstTickOfFrame = renderTime !== lastVisualRenderTime;
+        if (isFirstTickOfFrame) lastVisualRenderTime = renderTime;
+
         monitor.begin('session_update');
         if (playerGroup) {
             NavigationSystem.tick(state.player.position, simTime);
@@ -518,42 +535,21 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
         session.update(delta, propsRef.current.currentSector || 0);
         monitor.end('session_update');
 
-        monitor.begin('chunk_mounting');
-        if (engine.camera && engine.camera.threeCamera) {
-            ChunkManager.update(engine.camera.threeCamera.position, engine.scene);
-        } else if (playerGroup) {
-            ChunkManager.update(playerGroup.position, engine.scene);
+        if (isFirstTickOfFrame) {
+            monitor.begin('chunk_mounting');
+            if (engine.camera && engine.camera.threeCamera) {
+                ChunkManager.update(engine.camera.threeCamera.position, engine.scene);
+            } else if (playerGroup) {
+                ChunkManager.update(playerGroup.position, engine.scene);
+            }
+            monitor.end('chunk_mounting');
         }
-        monitor.end('chunk_mounting');
 
+        // Update dynamic state pointers only (all callbacks pre-bound once above — ZERO closure GC!)
         _sectorUpdateContext.state = state;
         _sectorUpdateContext.gameState = state;
         _sectorUpdateContext.playerPos = state.player.position;
-        _sectorUpdateContext.handleDiscovery = (type: any, id: any, smi?: number, title?: string, details?: string, payload?: any) => {
-            if (!discoverySystem) discoverySystem = session.systems.discovery;
-            return discoverySystem ? discoverySystem.handleDiscovery(session, type, id, smi, title, details, payload) : false;
-        };
-
         _sectorUpdateContext.handleEnemyHit = state.handleEnemyHit;
-        _sectorUpdateContext.handlePlayerHit = callbacks.handlePlayerHit;
-        _sectorUpdateContext.playSound = (id: any) => audioEngine.playSound(id);
-        _sectorUpdateContext.playTone = callbacks.playTone;
-        _sectorUpdateContext.cameraShake = callbacks.cameraShake;
-        _sectorUpdateContext.t = callbacks.t;
-        _sectorUpdateContext.spawnParticle = callbacks.spawnParticle;
-        _sectorUpdateContext.startCinematic = (target?: any, sectorId?: number, dialogueId?: number, params?: any) => {
-            session.startCinematic(target, sectorId, dialogueId, params);
-        };
-        _sectorUpdateContext.setCameraOverride = callbacks.setCameraOverride;
-        _sectorUpdateContext.makeNoise = (pos: THREE.Vector3, type: any, radius?: number) => session.makeNoise(pos, type, radius);
-
-        // --- ENVIRONMENT CONTROLS ---
-        _sectorUpdateContext.setWeather = (type: any, count?: number) => engine.systems.weather?.sync(type, count || 2000);
-        _sectorUpdateContext.setFog = (density: number, height?: number, color?: THREE.Color) => engine.systems.fog?.sync(density, height, color);
-        _sectorUpdateContext.setWindStrength = (strength: number) => engine.systems.wind?.sync(strength * 0.5, strength);
-        _sectorUpdateContext.setFOV = (fov: number) => engine.camera.set('fov', fov);
-
-        monitor.end('sector_update');        // 8. Standard Gameplay State Updates and Animation delegated to PlayerManager and PlayerStatsSystem  }
 
         // 9. Footprints
         monitor.begin('footprints');
@@ -614,10 +610,7 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
         } else {
             engine.camera.setCinematic(true);
         }
-        if (water) {
-            water.update(_gameContext, delta, simTime, renderTime);
-        }
-
+        // NOTE: WaterSystem is updated once per visual frame by EnvironmentManager.update() — no duplicate call here!
 
         refs.lastDrawCallsRef.current = engine.renderer.info.render.calls;
 
@@ -701,11 +694,10 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
 
         refs.gameContextRef.current = _gameContext;
 
-        // 18. Emitters Update
+        // 18. Emitters Update (NOTE: WeaponFX.updateFX is already called once per tick by ProjectileSystem!)
         monitor.begin('active_effects');
 
         FXSystem.updateFX(engine.scene, state.combat.particles, state.world.bloodDecals, _fxCallbacks, delta, simTime, renderTime, state);
-        WeaponFX.updateFX(session, delta);
         PerkFX.updateFX(session, delta, simTime, renderTime);
 
         if (state.world.activeEffects.length > 0) {
@@ -765,9 +757,9 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
             state.world.obstacles ? state.world.obstacles.length : 0
         );
 
-        // 20. VEGETATION INTERACTION (Optimerad för platta och strikta Array/LOD-kontroller)
+        // 20. VEGETATION INTERACTION (Once per rendered frame — never 3x during fixed-step catch-up!)
         if (!windSystem) windSystem = session.systems.wind;
-        if (windSystem && windSystem.enabled) {
+        if (isFirstTickOfFrame && windSystem && windSystem.enabled) {
             for (let i = 0; i < 8; i++) {
                 _bendInteractors[i].w = 0.0;
                 _bendDistSq[i] = Infinity;
@@ -779,40 +771,44 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
 
             let count = 0;
 
-            // Collect all potential interactors
-            // 1. Player — 2.5m influence radius: grass visibly parts as they walk
-            if (pPos) {
-                _bendInteractors[count].set(pPos.x, pPos.y, pPos.z, 2.5);
-                _bendDistSq[count] = 0; // Prioritize player
+            // Collect all potential interactors (prioritizing closest & largest)
+            // 1. Vehicle — 4.8m influence radius: crushes a wide swathe of vegetation
+            if (vehicle && vehicle.visible && count < 8) {
+                _bendInteractors[count].set(vehicle.position.x, vehicle.position.y, vehicle.position.z, 4.8);
+                _bendDistSq[count] = 0;
                 count++;
             }
 
-            // 2. Vehicle — 4.5m influence radius: crushes a wide swathe of vegetation
-            if (vehicle && count < 8) {
-                _bendInteractors[count].set(vehicle.position.x, vehicle.position.y, vehicle.position.z, 4.5);
-                _bendDistSq[count] = 0; // Prioritize vehicle
+            // 2. Player — 2.6m influence radius: grass & bushes visibly part as they walk
+            // Skip duplicate slot when inside the active vehicle (same position)
+            if (pPos && !state.vehicle.active && count < 8) {
+                _bendInteractors[count].set(pPos.x, pPos.y, pPos.z, 2.6);
+                _bendDistSq[count] = 0;
                 count++;
             }
 
-            // 3. Family Members — 2.0m influence radius
+            // 3. Family Members — 2.2m influence radius (all visible family members, following or standing)
             if (refMember && Array.isArray(refMember)) {
                 const fLen = refMember.length;
                 for (let i = 0; i < fLen && count < 8; i++) {
                     const m = refMember[i];
-                    if (m && m.mesh && m.following) {
-                        _bendInteractors[count].set(m.mesh.position.x, m.mesh.position.y, m.mesh.position.z, 2.0);
-                        _bendDistSq[count] = pPos ? m.mesh.position.distanceToSquared(pPos) : 0;
-                        count++;
+                    if (m && m.mesh && m.mesh.visible) {
+                        const dSq = pPos ? m.mesh.position.distanceToSquared(pPos) : 0;
+                        if (dSq <= 900) { // Within 30m of player
+                            _bendInteractors[count].set(m.mesh.position.x, m.mesh.position.y, m.mesh.position.z, 2.2);
+                            _bendDistSq[count] = dSq;
+                            count++;
+                        }
                     }
                 }
             }
 
-            // 4. Enemies
+            // 4. Enemies — 2.0m for regulars, 3.8m for bosses
             const grid = session.systems.worldStreamer;
             if (grid && count < 8 && pPos) {
                 const enPool = grid.getEnemyPool();
                 const enPoolIdx = enPool.nextIndex();
-                grid.getNearbyEnemies(pPos.x, pPos.z, 15, enPoolIdx);
+                grid.getNearbyEnemies(pPos.x, pPos.z, 22, enPoolIdx);
 
                 const nearby = enPool.getPool(enPoolIdx);
                 const nLen = enPool.getCount(enPoolIdx);
@@ -825,8 +821,7 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
                     const dz = e.mesh.position.z - pPos.z;
                     const dSq = dx * dx + dz * dz;
 
-                    // Boss enemies push a large 3.5m swathe; regulars 1.8m
-                    const bendRadius = (e.statusFlags & EnemyFlags.BOSS) !== 0 ? 3.5 : 1.8;
+                    const bendRadius = (e.statusFlags & EnemyFlags.BOSS) !== 0 ? 3.8 : 2.0;
                     _bendInteractors[count].set(e.mesh.position.x, e.mesh.position.y, e.mesh.position.z, bendRadius);
                     _bendDistSq[count] = dSq;
                     count++;
@@ -875,7 +870,62 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
             HudStore.update(hudData);
         }
 
-        // 21. High-frequency HUD update
-        HudSystem.emitFastUpdate(state, engine.input.state, simTime, propsRef.current, playerGroup.position, engine.camera.threeCamera);
+        // 21. High-frequency HUD update & dynamic Audio Snapshot / Environment Audio sync (Once per rendered frame!)
+        if (isFirstTickOfFrame) {
+            HudSystem.emitFastUpdate(state, engine.input.state, simTime, propsRef.current, playerGroup.position, engine.camera.threeCamera, engine);
+
+            // Dynamic Audio Snapshot mixing (Paused / Flashbang / Cutscene / Swimming / Critical HP / Gameplay)
+            const sFlags = state.combat.statusFlags;
+            const isPausedNow = !!propsRef.current?.isPaused;
+            const isFlashbanged = ((state.combat as any).flashbangAudioUntil || 0) > simTime;
+            if (isPausedNow) {
+                audioEngine.setSnapshot(AudioSnapshot.PAUSED, 0.2);
+            } else if (isFlashbanged) {
+                audioEngine.setSnapshot(AudioSnapshot.FLASHBANG, 0.08);
+            } else if (state.ui.cinematicActive || state.ui.bossIntroActive) {
+                audioEngine.setSnapshot(AudioSnapshot.CUTSCENE, 0.35);
+            } else if (state.player.isSwimming && !state.vehicle.active) {
+                audioEngine.setSnapshot(AudioSnapshot.UNDERWATER, 0.3);
+            } else if ((sFlags & PlayerStatusFlags.DEAD) === 0) {
+                const hp = state.player.statsBuffer[StatID.HP];
+                const maxHp = Math.max(1, state.player.statsBuffer[StatID.MAX_HP]);
+                if (hp / maxHp < 0.22) {
+                    audioEngine.setSnapshot(AudioSnapshot.CRITICAL_HP, 0.35);
+                } else {
+                    audioEngine.setSnapshot(AudioSnapshot.GAMEPLAY, 0.3);
+                }
+            } else {
+                audioEngine.setSnapshot(AudioSnapshot.GAMEPLAY, 0.3);
+            }
+
+            // Dynamic wind-synced ambient breathing & lakeside shoreline lapping (~10Hz Zero-GC)
+            if (now - ((state as any)._lastEnvAudioSync || 0) >= 100) {
+                (state as any)._lastEnvAudioSync = now;
+                if (windSystem && windSystem.enabled) {
+                    const windNorm = Math.min(1.0, Math.max(0.0, (windSystem.strength || 0) / 0.14));
+                    audioEngine.setAmbientWindMod(0.82 + windNorm * 0.42);
+                }
+
+                const water = engine.systems.water;
+                const shoreIdx: number = (state as any)._waterShoreVoiceIdx ?? -1;
+                if (water && water.surfaces.length > 0 && playerGroup) {
+                    const edgeDistSq = water.getNearestEdgeDistanceSq(playerGroup.position.x, playerGroup.position.z);
+                    if (edgeDistSq < 484.0) { // Within 22m of shoreline
+                        const idx = shoreIdx !== -1 ? shoreIdx : audioEngine.playLoop(SoundID.AMBIENT_WATER_SHORE, 0.0, 1.0);
+                        (state as any)._waterShoreVoiceIdx = idx;
+                        if (idx !== -1) {
+                            const vol = Math.max(0, 1.0 - Math.sqrt(edgeDistSq) / 22.0) * 0.34;
+                            audioEngine.updateVoiceVolume(idx, vol, 0.25);
+                        }
+                    } else if (shoreIdx !== -1 && edgeDistSq > 576.0) { // Hysteresis > 24m
+                        audioEngine.stopVoice(shoreIdx, 0.35);
+                        (state as any)._waterShoreVoiceIdx = -1;
+                    }
+                } else if (shoreIdx !== -1) {
+                    audioEngine.stopVoice(shoreIdx, 0.25);
+                    (state as any)._waterShoreVoiceIdx = -1;
+                }
+            }
+        }
     };
 }

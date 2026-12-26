@@ -730,12 +730,24 @@ export class WorldStreamer implements System {
     }
 
     /**
+     * Monotonic per-query de-duplication stamp.
+     * MUST increment per spatial query call — sharing one stamp across a full frame caused
+     * subsequent queries in the same tick (e.g., bullets after movement/AI/vegetation) to skip
+     * already-stamped enemies and obstacles!
+     */
+    private nextQueryStamp(): number {
+        const next = (this._queryFrame + 1) | 0;
+        this._queryFrame = next >= 1000000000 ? 1 : next;
+        return this._queryFrame;
+    }
+
+    /**
      * Spatial query for enemies in a radius.
-     * Uses AABB bucket iteration and frame-based de-duplication.
+     * Uses AABB bucket iteration and per-query de-duplication.
      */
     public getNearbyEnemies(x: number, z: number, radius: number, outPoolIdx: number): void {
         const rSq = radius * radius;
-        const frame = this._queryFrame;
+        const frame = this.nextQueryStamp();
 
         const startX = x - radius;
         const endX = x + radius;
@@ -794,7 +806,7 @@ export class WorldStreamer implements System {
      */
     public getNearbyObstacles(x: number, z: number, radius: number, outPoolIdx: number): void {
         const rSq = radius * radius;
-        const frame = this._queryFrame;
+        const frame = this.nextQueryStamp();
 
         const startX = x - radius;
         const endX = x + radius;
@@ -849,7 +861,7 @@ export class WorldStreamer implements System {
      */
     public getNearbyInteractables(x: number, z: number, radius: number, outPoolIdx: number): void {
         const rSq = radius * radius;
-        const frame = this._queryFrame;
+        const frame = this.nextQueryStamp();
 
         const startX = x - radius;
         const endX = x + radius;
@@ -939,6 +951,11 @@ export class WorldStreamer implements System {
      * Spatial query for environmental zone indices.
      */
     public getNearbyEnvironmentalZones(x: number, z: number, radius: number, outPoolIdx: number): void {
+        _zoneQueryFrame++;
+        if (_zoneQueryFrame > 2000000000) {
+            _zoneQueryFrame = 1;
+            _zoneQueryStamp.fill(0);
+        }
         const startX = x - radius;
         const endX = x + radius;
         const startZ = z - radius;
@@ -986,7 +1003,7 @@ export class WorldStreamer implements System {
      * Spatial query for trigger indices.
      */
     public getNearbyTriggers(x: number, z: number, radius: number, outPoolIdx: number): void {
-        const frame = this._queryFrame;
+        const frame = this.nextQueryStamp();
         const startX = x - radius;
         const endX = x + radius;
         const startZ = z - radius;
@@ -1036,7 +1053,7 @@ export class WorldStreamer implements System {
      * Uses AABB iteration and segment-point distance check for Zero-GC line-of-sight.
      */
     public getObstaclesInPath(start: THREE.Vector3, end: THREE.Vector3, outPoolIdx: number): void {
-        const frame = this._queryFrame | 0;
+        const frame = this.nextQueryStamp();
 
         const minX = Math.min(start.x, end.x);
         const maxX = Math.max(start.x, end.x);

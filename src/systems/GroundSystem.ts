@@ -27,12 +27,13 @@ export class GroundSystem implements System {
     private groundPlane: THREE.Mesh;
     private groundVisualMaterials = new Map<string, THREE.Material>();
 
-    // --- FRAME-STAMPED SPATIAL CACHE (Zero-GC) ---
-    // Keyed by a fast integer hash of rounded (x, z), reset once per frame tick.
-    // Eliminates 95%+ of duplicate WaterSystem calls when the same ground cell is
-    // queried multiple times per frame (player + nearby enemies + particles).
-    private _cache = new Map<number, number>();
-    private _cacheFrame: number = -1;
+    // --- FRAME-STAMPED FLAT TYPED-ARRAY CACHE (True Zero-GC, O(1) direct-mapped) ---
+    // Replaces Map.clear()/Map.set() per frame with 256 flat slots indexed by spatial hash.
+    private static readonly CACHE_MASK = 255;
+    private _cacheKeys = new Int32Array(256);
+    private _cacheStamps = new Uint32Array(256);
+    private _cacheVals = new Float32Array(256);
+    private _cacheFrame: number = 0;
 
     // --- WATER PROXIMITY REGISTRY ---
     // Populated by WaterSystem.addWaterBody via registerWaterZone() so that
@@ -65,7 +66,7 @@ export class GroundSystem implements System {
             this.scene = null;
         }
         this._waterZones.length = 0;
-        this._cache.clear();
+        this._cacheStamps.fill(0);
     }
 
     /**
@@ -86,32 +87,25 @@ export class GroundSystem implements System {
      *           Defaults to 0 (conservative: always checks buoyancy) when omitted.
      */
     public getGroundHeight(x: number, z: number, session: any, y: number = 0): number {
-        // 1. Frame-stamped cache — invalidate when the engine frame counter advances.
-        // engine.frameCount is the canonical 60Hz integer, always available.
-        const frame = (session.engine && session.engine.frameCount) ? (session.engine.frameCount as number) : 0;
-        if (frame !== this._cacheFrame) {
-            this._cache.clear();
-            this._cacheFrame = frame;
-        }
+        // 1. Frame-stamped flat TypedArray cache (Zero-GC, O(1) no Map allocation/clearing!)
+        const frame = ((session.engine && session.engine.frameCount) ? (session.engine.frameCount as number) : 1) >>> 0;
+        this._cacheFrame = frame;
 
-        // Spatial hash key: round to 2 decimal places (1 cm precision).
-        // Two queries within 1 cm share the same cached result — no precision loss
-        // at gameplay scale, and prevents Map growth from float noise.
         const kx = Math.round(x * 100) | 0;
         const kz = Math.round(z * 100) | 0;
-        const cacheKey = (kx * 1000003 + kz) | 0;
+        const cacheKey = (Math.imul(kx, 73856093) ^ Math.imul(kz, 19349663)) | 0;
+        const slot = (cacheKey >>> 0) & GroundSystem.CACHE_MASK;
 
-        const cached = this._cache.get(cacheKey);
-        if (cached !== undefined) return cached;
+        if (this._cacheStamps[slot] === frame && this._cacheKeys[slot] === cacheKey) {
+            return this._cacheVals[slot];
+        }
 
         let result: number;
 
         // 2. Y-height gate: objects above BUOYANCY_Y_MAX cannot be submerged.
-        //    Projectiles in flight and airborne enemies are skipped entirely.
         const isAirborne = y > GroundSystem.BUOYANCY_Y_MAX;
 
-        // 3. Spatial proximity gate: buoyancy math only runs for objects near a
-        //    registered water zone (+ 2m margin for smooth entry approach).
+        // 3. Spatial proximity gate: buoyancy math only runs for objects near a registered water zone (+ 2m margin).
         const nearWater = !isAirborne && this._isNearWater(x, z);
 
         if (nearWater && session.engine && session.engine.systems.water) {
@@ -119,7 +113,9 @@ export class GroundSystem implements System {
             const b = session.engine.systems.water.getBuoyancyResult();
             if (b.inWater) {
                 result = b.groundY;
-                this._cache.set(cacheKey, result);
+                this._cacheKeys[slot] = cacheKey;
+                this._cacheStamps[slot] = frame;
+                this._cacheVals[slot] = result;
                 return result;
             }
         }
@@ -128,7 +124,9 @@ export class GroundSystem implements System {
         result = (session.systems && session.systems.worldStreamer)
             ? session.systems.worldStreamer.getGroundHeight(x, z)
             : 0;
-        this._cache.set(cacheKey, result);
+        this._cacheKeys[slot] = cacheKey;
+        this._cacheStamps[slot] = frame;
+        this._cacheVals[slot] = result;
         return result;
     }
 
@@ -224,9 +222,14 @@ export class GroundSystem implements System {
         const targetPos = context.engine?.camera?.threeCamera?.position || context.cameraPosition || context.playerPos || (context.state?.player?.position);
         if (!targetPos) return;
 
-        // Move the infinite ground plane to stay centered on the target position (Visual Illusion)
-        this.groundPlane.position.x = targetPos.x;
-        this.groundPlane.position.z = targetPos.z;
+        // Ground plane is 2000x2000 with UV repeat (200, 200) -> exact 10.0m x 10.0m world tile period.
+        // Snap in 10.0m increments so diffuse & bumpMap snow ridges remain 100% locked to world coordinates!
+        const snappedX = Math.floor(targetPos.x / 10) * 10;
+        const snappedZ = Math.floor(targetPos.z / 10) * 10;
+        if (this.groundPlane.position.x !== snappedX || this.groundPlane.position.z !== snappedZ) {
+            this.groundPlane.position.x = snappedX;
+            this.groundPlane.position.z = snappedZ;
+        }
     }
 
 }

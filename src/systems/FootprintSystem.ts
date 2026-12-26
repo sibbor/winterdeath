@@ -46,6 +46,7 @@ class FootprintSystemClass implements System {
 
     private footprintData: FootprintData[] = [];
     private index = 0;
+    private activeCount = 0;
 
     constructor() {
         this.geometry = new THREE.PlaneGeometry(0.25, 0.45);
@@ -55,6 +56,7 @@ class FootprintSystemClass implements System {
     init(scene: THREE.Scene) {
         this.scene = scene;
         this.index = 0;
+        this.activeCount = 0;
 
         if (!this.instancedMesh) {
             this.instancedMesh = new THREE.InstancedMesh(this.geometry, MATERIALS.footprintDecal, MAX_FOOTPRINTS);
@@ -65,6 +67,7 @@ class FootprintSystemClass implements System {
 
             this.instancedMesh.renderOrder = 2;
             this.instancedMesh.frustumCulled = false;
+            this.instancedMesh.visible = false;
 
             // Pre-allocate tracking data with dedicated Zero-GC vectors and quaternions
             for (let i = 0; i < MAX_FOOTPRINTS; i++) {
@@ -88,6 +91,7 @@ class FootprintSystemClass implements System {
                 this.instancedMesh.setMatrixAt(i, _zeroMatrix);
             }
             this.instancedMesh.instanceMatrix.needsUpdate = true;
+            this.instancedMesh.visible = false;
         }
     }
 
@@ -139,9 +143,11 @@ class FootprintSystemClass implements System {
         const spawnY = position.y + 0.02;
 
         const data = this.footprintData[this.index];
+        if (!data.active) this.activeCount++;
         data.active = true;
         data.life = FADE_DURATION;
         data.scaleRef = isRight ? _scaleRight : _scaleLeft;
+        this.instancedMesh.visible = true;
 
         // Cache exact position and quaternion directly to bypass runtime decomposition later
         data.position.set(spawnX, spawnY, spawnZ);
@@ -192,6 +198,10 @@ class FootprintSystemClass implements System {
      */
     update(session: GameSessionLogic, delta: number, simTime: number, renderTime: number) {
         if (!this.enabled || !this.instancedMesh) return;
+        if (this.activeCount === 0) {
+            if (this.instancedMesh.visible) this.instancedMesh.visible = false;
+            return;
+        }
 
         let needsUpdate = false;
 
@@ -203,6 +213,7 @@ class FootprintSystemClass implements System {
 
             if (data.life <= 0) {
                 data.active = false;
+                this.activeCount = Math.max(0, this.activeCount - 1);
                 // Instantly hide using the pre-composed zero matrix
                 this.instancedMesh.setMatrixAt(i, _zeroMatrix);
                 needsUpdate = true;
@@ -225,6 +236,9 @@ class FootprintSystemClass implements System {
 
         if (needsUpdate) {
             this.instancedMesh.instanceMatrix.needsUpdate = true;
+        }
+        if (this.activeCount === 0) {
+            this.instancedMesh.visible = false;
         }
     }
 

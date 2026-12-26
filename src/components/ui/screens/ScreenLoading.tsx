@@ -112,4 +112,4 @@ const ScreenLoading: React.FC<ScreenLoadingProps> = ({ sectorIndex, isCamp, isIn
     );
 };
 
-export default ScreenLoading;
+export default React.memo(ScreenLoading);

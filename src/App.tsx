@@ -5,7 +5,7 @@ import { CareerStats, StatID } from './types/CareerStats';
 import { WeatherType } from './core/engine/EnvironmentalTypes';
 import { SectorTrigger } from './types/TriggerTypes';
 import { BossID, SectorID } from './game/session/SectorTypes';
-import { loadGameState, saveGameState, clearSave } from './utils/persistence';
+import { loadGameState, scheduleSaveGameState, clearSave } from './utils/persistence';
 import { aggregateStats } from './game/progression/ProgressionManager';
 import GameSession, { GameSessionHandle } from './game/session/GameSession';
 import ScreenStartGame from './components/ui/screens/ScreenStartGame';
@@ -36,6 +36,8 @@ import ScreenResetConfirm from './components/ui/screens/ScreenResetConfirm';
 import DebugDisplay from './components/ui/core/DebugDisplay';
 import CustomCursor from './components/ui/core/CustomCursor';
 import { UISounds } from './utils/audio/AudioLib';
+import { audioEngine } from './utils/audio/AudioEngine';
+import { AudioSnapshot } from './utils/audio/AudioTypes';
 import { checkIsMobileDevice } from './utils/device';
 import { AssetPreloader } from './systems/AssetPreloader';
 import { WinterEngine, GameSettings } from './core/engine/WinterEngine';
@@ -189,6 +191,15 @@ const App: React.FC = () => {
         }
     }, [sectorStats]);
 
+    // Audio Snapshot: smoothly muffle world audio when any modal/pause overlay is open while keeping UI crisp
+    useEffect(() => {
+        if (activeOverlay !== OverlayType.NONE) {
+            audioEngine.setSnapshot(AudioSnapshot.PAUSED, 0.2);
+        } else {
+            audioEngine.setSnapshot(AudioSnapshot.GAMEPLAY, 0.25);
+        }
+    }, [activeOverlay]);
+
     const [initialAdventureLogTab, setInitialAdventureLogTab] = useState<DiscoveryType>(DiscoveryType.CHALLENGE);
     const [initialAdventureLogItem, setInitialAdventureLogItem] = useState<string | null>(null);
     const [initialStatisticsTab, setInitialStatisticsTab] = useState<string>('overview');
@@ -243,7 +254,7 @@ const App: React.FC = () => {
     }, [activeOverlay]);
 
     useEffect(() => {
-        saveGameState(gameState);
+        scheduleSaveGameState(gameState);
     }, [gameState]);
 
     useEffect(() => {
@@ -394,6 +405,7 @@ const App: React.FC = () => {
                     // Safety check for undefined settings on initial boot
                     const defaultSettings = { shadowQuality: 1, antialias: true, resolutionScale: 1.0, postProcessing: true, renderDistance: 1.0 };
                     engine.updateSettings(gameState.settings || defaultSettings);
+                    audioEngine.applyAudioSettings(gameState.settings);
 
                     await AssetPreloader.warmupAsync('CORE', yieldToMain);
                     if (isCamp) {
@@ -664,6 +676,7 @@ const App: React.FC = () => {
 
     const handleSaveStats = useCallback((newStats: CareerStats) => {
         setGameState(prev => ({ ...prev, stats: newStats }));
+        setThrottledStats(newStats);
     }, []);
 
     const handleToggleChallengeTrackingAction = useCallback((challengeId: number) => {
@@ -688,6 +701,7 @@ const App: React.FC = () => {
     const handleSaveGraphics = useCallback((newG: GameSettings) => {
         setGameState(prev => ({ ...prev, settings: newG }));
         WinterEngine.getInstance().updateSettings(newG);
+        audioEngine.applyAudioSettings(newG);
     }, []);
 
     const handleSaveLoadout = useCallback((loadout: any, levels: any) => {
@@ -1004,8 +1018,6 @@ const App: React.FC = () => {
                             currentLoadout={gameState.loadout}
                             weaponLevels={gameState.weaponLevels}
                             currentSector={gameState.currentSector}
-                            rescuedFamilyIndices={StatsBridge.getRescuedFamilyIndices(throttledStats)}
-                            deadBossIndices={StatsBridge.getDeadBossIndices(throttledStats)}
                             debugMode={gameState.settings.debugMode}
                             onSaveStats={handleSaveStats}
                             onSaveLoadout={handleSaveLoadout}
@@ -1021,7 +1033,6 @@ const App: React.FC = () => {
                             isGameRunning={!isInitialBoot && !isLoadingSector && !isLoadingCamp}
                             activeOverlay={activeOverlay}
                             setActiveOverlay={setActiveOverlay}
-                            onPauseToggle={handlePauseToggle}
                             onInteractionStateChange={onStationInteraction}
                         />
                     )}
@@ -1096,10 +1107,12 @@ const App: React.FC = () => {
                     </div>
 
                     {/* ============================================================================
-                        STATICALLY MOUNTED UNIVERSAL OVERLAYS (Zero-GC Display Toggles)
-                        Eliminates mounting churn and React Garbage Collection.
+                        ON-DEMAND UNIVERSAL OVERLAYS
+                        Mounted only when active to avoid reconciling ~3,500 lines of hidden modal
+                        trees (AdventureLog, Statistics, Armory, Skills, SectorOverview, etc.) on
+                        every stats/currency update, and to ensure fresh modal state & clean listeners.
                         ============================================================================ */}
-                    <div className={activeOverlay === OverlayType.PAUSE ? "" : "hidden"}>
+                    {activeOverlay === OverlayType.PAUSE && (
                         <ScreenPause
                             onResume={handleResumeAction}
                             onAbort={handleAbortSector}
@@ -1110,16 +1123,16 @@ const App: React.FC = () => {
                             stats={gameState.screen === GameScreen.SECTOR ? mergedStats : throttledStats}
                             isMobileDevice={isMobileDevice}
                         />
-                    </div>
+                    )}
 
-                    <div className={activeOverlay === OverlayType.SETTINGS ? "" : "hidden"}>
+                    {activeOverlay === OverlayType.SETTINGS && (
                         <ScreenSettings
                             onClose={handleCloseAction}
                             settings={gameState.settings}
                             onUpdateGraphics={handleSaveGraphics}
                             isMobileDevice={isMobileDevice}
                         />
-                    </div>
+                    )}
 
                     {gameState.screen === GameScreen.CAMP && activeOverlay === OverlayType.MODEL_VIEWER && (
                         <ScreenModelViewer
@@ -1128,7 +1141,7 @@ const App: React.FC = () => {
                         />
                     )}
 
-                    <div className={activeOverlay === OverlayType.ADVENTURE_LOG ? "" : "hidden"}>
+                    {activeOverlay === OverlayType.ADVENTURE_LOG && (
                         <ScreenAdventureLog
                             stats={gameState.screen === GameScreen.SECTOR ? mergedStats : throttledStats}
                             onClose={handleCloseAction}
@@ -1138,17 +1151,17 @@ const App: React.FC = () => {
                             initialTab={initialAdventureLogTab}
                             initialItemId={initialAdventureLogItem}
                         />
-                    </div>
+                    )}
 
-                    <div className={activeOverlay === OverlayType.COLLECTIBLE && activeCollectible ? "" : "hidden"}>
+                    {activeOverlay === OverlayType.COLLECTIBLE && activeCollectible && (
                         <ScreenCollectibleDiscovered
-                            collectibleId={activeCollectible || ""}
+                            collectibleId={activeCollectible}
                             onClose={handleCollectibleClose}
                             isMobileDevice={isMobileDevice}
                         />
-                    </div>
+                    )}
 
-                    <div className={activeOverlay === OverlayType.TERMINAL_STATISTICS ? "" : "hidden"}>
+                    {activeOverlay === OverlayType.TERMINAL_STATISTICS && (
                         <ScreenStatistics
                             stats={gameState.screen === GameScreen.SECTOR ? mergedStats : throttledStats}
                             onClose={handleCloseAction}
@@ -1158,10 +1171,10 @@ const App: React.FC = () => {
                             initialTab={initialStatisticsTab as any}
                             initialItemId={initialStatisticsItem}
                         />
-                    </div>
+                    )}
 
-                    <div className={activeOverlay === OverlayType.TERMINAL_ARMORY ? "" : "hidden"}>
-                        {gameState.screen === GameScreen.CAMP ? (
+                    {activeOverlay === OverlayType.TERMINAL_ARMORY && (
+                        gameState.screen === GameScreen.CAMP ? (
                             <ScreenArmory
                                 stats={throttledStats}
                                 currentLoadout={gameState.loadout}
@@ -1180,11 +1193,11 @@ const App: React.FC = () => {
                                 onSave={handleSaveArmoryPlaygroundAction}
                                 stats={throttledStats}
                             />
-                        )}
-                    </div>
+                        )
+                    )}
 
-                    <div className={activeOverlay === OverlayType.TERMINAL_SKILLS ? "" : "hidden"}>
-                        {gameState.screen === GameScreen.CAMP ? (
+                    {activeOverlay === OverlayType.TERMINAL_SKILLS && (
+                        gameState.screen === GameScreen.CAMP ? (
                             <ScreenSkills
                                 stats={throttledStats}
                                 onSave={handleSaveStats}
@@ -1199,10 +1212,10 @@ const App: React.FC = () => {
                                 onClose={handleCloseAction}
                                 onSave={handleSaveSkillsPlaygroundAction}
                             />
-                        )}
-                    </div>
+                        )
+                    )}
 
-                    <div className={activeOverlay === OverlayType.TERMINAL_ENVIRONMENT ? "" : "hidden"}>
+                    {activeOverlay === OverlayType.TERMINAL_ENVIRONMENT && (
                         <ScreenTerminalEnvironment
                             onClose={handleCloseAction}
                             isMobileDevice={isMobileDevice}
@@ -1212,41 +1225,41 @@ const App: React.FC = () => {
                             onOverrideChange={handleEnvironmentOverrideChangeAction}
                             transparent={true}
                         />
-                    </div>
+                    )}
 
-                    <div className={activeOverlay === OverlayType.TERMINAL_SPAWNER ? "" : "hidden"}>
+                    {activeOverlay === OverlayType.TERMINAL_SPAWNER && (
                         <ScreenTerminalSpawner
                             onClose={handleCloseAction}
                             isMobileDevice={isMobileDevice}
                             onSpawnEnemies={handleSpawnEnemiesAction}
                         />
-                    </div>
+                    )}
 
-                    <div className={activeOverlay === OverlayType.TERMINAL_UI ? "" : "hidden"}>
+                    {activeOverlay === OverlayType.TERMINAL_UI && (
                         <ScreenTerminalUI
                             onClose={handleCloseAction}
                             isMobileDevice={isMobileDevice}
                         />
-                    </div>
+                    )}
 
-                    <div className={activeOverlay === OverlayType.MAP ? "" : "hidden"}>
+                    {activeOverlay === OverlayType.MAP && (
                         <ScreenMap
                             onClose={handleCloseAction}
                             onSelectCoords={handleMapSelectCoordsAction}
                             isMobileDevice={isMobileDevice}
                         />
-                    </div>
+                    )}
 
-                    <div className={activeOverlay === OverlayType.TELEPORT ? "" : "hidden"}>
+                    {activeOverlay === OverlayType.TELEPORT && (
                         <ScreenTeleport
                             initialCoords={teleportInitialCoords}
                             onJump={handleJumpAction}
                             onCancel={handleTeleportCancelAction}
                             isMobileDevice={isMobileDevice}
                         />
-                    </div>
+                    )}
 
-                    <div className={gameState.screen === GameScreen.BOSS_KILLED ? "" : "hidden"}>
+                    {gameState.screen === GameScreen.BOSS_KILLED && (
                         <ScreenBossKilled
                             sectorIndex={gameState.currentSector}
                             stats={cachedSectorStats}
@@ -1254,18 +1267,18 @@ const App: React.FC = () => {
                             onExplore={handleBossKilledExplore}
                             isMobileDevice={isMobileDevice}
                         />
-                    </div>
+                    )}
 
-                    <div className={(gameState.screen === GameScreen.DEATH || activeOverlay === OverlayType.DEATH) ? "" : "hidden"}>
+                    {(gameState.screen === GameScreen.DEATH || activeOverlay === OverlayType.DEATH) && (
                         <ScreenPlayerDied
                             onRespawn={handleRespawnPlayer}
                             onRespawnAtBoss={handleRespawnPlayerAtBoss}
                             onContinue={handleContinueFromDeath}
                             isMobileDevice={isMobileDevice}
                         />
-                    </div>
+                    )}
 
-                    <div className={(gameState.screen === GameScreen.RECAP && sectorStats) ? "" : "hidden"}>
+                    {gameState.screen === GameScreen.RECAP && sectorStats && (
                         <ScreenSectorReport
                             stats={cachedSectorStats}
                             playerStats={throttledStats}
@@ -1277,17 +1290,15 @@ const App: React.FC = () => {
                             onNextSector={handleNextSector}
                             isMobileDevice={isMobileDevice}
                         />
-                    </div>
+                    )}
 
-                    <div className={(gameState.screen === GameScreen.PROLOGUE && !isLoadingSector) ? "" : "hidden"}>
+                    {gameState.screen === GameScreen.PROLOGUE && !isLoadingSector && (
                         <Prologue onComplete={handlePrologueCompleteAction} isMobileDevice={isMobileDevice} />
-                    </div>
+                    )}
 
-                    <div className={activeOverlay === OverlayType.TERMINAL_SECTORS ? "" : "hidden"}>
+                    {activeOverlay === OverlayType.TERMINAL_SECTORS && (
                         <ScreenSectorOverview
                             currentSector={gameState.currentSector}
-                            rescuedFamilyIndices={StatsBridge.getRescuedFamilyIndices(throttledStats)}
-                            deadBossIndices={StatsBridge.getDeadBossIndices(throttledStats)}
                             debugMode={gameState.settings.debugMode}
                             stats={throttledStats}
                             onClose={handleOverlayClose}
@@ -1295,14 +1306,14 @@ const App: React.FC = () => {
                             onStartSector={handleStartSector}
                             isMobileDevice={isMobileDevice}
                         />
-                    </div>
+                    )}
 
-                    <div className={activeOverlay === OverlayType.RESET_CONFIRM ? "" : "hidden"}>
+                    {activeOverlay === OverlayType.RESET_CONFIRM && (
                         <ScreenResetConfirm
                             onConfirm={handleResetGame}
                             onCancel={handleCancelReset}
                         />
-                    </div>
+                    )}
 
                     {(showFPS || gameState.settings.debugMode) && (
                         <DebugDisplay />

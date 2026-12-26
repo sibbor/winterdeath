@@ -878,7 +878,8 @@ export const VegetationGenerator = {
 
         if (proto.snowGeo) {
             const snow = new THREE.Mesh(proto.snowGeo, MATERIALS.snow);
-            snow.castShadow = true;
+            // Underlying leavesGeo already casts the exact same canopy shadow — skip duplicate shadow draw!
+            snow.castShadow = false;
             group.add(snow);
         }
 
@@ -968,7 +969,8 @@ export const VegetationGenerator = {
             if (proto.snowGeo && !materialOverride) {
                 snowMesh = new THREE.InstancedMesh(proto.snowGeo, MATERIALS.snow, chunkMatrices.length);
                 snowMesh.frustumCulled = true;
-                snowMesh.castShadow = true;
+                // Underlying leavesMesh already casts the exact same canopy shadow — skip duplicate shadow draw!
+                snowMesh.castShadow = false;
                 snowMesh.userData.windAffected = true;
                 snowMesh.userData.isEngineStatic = true;
                 GeneratorUtils.freeze(snowMesh);

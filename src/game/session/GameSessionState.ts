@@ -101,6 +101,7 @@ export interface PreallocatedCombatState {
     weaponAmmo: Record<HoldableID, number>;
     isReloading: boolean;
     reloadEndTime: number;
+    reloadDuration: number;
     lastShotTime: number;
     throwChargeStart: number;
     throwChargeRotation: THREE.Quaternion;
@@ -382,6 +383,7 @@ export function allocateGameSessionState(): GameSessionState {
             weaponAmmo: {} as any,
             isReloading: false,
             reloadEndTime: 0,
+            reloadDuration: 0,
             lastShotTime: 0,
             throwChargeStart: 0,
             throwChargeRotation: new THREE.Quaternion(),
@@ -577,6 +579,7 @@ export function resetGameSessionState(state: GameSessionState, props: any): void
 
     state.combat.isReloading = false;
     state.combat.reloadEndTime = 0;
+    state.combat.reloadDuration = 0;
     state.player.dodgeStartTime = 0;
     state.player.dodgeDir.set(0, 0, 0);
     state.player.isDodging = false;

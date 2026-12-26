@@ -5,8 +5,6 @@ import { PlayerStatusFlags } from '../types/CareerStats';
 import { INITIAL_ENEMY_POOL } from '../content/constants';
 import { DamageID, DamageType, EnemyAttackType } from '../entities/player/CombatTypes';
 import { StatusEffectID } from '../types/StatusEffects';
-import { EnemyPoolState } from '../core/pools/EnemyPool';
-import { EnemyDeathState } from '../entities/enemies/EnemyTypes';
 
 // --- TYPE DEFINITIONS ---
 interface Callbacks {
@@ -47,29 +45,13 @@ export class EnemySystem implements System {
 
         if (isDead || isCinematic || isBossIntro || isEnemyUpdateDisabled) return;
 
-        // --- DEFERRED CLEANUP (Zero-GC sweep) ---
-        // We clean up at the START of the frame before logic updates
-        this.syncDeferredRecycle();
-
         // --- CONTIGUOUS DRIVER ---
-        // We delegate the heavy lifting to EnemyManager, which now uses a flat pool.
+        // We delegate the heavy lifting to EnemyManager, which uses a flat contiguous pool.
         EnemyManager.update(session, delta, simTime, renderTime);
 
-        // Perform final animation processing and entity disposal
+        // Atomic end-of-tick death finalization: grants XP/scrap, freezes ragdoll/charred/drowned
+        // corpses (skipped for gibbed/exploded), and recycles dead slots safely (zero race conditions!).
         EnemyManager.cleanupDeadEnemies(session, delta, simTime);
-    }
-
-    /**
-     * PHASE 9: DEFERRED RECYCLE SWEEP
-     * Iterates backwards through the active pool to safely perform Swap-and-Go on dead entities.
-     */
-    private syncDeferredRecycle() {
-        const pool = EnemyPoolState;
-        for (let i = pool.activeCount - 1; i >= 0; i--) {
-            if (pool.deathState[i] === EnemyDeathState.DEAD) {
-                EnemyManager.recycleEnemy(i);
-            }
-        }
     }
 
     clear() {

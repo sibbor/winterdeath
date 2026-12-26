@@ -6,7 +6,7 @@ import { WeaponID, EnemyAttackType } from '../../entities/player/CombatTypes';
 import { COLORS, ENEMY_COLORS } from '../../utils/ui/ColorUtils';
 
 // Subtle per-zombie clothing & necrotic skin tint palette (Zero-GC instanced variety)
-const ZOMBIE_TINT_PALETTE = [
+export const ZOMBIE_TINT_PALETTE = [
     0xffffff,
     0xeadcd4,
     0xd6e2dc,
@@ -16,6 +16,19 @@ const ZOMBIE_TINT_PALETTE = [
     0xdadcc6,
     0xd2ccc8,
 ];
+
+/**
+ * Deterministic variant, seed & tint resolver shared 1:1 by ZombieRenderer and CorpseRenderer
+ * so transitioning a dying zombie into a static corpse has ZERO visual snap or morphing.
+ */
+export function getZombieVariantMeta(e: Enemy, fallbackIndex: number = 0, out: { idHash: number; isFemale: boolean; seed: number; tintHex: number }) {
+    const idHash = e.id ? e.id.charCodeAt(e.id.length - 1) : (e.poolId >= 0 ? e.poolId : fallbackIndex);
+    out.idHash = idHash;
+    out.isFemale = (idHash & 1) === 1;
+    out.seed = (idHash * 1.6180339) + (e.spawnPos ? (e.spawnPos.x * 0.17 + e.spawnPos.z * 0.11) : 0);
+    out.tintHex = ZOMBIE_TINT_PALETTE[idHash & 7];
+    return out;
+}
 
 // Crisp 5-pointed golden-yellow 3D star geometry for SLOWED / dizzy head-orbit debuff (Zero-GC shared)
 function createSlowStarGeometry(): THREE.BufferGeometry {
@@ -56,6 +69,8 @@ export class ZombieRenderer {
     private _meshList: THREE.InstancedMesh[] = []; // Cached list for fast O(1) iteration
     private _animAttrList: THREE.InstancedBufferAttribute[] = [];
     private _animExtraAttrList: THREE.InstancedBufferAttribute[] = [];
+    private _prevMeshCounts: Int32Array = new Int32Array(16);
+    private _prevStarCount: number = -1;
     private scene: THREE.Scene;
     private maxInstances: number;
 
@@ -148,15 +163,19 @@ export class ZombieRenderer {
                 float isFloatDrowned = step(7.5, atkId);
                 float isRagdoll = step(6.5, atkId) * (1.0 - isFloatDrowned);
                 float ragT = clamp(atkProg, 0.0, 1.5);
-                // Damped impact bounce after hitting ground around t = 0.42s
+                // Damped impact bounce after hitting ground around t = 0.42s (zero micro-oscillation once settled >= 1.35s)
                 float ragFall = clamp(ragT / 0.42, 0.0, 1.0);
-                float ragBounce = ragT > 0.42 ? exp(-(ragT - 0.42) * 5.2) * sin((ragT - 0.42) * 18.0) : 0.0;
+                float ragBounce = (ragT > 0.42 && ragT < 1.35) ? exp(-(ragT - 0.42) * 5.2) * sin((ragT - 0.42) * 18.0) : 0.0;
                 float ragDir = moveW >= 0.0 ? 1.0 : -1.0;
 
                 if (isFloatDrowned > 0.5) {
-                    // Gently bobbing spine on water surface
+                    // Gently bobbing spine on water surface (local -Z is world +Y when pitched +PI/2 face-down)
                     float sway = sin(uTime * 1.8 + zSeed) * 0.05;
                     transformed.x += sway * smoothstep(-0.2, 0.8, transformed.y);
+                    #ifdef USE_INSTANCING
+                        float wSeed = instanceMatrix[3][0] * 0.35 + instanceMatrix[3][2] * 0.35 + uTime * 1.9;
+                        transformed.z -= (sin(wSeed) * 0.045 + cos(wSeed * 0.7) * 0.025);
+                    #endif
                 } else if (isRagdoll > 0.5) {
                     // Limp spine slump on impact
                     float slump = smoothstep(-0.1, 0.7, transformed.y);
@@ -598,6 +617,7 @@ export class ZombieRenderer {
                     e.deathState === EnemyDeathState.SHOT ||
                     e.deathState === EnemyDeathState.GENERIC ||
                     e.deathState === EnemyDeathState.FALL;
+                const ragDir = e.mesh.userData?._ragDir ?? (e.fallForward ? 1.0 : -1.0);
                 if (e.deathState === EnemyDeathState.DROWNED) {
                     atkId = 8;
                     atkProg = 1.0;
@@ -610,9 +630,9 @@ export class ZombieRenderer {
                         atkProg = Math.max(0, 1.0 - deathAgeSec / 2.2);
                     } else {
                         atkId = 7;
-                        atkProg = 1.2;
+                        atkProg = 1.5;
                     }
-                    animAttr.setXYZW(idx, phase, e.fallForward ? 1.0 : -1.0, 0.0, seed);
+                    animAttr.setXYZW(idx, phase, ragDir, 0.0, seed);
                 } else if (e.deathState === EnemyDeathState.ELECTROCUTED) {
                     // Convulse violently (< 2.0s), then go completely limp (ragdoll atkId = 7)!
                     if (deathAgeSec < 2.0) {
@@ -620,13 +640,13 @@ export class ZombieRenderer {
                         atkProg = Math.max(0, 1.0 - deathAgeSec / 2.0);
                     } else {
                         atkId = 7;
-                        atkProg = 1.2;
+                        atkProg = 1.5;
                     }
-                    animAttr.setXYZW(idx, phase, e.fallForward ? 1.0 : -1.0, 0.0, seed);
+                    animAttr.setXYZW(idx, phase, ragDir, 0.0, seed);
                 } else if (isRagdollDeath) {
                     atkId = 7;
                     atkProg = Math.min(1.5, deathAgeSec);
-                    animAttr.setXYZW(idx, phase, e.fallForward ? 1.0 : -1.0, 0.0, seed);
+                    animAttr.setXYZW(idx, phase, ragDir, 0.0, seed);
                 } else if ((e.statusFlags & EnemyFlags.DROWNING) !== 0) {
                     atkId = 6;
                     atkProg = 1.0;
@@ -690,23 +710,53 @@ export class ZombieRenderer {
     }
 
     /**
-     * Notifies WebGL that buffer data has changed
+     * Notifies WebGL that buffer data has changed using partial update ranges (Zero idle PCIe uploads!)
      */
     private _finalizeUpdates() {
         for (let i = 0; i < this._meshList.length; i++) {
             const m = this._meshList[i];
-            // Only update GPU buffers if there are instances or if it was recently cleared
-            if (m.count > 0 || m.instanceMatrix.needsUpdate) {
+            const c = m.count;
+            const prev = this._prevMeshCounts[i];
+
+            if (c > 0) {
+                m.visible = true;
+                m.instanceMatrix.clearUpdateRanges();
+                m.instanceMatrix.addUpdateRange(0, c * 16);
                 m.instanceMatrix.needsUpdate = true;
-                if (m.instanceColor) m.instanceColor.needsUpdate = true;
+
+                if (m.instanceColor) {
+                    m.instanceColor.clearUpdateRanges();
+                    m.instanceColor.addUpdateRange(0, c * 3);
+                    m.instanceColor.needsUpdate = true;
+                }
                 const animAttr = this._animAttrList[i];
-                if (animAttr) animAttr.needsUpdate = true;
+                if (animAttr) {
+                    animAttr.clearUpdateRanges();
+                    animAttr.addUpdateRange(0, c * 4);
+                    animAttr.needsUpdate = true;
+                }
                 const extraAttr = this._animExtraAttrList[i];
-                if (extraAttr) extraAttr.needsUpdate = true;
+                if (extraAttr) {
+                    extraAttr.clearUpdateRanges();
+                    extraAttr.addUpdateRange(0, c * 4);
+                    extraAttr.needsUpdate = true;
+                }
+            } else if (prev > 0 || m.visible) {
+                m.visible = false;
             }
+            this._prevMeshCounts[i] = c;
         }
         if (this._slowStarsMesh) {
-            this._slowStarsMesh.instanceMatrix.needsUpdate = true;
+            const sc = this._slowStarsMesh.count;
+            if (sc > 0) {
+                this._slowStarsMesh.visible = true;
+                this._slowStarsMesh.instanceMatrix.clearUpdateRanges();
+                this._slowStarsMesh.instanceMatrix.addUpdateRange(0, sc * 16);
+                this._slowStarsMesh.instanceMatrix.needsUpdate = true;
+            } else if (this._prevStarCount !== 0) {
+                this._slowStarsMesh.visible = false;
+            }
+            this._prevStarCount = sc;
         }
     }
 

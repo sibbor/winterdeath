@@ -3,13 +3,16 @@ import { Enemy, ENEMY_ATTACK_RANGE, EnemyType, AIState, EnemyFlags } from '../..
 import { AttackDefinition, EnemyAttackType, DamageID } from '../../entities/player/CombatTypes';
 import { WinterEngine } from '../../core/engine/WinterEngine';
 import { SoundID } from '../../utils/audio/AudioTypes';
+import { audioEngine } from '../../utils/audio/AudioEngine';
 import { DataResolver } from '../../core/data/DataResolver';
 import { DamageType } from '../../entities/player/CombatTypes';
 import { StatusEffectID } from '../../types/StatusEffects';
 import { FXParticleType } from '../../types/FXTypes';
 import { WorldStreamer } from '../../core/world/WorldStreamer';
 import { COMBAT } from '../../content/constants';
-import { createIceMaterial } from '../../systems/StudioFX';
+import { createIceMaterial } from '../../utils/assets/materials';
+import { WeaponFX } from '../../systems/WeaponFX';
+import { BossRig } from '../../utils/assets/models/BossModels';
 
 // --- PERFORMANCE SCRATCHPADS (Zero-GC) ---
 const _v1 = new THREE.Vector3();
@@ -95,11 +98,109 @@ function triggerParryReaction(
         const mz = (e.mesh.position.z + playerPos.z) * 0.5;
         callbacks.spawnParticle(mx, playerPos.y + 1.15, mz, FXParticleType.SPARK, 6, undefined, undefined, 0xa8e6ff, 0.85);
     }
-    callbacks.playSound(SoundID.UI_CLICK);
+    callbacks.playSound(SoundID.COMBAT_PARRY);
 }
+
+function clearWorldIcicles() {
+    for (let i = _worldIcicles.length - 1; i >= 0; i--) {
+        const ic = _worldIcicles[i];
+        if (ic.mesh.parent) ic.mesh.parent.remove(ic.mesh);
+    }
+    _worldIcicles.length = 0;
+}
+
+const _lShPos = new THREE.Vector3();
+const _rShPos = new THREE.Vector3();
+const _lHandPos = new THREE.Vector3();
+const _rHandPos = new THREE.Vector3();
+const _fwdTmp = new THREE.Vector3();
 
 export const EnemyAttackHandler = {
     updateWorldFX: stepWorldIcicles,
+    clearWorldFX: clearWorldIcicles,
+
+    /**
+     * Shared Gårdsherren FREEZE_JUMP landing burst (icicles + ice shards + frost clouds + frost nova).
+     * Used 1:1 by BOTH live gameplay and Model Viewer!
+     */
+    spawnFreezeJumpLanding: (
+        scene: THREE.Scene | null,
+        x: number,
+        y: number,
+        z: number,
+        rad: number,
+        spawnParticle?: (x: number, y: number, z: number, type: FXParticleType, count: number, mesh?: THREE.Object3D | null, vel?: THREE.Vector3, color?: number, scale?: number, life?: number, weight?: number) => void
+    ) => {
+        if (spawnParticle) {
+            spawnParticle(x, y + 0.15, z, FXParticleType.GROUND_IMPACT, 14, undefined, undefined, 0x88f0ff, rad);
+            spawnParticle(x, y + 0.12, z, FXParticleType.FROST_NOVA, 1, undefined, undefined, 0x88f0ff, rad * 1.15, 0.55);
+            spawnParticle(x, y + 0.16, z, FXParticleType.FROST_NOVA, 1, undefined, undefined, 0xffffff, rad * 0.90, 0.35);
+            for (let i = 0; i < 14; i++) {
+                const ang = (i / 14) * Math.PI * 2;
+                const rr = rad * (0.35 + Math.random() * 0.55);
+                spawnParticle(x + Math.cos(ang) * rr, y + 0.25, z + Math.sin(ang) * rr, FXParticleType.SNOW_PUFF, 2, undefined, undefined, 0xbef2ff, 1.4);
+                spawnParticle(x + Math.cos(ang) * rr * 0.8, y + 0.2, z + Math.sin(ang) * rr * 0.8, FXParticleType.SMOKE, 1, undefined, undefined, 0xc8f4ff, 1.8);
+            }
+        }
+        if (scene) {
+            spawnWorldIcicleRing(scene, x, y, z, rad, 16);
+        }
+    },
+
+    /**
+     * Shared attack impact visuals for Model Viewer & gameplay parity.
+     */
+    spawnAttackImpactFX: (
+        scene: THREE.Scene,
+        attackType: EnemyAttackType,
+        x: number,
+        y: number,
+        z: number,
+        forwardDir: THREE.Vector3,
+        radius: number,
+        spawnParticle: (x: number, y: number, z: number, type: FXParticleType, count: number, mesh?: THREE.Object3D | null, vel?: THREE.Vector3, color?: number, scale?: number, life?: number, weight?: number) => void
+    ) => {
+        if (attackType === EnemyAttackType.SMASH) {
+            spawnParticle(x, y + 0.2, z, FXParticleType.GROUND_IMPACT, 12, undefined, undefined, undefined, radius);
+            spawnParticle(x, y + 0.1, z, FXParticleType.SHOCKWAVE, 1, undefined, undefined, 0xddccaa, radius, 0.45);
+        } else if (attackType === EnemyAttackType.FREEZE_JUMP) {
+            EnemyAttackHandler.spawnFreezeJumpLanding(scene, x, y, z, radius, spawnParticle);
+        } else if (attackType === EnemyAttackType.SCREECH) {
+            spawnParticle(x, y + 0.08, z, FXParticleType.SCREECH_WAVE, 1, undefined, undefined, 0xff22aa, radius, 0.72);
+        } else if (attackType === EnemyAttackType.BITE) {
+            spawnParticle(x + forwardDir.x * 0.55, y + 1.52, z + forwardDir.z * 0.55, FXParticleType.BLOOD_SPLATTER, 10);
+        } else if (attackType === EnemyAttackType.EXPLODE) {
+            spawnParticle(x, y + 0.8, z, FXParticleType.LARGE_FIRE, 10, undefined, undefined, undefined, 1.8);
+            spawnParticle(x, y + 0.1, z, FXParticleType.SHOCKWAVE, 1, undefined, undefined, 0xff8822, radius, 0.45);
+            spawnParticle(x, y + 0.8, z, FXParticleType.SPARK, 12, undefined, undefined, 0xffee66, 0.9);
+        } else if (attackType === EnemyAttackType.HIT) {
+            spawnParticle(x + forwardDir.x * 0.9, y + 1.2, z + forwardDir.z * 0.9, FXParticleType.SPARK, 5, undefined, undefined, 0xffaa66, 0.7);
+        }
+    },
+
+    /**
+     * Shared boss charge-phase FX (Frekvensen arm crackles + Metallkrossaren shackle arc).
+     */
+    updateBossChargeFX: (
+        scene: THREE.Scene,
+        attackType: EnemyAttackType,
+        rig: BossRig | null | undefined,
+        spawnParticle?: (x: number, y: number, z: number, type: FXParticleType, count: number, mesh?: THREE.Object3D | null, vel?: THREE.Vector3, color?: number, scale?: number, life?: number) => void
+    ) => {
+        if (!rig) return;
+        if (attackType === EnemyAttackType.ELECTRIC_BEAM) {
+            rig.leftShoulder.getWorldPosition(_lShPos);
+            rig.rightShoulder.getWorldPosition(_rShPos);
+            _lHandPos.copy(_lShPos).add(_v1.set(0.15, -0.35, 0.85));
+            _rHandPos.copy(_rShPos).add(_v2.set(-0.15, -0.35, 0.85));
+            WeaponFX.drawArmCrackles(scene, _lShPos, _lHandPos, _rShPos, _rHandPos, spawnParticle);
+            audioEngine.playSpatialSound(SoundID.BOSS_ELECTRIC_CHARGE, _lShPos, 0.55, 65, 1.0, 0.45);
+        } else if (attackType === EnemyAttackType.MAGNETIC_CHAIN && rig.chains && rig.chains.length >= 2) {
+            rig.chains[0].root.getWorldPosition(_lHandPos);
+            rig.chains[1].root.getWorldPosition(_rHandPos);
+            WeaponFX.drawArcLightning(scene, _lHandPos, _rHandPos, false);
+        }
+    },
 
     executeAttack: (e: Enemy, att: AttackDefinition, distSq: number, playerPos: THREE.Vector3, streamer: WorldStreamer, callbacks: {
         handlePlayerHit: (damage: number, attacker: Enemy | null, damageType: DamageType, damageSource: DamageID, isDoT?: boolean, effectType?: StatusEffectID, duration?: number, intensity?: number, specificAttackType?: EnemyAttackType) => boolean,
@@ -269,9 +370,9 @@ export const EnemyAttackHandler = {
                 break;
 
             case EnemyAttackType.FREEZE_JUMP:
-                // Takeoff! Damage, landing thud, ice shards, frost clouds & icicle ring trigger upon landing (in updateContinuousAttack).
+                // Takeoff whoosh! Massive ice slam & icicle eruption sound triggers on landing in updateContinuousAttack.
                 (e as any)._freezeJumpLanded = false;
-                callbacks.playSound(SoundID.ZOMBIE_ATTACK_SMASH);
+                audioEngine.playSpatialSound(SoundID.DODGE, pos, 0.72, 65, 0.65);
                 return true;
 
             case EnemyAttackType.SCREECH:
@@ -281,16 +382,18 @@ export const EnemyAttackHandler = {
                 if (callbacks.spawnParticle) {
                     callbacks.spawnParticle(pos.x, 0.08, pos.z, FXParticleType.SCREECH_WAVE, 1, undefined, undefined, 0xff22aa, effectiveRange);
                 }
-                callbacks.playSound(SoundID.BOSS_ATTACK_SCREECH);
+                audioEngine.duckMix(0.55, 0.25, 0.6);
+                audioEngine.playSpatialSound(SoundID.BOSS_ATTACK_SCREECH, pos, 0.92, 85);
                 return true;
 
             case EnemyAttackType.ELECTRIC_BEAM:
                 if (inRange) callbacks.handlePlayerHit(att.damage, e, DamageType.ELECTRIC, DamageID.ELECTRIC, false, att.effect, att.effectDuration, att.effectDamage, att.type);
-                callbacks.playSound(SoundID.BOSS_ATTACK_ELECTRIC_BEAM);
+                audioEngine.duckMix(0.60, 0.2, 0.5);
+                audioEngine.playSpatialSound(SoundID.BOSS_ATTACK_ELECTRIC_BEAM, pos, 0.90, 85);
                 return true;
             case EnemyAttackType.MAGNETIC_CHAIN:
                 if (inRange) callbacks.handlePlayerHit(att.damage, e, DamageType.ELECTRIC, DamageID.ELECTRIC, false, att.effect, att.effectDuration, att.effectDamage, att.type);
-                callbacks.playSound(SoundID.BOSS_ATTACK_MAGNETIC_CHAIN);
+                audioEngine.playSpatialSound(SoundID.BOSS_ATTACK_MAGNETIC_CHAIN, pos, 0.90, 80);
                 break;
         }
 
@@ -326,6 +429,8 @@ export const EnemyAttackHandler = {
                     const rad = att.radius || 5.0;
                     const engine = WinterEngine.getInstance();
                     engine.camera?.shake(0.48);
+                    audioEngine.duckMix(0.52, 0.16, 0.5);
+                    audioEngine.playSpatialSound(SoundID.BOSS_ATTACK_FREEZE_JUMP, pos, 0.95, 95);
 
                     if (currentDistSq < (rad * COMBAT.HYSTERESIS) * (rad * COMBAT.HYSTERESIS)) {
                         const hitLanded = callbacks.handlePlayerHit(att.damage, e, DamageType.ELECTRIC, DamageID.ELECTRIC, false, att.effect, att.effectDuration, att.effectDamage, att.type);
@@ -334,22 +439,7 @@ export const EnemyAttackHandler = {
                         }
                     }
 
-                    if (callbacks.spawnParticle) {
-                        callbacks.spawnParticle(pos.x, 0.15, pos.z, FXParticleType.GROUND_IMPACT, 14, undefined, undefined, 0x88f0ff, rad);
-                        callbacks.spawnParticle(pos.x, 0.25, pos.z, FXParticleType.FROST_NOVA, 10, undefined, undefined, 0x99f0ff, rad);
-                        // Spray of ice crystal particles + frost clouds around the circle
-                        for (let i = 0; i < 14; i++) {
-                            const ang = (i / 14) * Math.PI * 2;
-                            const rr = rad * (0.35 + Math.random() * 0.55);
-                            callbacks.spawnParticle(pos.x + Math.cos(ang) * rr, 0.25, pos.z + Math.sin(ang) * rr, FXParticleType.SNOW_PUFF, 2, undefined, undefined, 0xbef2ff, 1.4);
-                            callbacks.spawnParticle(pos.x + Math.cos(ang) * rr * 0.8, 0.2, pos.z + Math.sin(ang) * rr * 0.8, FXParticleType.SMOKE, 1, undefined, undefined, 0xc8f4ff, 1.8);
-                        }
-                    }
-
-                    // Erupt 16 glossy ice-material icicles around the entire landing circle!
-                    if (engine.scene) {
-                        spawnWorldIcicleRing(engine.scene, pos.x, 0.0, pos.z, rad, 16);
-                    }
+                    EnemyAttackHandler.spawnFreezeJumpLanding(engine.scene || null, pos.x, 0.0, pos.z, rad, callbacks.spawnParticle);
                 }
                 break;
             }
@@ -358,13 +448,13 @@ export const EnemyAttackHandler = {
                 // Spawn ~15 violently pulsating sonic rings at ground level throughout the screech!
                 const ringTimer = ((e as any)._screechRingTimer || 0) + delta;
                 const count = (e as any)._screechRingCount || 0;
-                if (ringTimer >= 0.19 && count < 15) {
+                if (ringTimer >= 0.16 && count < 15) {
                     (e as any)._screechRingTimer = 0;
                     (e as any)._screechRingCount = count + 1;
                     const rad = att.radius || 10.0;
-                    const col = count % 3 === 0 ? 0xff22aa : (count % 3 === 1 ? 0xff66dd : 0xffffff);
+                    const col = count % 3 === 0 ? 0xff22aa : (count % 3 === 1 ? 0xff66dd : 0xcc44ff);
                     if (callbacks.spawnParticle) {
-                        callbacks.spawnParticle(pos.x, 0.08, pos.z, FXParticleType.SCREECH_WAVE, 1, undefined, undefined, col, rad);
+                        callbacks.spawnParticle(pos.x, 0.08, pos.z, FXParticleType.SCREECH_WAVE, 1, undefined, undefined, col, rad, 0.72);
                     }
                 } else {
                     (e as any)._screechRingTimer = ringTimer;
@@ -373,57 +463,66 @@ export const EnemyAttackHandler = {
             }
 
             case EnemyAttackType.ELECTRIC_BEAM: {
-                if (callbacks.spawnParticle) {
-                    // Direction toward player
-                    const invDist = (dist > 0.0001) ? 1.0 / dist : 0.0;
-                    const fx = invDist > 0 ? dx * invDist : Math.sin(e.mesh.rotation.y);
-                    const fz = invDist > 0 ? dz * invDist : Math.cos(e.mesh.rotation.y);
-                    // Right vector perpendicular to forward
-                    const rx = fz;
-                    const rz = -fx;
+                const engine = WinterEngine.getInstance();
+                const scene = engine.scene;
+                const invDist = (dist > 0.0001) ? 1.0 / dist : 0.0;
+                const fx = invDist > 0 ? dx * invDist : Math.sin(e.mesh.rotation.y);
+                const fz = invDist > 0 ? dz * invDist : Math.cos(e.mesh.rotation.y);
+                const rx = fz;
+                const rz = -fx;
 
+                const rig = e.mesh.userData?.rig as BossRig | undefined;
+                if (rig) {
+                    rig.leftShoulder.getWorldPosition(_lShPos);
+                    rig.rightShoulder.getWorldPosition(_rShPos);
+                    _lHandPos.set(_lShPos.x + fx * 1.25 - rx * 0.1, _lShPos.y - 0.05, _lShPos.z + fz * 1.25 - rz * 0.1);
+                    _rHandPos.set(_rShPos.x + fx * 1.25 + rx * 0.1, _rShPos.y - 0.05, _rShPos.z + fz * 1.25 + rz * 0.1);
+                } else {
                     const handY = pos.y + 1.95;
-                    const handFwd = 0.85;
-                    const handSide = 0.72;
-                    // Left & right hand world positions
-                    _v3.set(pos.x + fx * handFwd - rx * handSide, handY, pos.z + fz * handFwd - rz * handSide);
-                    _v4.set(pos.x + fx * handFwd + rx * handSide, handY, pos.z + fz * handFwd + rz * handSide);
-                    // Convergence focal node ~1.8m ahead of hands
-                    _v5.set(pos.x + fx * (handFwd + 1.8), handY, pos.z + fz * (handFwd + 1.8));
+                    _lShPos.set(pos.x - rx * 0.7, handY, pos.z - rz * 0.7);
+                    _rShPos.set(pos.x + rx * 0.7, handY, pos.z + rz * 0.7);
+                    _lHandPos.set(pos.x + fx * 0.85 - rx * 0.72, handY, pos.z + fz * 0.85 - rz * 0.72);
+                    _rHandPos.set(pos.x + fx * 0.85 + rx * 0.72, handY, pos.z + fz * 0.85 + rz * 0.72);
+                }
 
-                    // Crackling sparks & arcs on BOTH hands/arms
-                    callbacks.spawnParticle(_v3.x, _v3.y, _v3.z, FXParticleType.SPARK, 2, undefined, undefined, 0x55eeff, 0.9);
-                    callbacks.spawnParticle(_v4.x, _v4.y, _v4.z, FXParticleType.SPARK, 2, undefined, undefined, 0x55eeff, 0.9);
-                    callbacks.spawnParticle(_v3.x, _v3.y, _v3.z, FXParticleType.ELECTRIC_FLASH, 1, undefined, undefined, 0xffffff, 0.8);
-                    callbacks.spawnParticle(_v4.x, _v4.y, _v4.z, FXParticleType.ELECTRIC_FLASH, 1, undefined, undefined, 0xffffff, 0.8);
+                const beamLen = dist > 0.1 ? Math.min(r, dist) : r;
+                _fwdTmp.set(fx, 0, fz).normalize();
 
-                    // ~10 converging electric beams (5 from left hand + 5 from right hand -> focal point)
-                    for (let bi = 0; bi < 5; bi++) {
-                        const jx = (Math.random() - 0.5) * 0.25;
-                        const jy = (Math.random() - 0.5) * 0.25;
-                        const jz = (Math.random() - 0.5) * 0.25;
-                        _v2.set(_v5.x - (_v3.x + jx), _v5.y - (_v3.y + jy), _v5.z - (_v3.z + jz));
-                        callbacks.spawnParticle(_v3.x + jx, _v3.y + jy, _v3.z + jz, FXParticleType.ELECTRIC_BEAM, 1, undefined, _v2, 0x55eeff, 0.75);
-
-                        _v2.set(_v5.x - (_v4.x - jx), _v5.y - (_v4.y - jy), _v5.z - (_v4.z - jz));
-                        callbacks.spawnParticle(_v4.x - jx, _v4.y - jy, _v4.z - jz, FXParticleType.ELECTRIC_BEAM, 1, undefined, _v2, 0x55eeff, 0.75);
+                // Shared 1:1 Frekvensen composite 3D plasma beam + 10 converging arcs + arm crackles!
+                const fxTimer = ((e as any)._beamFxTimer || 0) + delta;
+                if (fxTimer >= 0.065) {
+                    (e as any)._beamFxTimer = 0;
+                    if (scene) {
+                        WeaponFX.drawArmCrackles(scene, _lShPos, _lHandPos, _rShPos, _rHandPos, callbacks.spawnParticle);
+                        WeaponFX.drawCompositeElectricBeam(scene, _lHandPos, _rHandPos, _fwdTmp, beamLen, callbacks.spawnParticle);
                     }
+                } else {
+                    (e as any)._beamFxTimer = fxTimer;
+                }
 
-                    // Thick composite main beam from focal point straight to player!
-                    const beamLen = dist > 0.1 ? Math.min(r, dist) : r;
-                    _v2.set(fx * beamLen, (playerPos.y + 1.0 - _v5.y), fz * beamLen);
-                    callbacks.spawnParticle(_v5.x, _v5.y, _v5.z, FXParticleType.ELECTRIC_BEAM, 1, undefined, _v2, 0xffffff, 2.8);
-                    callbacks.spawnParticle(_v5.x, _v5.y, _v5.z, FXParticleType.ELECTRIC_BEAM, 1, undefined, _v2, 0x33ddff, 4.2);
-
-                    if (currentDistSq < rangeSq) {
+                if (currentDistSq < rangeSq) {
+                    if (callbacks.spawnParticle) {
                         callbacks.spawnParticle(playerPos.x, playerPos.y + 1.0, playerPos.z, FXParticleType.ELECTRIC_FLASH, 2);
-                        callbacks.handlePlayerHit(att.damage * delta, e, DamageType.ELECTRIC, DamageID.ELECTRIC, true, att.effect, att.effectDuration, att.effectDamage, att.type);
                     }
+                    callbacks.handlePlayerHit(att.damage * delta, e, DamageType.ELECTRIC, DamageID.ELECTRIC, true, att.effect, att.effectDuration, att.effectDamage, att.type);
                 }
                 break;
             }
 
-            case EnemyAttackType.MAGNETIC_CHAIN:
+            case EnemyAttackType.MAGNETIC_CHAIN: {
+                const engine = WinterEngine.getInstance();
+                const rig = e.mesh.userData?.rig as BossRig | undefined;
+                const chainFxTimer = ((e as any)._chainFxTimer || 0) + delta;
+                if (chainFxTimer >= 0.075) {
+                    (e as any)._chainFxTimer = 0;
+                    if (engine.scene && rig) {
+                        // Shared 1:1 Metallkrossaren electrified chain lightning (root -> hook) + hook sparks!
+                        WeaponFX.drawChainLightning(engine.scene, rig, callbacks.spawnParticle);
+                    }
+                } else {
+                    (e as any)._chainFxTimer = chainFxTimer;
+                }
+
                 if (currentDistSq < rangeSq) {
                     if (callbacks.spawnParticle) callbacks.spawnParticle(pos.x, pos.y + 1.5, pos.z, FXParticleType.MAGNETIC_SPARKS, 2);
                     callbacks.handlePlayerHit(att.damage * delta, e, DamageType.PHYSICAL, DamageID.PHYSICAL, true, att.effect, att.effectDuration, att.effectDamage, att.type);
@@ -437,6 +536,7 @@ export const EnemyAttackHandler = {
                     }
                 }
                 break;
+            }
         }
     }
 };

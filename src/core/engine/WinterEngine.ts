@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SETTINGS_DEFAULT, SKY_SYSTEM } from '../../content/constants';
+import { SETTINGS_DEFAULT, SKY_SYSTEM, LIGHT_SYSTEM } from '../../content/constants';
 import { GameSettings } from '../../types/StateTypes';
 import { InputManager } from './InputManager';
 import { CameraSystem } from '../../systems/CameraSystem';
@@ -171,8 +171,11 @@ export class WinterEngine {
 
         (window as any).WinterEngineInstance = this;
 
-        this.registerSystem(SystemID.CAMERA, this.camera);
+        // Camera is updated explicitly right before render in animate() — register non-tickable to avoid double update!
+        this.registerSystem(SystemID.CAMERA, this.camera, false);
         this.registerSystem(SystemID.INPUT, this.input);
+        this.registerSystem(SystemID.SKY, skySystem, false);
+        this.registerSystem(SystemID.WIND, windSystem, false);
         this.registerSystem(SystemID.GROUND, groundSystem, false);
         this.registerSystem(SystemID.WATER, waterSystem, false);
         this.registerSystem(SystemID.WEATHER, weatherSystem, false);
@@ -197,10 +200,10 @@ export class WinterEngine {
 
         // Reserve slots for PBR, Water, EnvMaps, etc.
         const safeShadowLimit = Math.max(0, maxTextures - 12);
-        this.maxSafeShadows = 1; //Math.min(LIGHT_SYSTEM.MAX_SHADOW_CASTING_LIGHTS, safeShadowLimit);
+        this.maxSafeShadows = Math.min(LIGHT_SYSTEM.MAX_SHADOW_CASTING_LIGHTS, safeShadowLimit);
 
-        // We trust the user's UI settings for performance scaling, but we establish the absolute engine bounds here.
-        this.maxVisibleLights = 5;//LIGHT_SYSTEM.MAX_VISIBLE_LIGHTS;
+        // Keep engine bounds 1:1 synchronized with LightSystem & AssetPreloader shader cache keys
+        this.maxVisibleLights = LIGHT_SYSTEM.MAX_VISIBLE_LIGHTS;
 
         console.log(`[WinterEngine] GPU MaxTextures: ${maxTextures}. Max Visible Lights: ${this.maxVisibleLights}. Max Allowed Shadows: ${this.maxSafeShadows}`);
     }
@@ -276,21 +279,12 @@ export class WinterEngine {
         this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
         this.renderer.toneMappingExposure = 1.15;
 
-        // Depth Texture Support for Soft Fog/Particles (Downscaled target on mobile to protect fill-rate)
-        if (this.settings.volumetricFog && !isMobile) {
-            const targetW = isMobile ? Math.floor(window.innerWidth * 0.5) : window.innerWidth;
-            const targetH = isMobile ? Math.floor(window.innerHeight * 0.5) : window.innerHeight;
-            this.depthTexture = new THREE.DepthTexture(targetW, targetH);
-            this.renderTarget = new THREE.WebGLRenderTarget(targetW, targetH, {
-                depthTexture: this.depthTexture,
-                depthBuffer: true
-            });
-
-            // Fullscreen quad for blitting the result back to the screen
-            const quadGeo = new THREE.PlaneGeometry(2, 2);
-            const quadMat = new THREE.MeshBasicMaterial({ map: this.renderTarget.texture });
-            this.screenQuad = new THREE.Mesh(quadGeo, quadMat);
-        }
+        // Direct hardware-MSAA single-pass rendering:
+        // Volumetric fog planes use hardware depthTest: true directly against the backbuffer,
+        // avoiding a costly full-screen off-screen FBO + blit pass and preserving full hardware MSAA!
+        this.depthTexture = null;
+        this.renderTarget = null;
+        this.screenQuad = null;
 
         // The canvas never needs pointer events on any device.
         // All interactions are captured by the GameSessionUI click-catcher overlay,

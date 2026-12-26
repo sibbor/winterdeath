@@ -1375,7 +1375,7 @@ export const Sector0: SectorDef = {
                             if (data.hasLanded && !data.hasLanded[i] && events.playSound && explosionTime) {
                                 if (simTime - explosionTime < 10000) {
                                     if (!isTire || Math.abs(data.velocities[ix + 1]) > 2) {
-                                        events.playSound(isTire ? SoundID.IMPACT_METAL : SoundID.IMPACT_METAL);
+                                        events.playSound(isTire ? SoundID.BODY_FALL_SNOW : SoundID.IMPACT_METAL);
                                     }
                                 }
                                 if (Math.abs(data.velocities[ix + 1]) < 2) data.hasLanded[i] = 1;

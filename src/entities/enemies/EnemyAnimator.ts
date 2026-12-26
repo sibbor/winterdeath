@@ -1,7 +1,17 @@
 import * as THREE from 'three';
 import { Enemy, AIState, EnemyFlags } from '../../entities/enemies/EnemyTypes';
 import { EnemyAttackType } from '../../entities/player/CombatTypes';
-import { BossModels } from '../../utils/assets/models/BossModels';
+import { BossAnimator, BossAnimState } from './BossAnimator';
+
+const _bossAnimState: BossAnimState = {
+    mode: 'idle',
+    attackType: EnemyAttackType.HIT,
+    attackProgress: 0,
+    walkPhase: 0,
+    seed: 0,
+    baseY: 0,
+    driveRootTransform: false,
+};
 
 const PI = Math.PI;
 const HALF_PI = Math.PI * 0.5;
@@ -491,209 +501,34 @@ export const EnemyAnimator = {
             }
         }
 
-        // --- ARTICULATED BOSS RIG ANIMATION (Zero-GC, Unique Per-Attack Choreography) ---
+        // --- ARTICULATED BOSS RIG ANIMATION (Shared SSoT BossAnimator — 1:1 with Model Viewer!) ---
         const rig = mesh.userData?.rig;
         if (rig) {
-            const smooth = Math.min(1.0, 14 * Math.max(0.001, simDelta));
-            let lHipX = 0, rHipX = 0;
-            let lKneeX = 0, rKneeX = 0;
-            let lShX = -0.22, rShX = -0.22, lShZ = 0.12, rShZ = -0.12;
-            let torsoX = 0.06, torsoY = 0, headX = 0;
-            let jawX = 0.10;
-            let chainMode: 'mounted' | 'grab' | 'whip' | 'reattach' = 'mounted';
-            let chainPhase = 0;
+            const idHash = e.id ? e.id.charCodeAt(e.id.length - 1) : 0;
+            const bossSeed = (idHash * 1.6180339) + (e.spawnPos ? (e.spawnPos.x * 0.17 + e.spawnPos.z * 0.11) : 0);
 
-            const isMoving = state === AIState.CHASE || state === AIState.WANDER;
             if (isAttacking && e.currentAttackIndex !== undefined && e.attacks) {
                 const att = e.attacks[e.currentAttackIndex];
-                const attType = att?.type;
-                const p = _animState.progress;
-
-                if (state === AIState.ATTACK_CHARGE) {
-                    if (attType === EnemyAttackType.FREEZE_JUMP) {
-                        // True deep knee-bend squat (knees bend deeply, torso stays upright & coiled!)
-                        lHipX = -0.82 * p;
-                        rHipX = -0.82 * p;
-                        lKneeX = 1.52 * p;
-                        rKneeX = 1.52 * p;
-                        torsoX = 0.14 * p;
-                        lShX = 0.38 * p;
-                        rShX = 0.38 * p;
-                        lShZ = 0.32 * p;
-                        rShZ = -0.32 * p;
-                        headX = -0.18 * p;
-                        jawX = 0.45 * p;
-                    } else if (attType === EnemyAttackType.SMASH) {
-                        lShX = -2.75 * p;
-                        rShX = -2.75 * p;
-                        lShZ = 0.28 * p;
-                        rShZ = -0.28 * p;
-                        torsoX = -0.22 * p;
-                        jawX = 0.55 * p;
-                    } else if (attType === EnemyAttackType.SCREECH) {
-                        lShZ = 1.05 * p;
-                        rShZ = -1.05 * p;
-                        lShX = -0.85 * p;
-                        rShX = -0.85 * p;
-                        torsoX = -0.32 * p;
-                        headX = -0.35 * p;
-                        jawX = 0.95 * p;
-                    } else if (attType === EnemyAttackType.ELECTRIC_BEAM) {
-                        lShX = -1.25 * p;
-                        rShX = -1.45 * p;
-                        lShZ = 0.45 * p;
-                        rShZ = -0.45 * p;
-                        torsoX = 0.18 * p;
-                        jawX = 0.72 * p;
-                    } else if (attType === EnemyAttackType.MAGNETIC_CHAIN) {
-                        // Reach BOTH hands to chest shackles, grab & detach BOTH chains from body!
-                        lShX = -0.75 * p;
-                        rShX = -0.75 * p;
-                        lShZ = -0.32 * p;
-                        rShZ = 0.32 * p;
-                        torsoX = 0.12 * p;
-                        jawX = 0.55 * p;
-                        chainMode = 'grab';
-                        chainPhase = p;
-                    } else {
-                        rShX = -2.05 * p;
-                        rShZ = -0.42 * p;
-                        lShX = -0.35 * p;
-                        torsoY = -0.52 * p;
-                        jawX = 0.45 * p;
-                    }
-                } else if (state === AIState.ATTACKING) {
-                    const slam = Math.sin(p * PI);
-                    if (attType === EnemyAttackType.FREEZE_JUMP) {
-                        if (p < 0.78) {
-                            const airP = p / 0.78;
-                            const slamDown = Math.max(0, (airP - 0.55) / 0.45);
-                            lShX = -2.65 + slamDown * 2.95;
-                            rShX = -2.65 + slamDown * 2.95;
-                            lShZ = 0.32;
-                            rShZ = -0.32;
-                            lHipX = 0.25 * Math.sin(airP * PI);
-                            rHipX = -0.15 * Math.sin(airP * PI);
-                            lKneeX = 0.35 * Math.sin(airP * PI);
-                            rKneeX = 0.45 * Math.sin(airP * PI);
-                            torsoX = -0.16 + slamDown * 0.55;
-                            jawX = 0.85;
-                        } else {
-                            const landP = (p - 0.78) / 0.22;
-                            const sq = 1.0 - landP;
-                            lShX = 0.35 * sq;
-                            rShX = 0.35 * sq;
-                            lHipX = -0.68 * sq;
-                            rHipX = -0.68 * sq;
-                            lKneeX = 1.25 * sq;
-                            rKneeX = 1.25 * sq;
-                            torsoX = 0.28 * sq;
-                            jawX = 0.5 * sq;
-                        }
-                    } else if (attType === EnemyAttackType.SMASH) {
-                        const drop = Math.min(1.0, p * 4.0);
-                        lShX = -2.6 + drop * 3.1;
-                        rShX = -2.6 + drop * 3.1;
-                        torsoX = -0.20 + drop * 0.65;
-                        jawX = 0.75 * (1.0 - p * 0.5);
-                    } else if (attType === EnemyAttackType.SCREECH) {
-                        const shudder = Math.sin(renderTime * 0.05) * 0.16;
-                        lShZ = 1.10 + shudder;
-                        rShZ = -1.10 - shudder;
-                        torsoX = -0.25 + shudder * 0.5;
-                        headX = -0.32;
-                        jawX = 1.05 + shudder;
-                    } else if (attType === EnemyAttackType.ELECTRIC_BEAM) {
-                        const jitter = Math.sin(renderTime * 0.06) * 0.14;
-                        lShX = -1.65 + jitter;
-                        rShX = -1.65 - jitter;
-                        torsoX = 0.25;
-                        jawX = 0.85 + Math.abs(jitter);
-                    } else if (attType === EnemyAttackType.MAGNETIC_CHAIN) {
-                        if (p < 0.78) {
-                            // Full 360° whirlwind spin sweeping BOTH expanded 20-link electrified chains!
-                            const whipP = p / 0.78;
-                            const spinWave = Math.sin(whipP * PI * 4.0);
-                            mesh.rotation.y += simDelta * 10.5; // Continuous heavy 360° spin!
-                            // Natural flexible sweeping arms flung outward to drive the spinning chains
-                            lShX = -0.65 + spinWave * 0.35;
-                            rShX = -0.65 - spinWave * 0.35;
-                            lShZ = 1.05 + Math.cos(whipP * PI * 4.0) * 0.22;
-                            rShZ = -1.05 - Math.cos(whipP * PI * 4.0) * 0.22;
-                            torsoX = 0.12 + Math.abs(spinWave) * 0.08;
-                            torsoY = spinWave * 0.25;
-                            jawX = 0.78;
-                            chainMode = 'whip';
-                            chainPhase = whipP;
-                        } else {
-                            // Slow down spin, retract links & snap both chains back onto chest shackles!
-                            const reP = (p - 0.78) / 0.22;
-                            lShX = THREE.MathUtils.lerp(-0.65, -0.45, reP);
-                            rShX = THREE.MathUtils.lerp(-0.65, -0.45, reP);
-                            lShZ = THREE.MathUtils.lerp(1.05, -0.25, reP);
-                            rShZ = THREE.MathUtils.lerp(-1.05, 0.25, reP);
-                            jawX = 0.4 * (1 - reP);
-                            chainMode = 'reattach';
-                            chainPhase = reP;
-                        }
-                    } else {
-                        rShX = -1.8 + slam * 2.75;
-                        rShZ = -0.4 + slam * 0.95;
-                        torsoY = -0.45 + slam * 1.05;
-                        torsoX = 0.25 * slam;
-                        jawX = 0.65 * slam;
-                    }
-                }
-            } else if (isMoving) {
-                const idHash = e.id ? e.id.charCodeAt(e.id.length - 1) : 0;
-                const bossSeed = (idHash * 1.6180339) + (e.spawnPos ? (e.spawnPos.x * 0.17 + e.spawnPos.z * 0.11) : 0);
-                const phase = ((e.walkTime || 0) * 0.0068) + bossSeed;
-                const stride = Math.sin(phase);
-                const isChasing = state === AIState.CHASE;
-                lHipX = stride * 0.68;
-                rHipX = -stride * 0.68;
-                lKneeX = Math.max(0, Math.sin(phase - 0.9)) * 0.85;
-                rKneeX = Math.max(0, Math.sin(phase + PI - 0.9)) * 0.85;
-                const baseArm = isChasing ? -0.78 : -0.30;
-                lShX = baseArm - stride * 0.48;
-                rShX = baseArm + stride * 0.48;
-                torsoX = isChasing ? 0.18 : 0.06;
-                torsoY = -stride * 0.18;
+                _bossAnimState.mode = state === AIState.ATTACK_CHARGE ? 'attack_charge' : 'attack_strike';
+                _bossAnimState.attackType = att ? att.type : EnemyAttackType.HIT;
+                _bossAnimState.attackProgress = _animState.progress;
+            } else if (state === AIState.CHASE) {
+                _bossAnimState.mode = 'chase';
+                _bossAnimState.attackProgress = 0;
+            } else if (state === AIState.WANDER) {
+                _bossAnimState.mode = 'wander';
+                _bossAnimState.attackProgress = 0;
             } else {
-                const idHash = e.id ? e.id.charCodeAt(e.id.length - 1) : 0;
-                const bossSeed = (idHash * 1.6180339) + (e.spawnPos ? e.spawnPos.x * 0.17 : 0);
-                const idle = Math.sin(renderTime * 0.003 + bossSeed);
-                lShX = -0.22 + idle * 0.08;
-                rShX = -0.22 - idle * 0.08;
-                lShZ = 0.12 + idle * 0.04;
-                rShZ = -0.12 - idle * 0.04;
+                _bossAnimState.mode = 'idle';
+                _bossAnimState.attackProgress = 0;
             }
 
-            rig.leftHip.rotation.x += (lHipX - rig.leftHip.rotation.x) * smooth;
-            rig.rightHip.rotation.x += (rHipX - rig.rightHip.rotation.x) * smooth;
-            if (rig.leftKnee) rig.leftKnee.rotation.x += (lKneeX - rig.leftKnee.rotation.x) * smooth;
-            if (rig.rightKnee) rig.rightKnee.rotation.x += (rKneeX - rig.rightKnee.rotation.x) * smooth;
-            rig.leftShoulder.rotation.x += (lShX - rig.leftShoulder.rotation.x) * smooth;
-            rig.rightShoulder.rotation.x += (rShX - rig.rightShoulder.rotation.x) * smooth;
-            rig.leftShoulder.rotation.z += (lShZ - rig.leftShoulder.rotation.z) * smooth;
+            _bossAnimState.walkPhase = ((e.walkTime || 0) * 0.0068) + bossSeed;
+            _bossAnimState.seed = bossSeed;
+            _bossAnimState.baseY = _animState.baseY;
+            _bossAnimState.driveRootTransform = false;
 
-            if (rig.chains) {
-                BossModels.updateChains(rig, chainMode, chainPhase, isMoving ? 1.0 : 0.0, renderTime * 0.001, simDelta);
-            }
-            rig.rightShoulder.rotation.z += (rShZ - rig.rightShoulder.rotation.z) * smooth;
-            rig.torso.rotation.x += (torsoX - rig.torso.rotation.x) * smooth;
-            rig.torso.rotation.y += (torsoY - rig.torso.rotation.y) * smooth;
-            rig.head.rotation.x += (headX - rig.head.rotation.x) * smooth;
-            if (rig.jaw) {
-                rig.jaw.rotation.x += (jawX - rig.jaw.rotation.x) * smooth;
-            }
-            if (rig.core) {
-                const pulse = 1.0 + Math.sin(renderTime * 0.008) * 0.12;
-                const bs = rig.coreBaseScale;
-                if (bs) {
-                    rig.core.scale.set(bs.x * pulse, bs.y * pulse, bs.z * pulse);
-                }
-            }
+            BossAnimator.update(mesh, rig, _bossAnimState, renderTime, simDelta);
         }
     }
 };

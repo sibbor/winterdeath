@@ -926,6 +926,26 @@ export class WaterSystem implements System {
         this.playerWasInWater = false;
     }
 
+    /**
+     * Zero-GC squared distance from world (x, z) to the nearest water body's shoreline edge.
+     * Returns 0 when inside water, Infinity when no water surfaces exist in the current sector.
+     */
+    public getNearestEdgeDistanceSq(x: number, z: number): number {
+        const len = this.surfaces.length;
+        if (len === 0) return Infinity;
+        let minDistSq = Infinity;
+        for (let i = 0; i < len; i++) {
+            const b = this.surfaces[i].bounds;
+            const halfW = b.width * 0.5;
+            const halfD = b.depth * 0.5;
+            const dx = Math.max(0, Math.abs(x - b.x) - halfW);
+            const dz = Math.max(0, Math.abs(z - b.z) - halfD);
+            const dSq = dx * dx + dz * dz;
+            if (dSq < minDistSq) minDistSq = dSq;
+        }
+        return minDistSq;
+    }
+
     public reAttach(newScene: THREE.Scene): void {
         this.scene = newScene;
         const len = this.surfaces.length;

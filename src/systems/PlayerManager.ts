@@ -62,6 +62,8 @@ export class PlayerManager implements System {
         activeWeapon: 0,
         isFiring: false,
         isChargingThrow: false,
+        isReloading: false,
+        reloadProgress: 0,
         lastShotTime: 0
     };
 
@@ -164,6 +166,12 @@ export class PlayerManager implements System {
             this.animStateScratch.activeWeapon = state.combat.activeWeapon;
             this.animStateScratch.isFiring = !!state.inputState?.fire;
             this.animStateScratch.isChargingThrow = state.combat.throwChargeStart > 0;
+            this.animStateScratch.isReloading = !!state.combat.isReloading;
+            if (state.combat.isReloading && state.combat.reloadDuration > 0) {
+                this.animStateScratch.reloadProgress = Math.max(0, Math.min(1, 1.0 - (state.combat.reloadEndTime - simTime) / state.combat.reloadDuration));
+            } else {
+                this.animStateScratch.reloadProgress = 0;
+            }
             this.animStateScratch.lastShotTime = state.combat.lastShotTime || 0;
 
             // Zero-GC active 3D weapon model swap

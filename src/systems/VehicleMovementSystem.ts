@@ -3,7 +3,7 @@ import { System, SystemID } from './System';
 import { GameSessionLogic } from '../game/session/GameSessionLogic';
 import { FXSystem } from './FXSystem';
 import { FXParticleType } from '../types/FXTypes';
-import { VehicleSounds } from '../utils/audio/AudioLib';
+import { VehicleSounds, GamePlaySounds } from '../utils/audio/AudioLib';
 import { audioEngine } from '../utils/audio/AudioEngine';
 import { VehicleDef } from '../content/vehicles';
 import { MaterialType } from '../content/environment';
@@ -296,19 +296,47 @@ export class VehicleMovementSystem implements System {
             const speedRatio = speed / Math.max(1.0, maxSpeedMS);
             const normSpeed = Math.min(1.0, speedRatio);
             state.vehicle.engineState = VehicleEngineState.RUNNING;
-            VehicleSounds.updateEngine(vState.engineVoiceIdx, normSpeed);
+            VehicleSounds.updateEngine(vState.engineVoiceIdx, Math.min(1.0, normSpeed * 0.75 + Math.abs(throttle) * 0.35), def.category);
+
+            // Pneumatic air-brake hiss for heavy buses, trucks & ambulances on hard braking
+            if (isBraking && def.category === VehicleCategory.TRUCK && speed > 5.0) {
+                VehicleSounds.playAirBrake();
+            }
 
             const isSkidding = absLatSpeed > 4.5 || (speedSq > 25 && Math.abs(angVel.y) > 0.8);
             state.vehicle.isSkidding = isSkidding;
             if (def.category !== VehicleCategory.BOAT) {
                 if (isSkidding) {
-                    if (vState.skidVoiceIdx === -1) vState.skidVoiceIdx = VehicleSounds.startSkid();
+                    if (vState.skidVoiceIdx === -1) {
+                        const groundMat = session.systems.worldStreamer?.getGroundMaterial(vehicle.position.x, vehicle.position.z) || MaterialType.SNOW;
+                        const onHardRoad = groundMat === MaterialType.ASPHALT || groundMat === MaterialType.CONCRETE || groundMat === MaterialType.METAL;
+                        vState.skidVoiceIdx = VehicleSounds.startSkid(!onHardRoad);
+                    }
                     VehicleSounds.updateSkid(vState.skidVoiceIdx, Math.min(1.0, absLatSpeed / 10.0));
                 } else if (vState.skidVoiceIdx !== -1) {
-                    audioEngine.stopVoice(vState.skidVoiceIdx);
+                    audioEngine.stopVoice(vState.skidVoiceIdx, 0.12);
                     vState.skidVoiceIdx = -1;
                 }
                 if (speedSq > 4.0) {
+                    const groundMatCenter = session.systems.worldStreamer?.getGroundMaterial(vehicle.position.x, vehicle.position.z) || 0;
+                    // Bush/foliage rustling when driving through plant cover or brushing roadside hedges/bushes
+                    if (groundMatCenter === MaterialType.PLANT && Math.random() < delta * 6.5) {
+                        GamePlaySounds.playVegetationStep(Math.random() > 0.5, Math.min(1.6, 0.8 + speedRatio * 0.9));
+                    } else if (Math.random() < delta * 8.0 && session.systems.worldStreamer) {
+                        const obsPool = session.systems.worldStreamer.getObstaclePool();
+                        const oIdx = obsPool.nextIndex();
+                        const hitRad = (def.size.x > def.size.z ? def.size.x : def.size.z) * 0.5 + 1.4;
+                        session.systems.worldStreamer.getNearbyObstacles(vehicle.position.x, vehicle.position.z, hitRad, oIdx);
+                        const nearObs = obsPool.getPool(oIdx);
+                        const oCount = obsPool.getCount(oIdx);
+                        for (let k = 0; k < oCount; k++) {
+                            if (nearObs[k] && nearObs[k].materialId === MaterialType.PLANT) {
+                                GamePlaySounds.playVegetationStep(Math.random() > 0.5, Math.min(1.5, 0.7 + speedRatio * 0.8));
+                                break;
+                            }
+                        }
+                    }
+
                     if (Math.random() < speedRatio * 0.3) {
                         _v1.copy(_forward).multiplyScalar(-def.size.z * 0.45);
                         const groundX = vehicle.position.x + _v1.x;

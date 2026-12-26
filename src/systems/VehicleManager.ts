@@ -40,9 +40,9 @@ export const VehicleManager = {
         const speed = vState.speed || 0;
         const throttle = vState.throttle || 0;
 
-        // Simple RPM simulation: Idle + (Throttle * 0.5) + (Speed * 0.05)
-        const rpm = 0.2 + (Math.abs(throttle) * 0.5) + (speed * 0.05);
-        VehicleSounds.updateEngine(vState.engineVoiceIdx, Math.min(1.0, rpm));
+        // Dynamic RPM simulation: Idle + (Throttle * 0.5) + (Speed * 0.015)
+        const rpm = 0.15 + (Math.abs(throttle) * 0.45) + (speed / Math.max(15, def.maxSpeed)) * 0.55;
+        VehicleSounds.updateEngine(vState.engineVoiceIdx, Math.min(1.0, rpm), def.category);
     },
 
     tick: (session: GameSessionLogic, playerGroup: THREE.Group, delta: number, simTime: number, renderTime: number) => {
@@ -356,7 +356,7 @@ export const VehicleManager = {
         if (hitAnyone) {
             if (isHeavyHit) {
                 vState.suspVelY += 2.0;
-                VehicleSounds.playImpact(isHeavyHit ? VehicleImpactIntensity.HEAVY : VehicleImpactIntensity.LIGHT);
+                VehicleSounds.playImpact(isHeavyHit ? VehicleImpactIntensity.HEAVY : VehicleImpactIntensity.LIGHT, vehicle.position);
             }
         }
     },
@@ -407,7 +407,7 @@ export const VehicleManager = {
 
                 const impactSpeed = Math.abs(impactDot);
                 if (impactSpeed > 2.0) {
-                    VehicleSounds.playImpact(impactSpeed > 10.0 ? VehicleImpactIntensity.HEAVY : VehicleImpactIntensity.LIGHT);
+                    VehicleSounds.playImpact(impactSpeed > 10.0 ? VehicleImpactIntensity.HEAVY : VehicleImpactIntensity.LIGHT, vehicle.position);
                 }
             }
         }

@@ -153,7 +153,7 @@ export const MATERIALS_FOG = {
                 fragmentShader,
                 transparent: true,
                 depthWrite: false,
-                depthTest: false, // Occlusion handled cleanly via uDepthTexture
+                depthTest: true, // Hardware depth occlusion directly against the MSAA backbuffer (zero FBO blit pass!)
                 blending: THREE.NormalBlending
             });
             _fogMaterial.uniforms = FOG_UNIFORMS;

@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { t, setLocale, getLocale } from '../../../utils/i18n';
 import { UISounds } from '../../../utils/audio/AudioLib';
+import { audioEngine } from '../../../utils/audio/AudioEngine';
+import { SoundID } from '../../../utils/audio/AudioTypes';
 import { GameSettings } from '../../../types/StateTypes';
-import { SHADOW_PRESETS } from '../../../content/constants';
+import { SHADOW_PRESETS, SETTINGS_DEFAULT } from '../../../content/constants';
 import { useOrientation } from '../../../hooks/useOrientation';
 import ModalLayout, { TacticalCard, TacticalButton, TacticalTab } from './ModalLayout';
 import { InputAction, INPUT_KEY_MAP } from '../../../core/engine/InputManager';
@@ -36,11 +38,17 @@ interface ScreenSettingsProps {
 const ScreenSettings: React.FC<ScreenSettingsProps> = React.memo(({ onClose, settings, onUpdateGraphics, isMobileDevice }) => {
     const { isLandscapeMode } = useOrientation();
     const effectiveLandscape = isLandscapeMode || !isMobileDevice;
-    const [activeTab, setActiveTab] = useState<'graphics' | 'general'>('graphics');
+    const [activeTab, setActiveTab] = useState<'graphics' | 'audio' | 'general'>('graphics');
 
-    const [tempGraphics, setTempGraphics] = useState<GameSettings>({ ...settings });
+    const [tempGraphics, setTempGraphics] = useState<GameSettings>({ ...SETTINGS_DEFAULT, ...settings });
     const [showReloadConfirm, setShowReloadConfirm] = useState(false);
     const [, setTick] = useState(0);
+
+    const handleCancelClose = useCallback(() => {
+        // Restore original saved audio mix if the user cancels out of Settings
+        audioEngine.applyAudioSettings(settings);
+        onClose();
+    }, [settings, onClose]);
 
     const handleSave = useCallback(() => {
         const needsReload =
@@ -90,13 +98,13 @@ const ScreenSettings: React.FC<ScreenSettingsProps> = React.memo(({ onClose, set
         <ModalLayout
             title={t('ui.settings')}
             isMobileDevice={isMobileDevice}
-            onClose={onClose}
+            onClose={handleCancelClose}
             onConfirm={handleSave}
             confirmLabel={t('ui.save_settings')}
             showCancel={true}
             cancelLabel={t('ui.cancel')}
             titleColorClass="text-blue-600"
-            tabs={['graphics', 'general']}
+            tabs={['graphics', 'audio', 'general']}
             activeTab={activeTab}
             onTabChange={(tab: any) => { setActiveTab(tab); UISounds.playClick(); }}
             tabOrientation={effectiveLandscape ? 'vertical' : 'horizontal'}
@@ -104,12 +112,12 @@ const ScreenSettings: React.FC<ScreenSettingsProps> = React.memo(({ onClose, set
             <div className={`flex h-full ${effectiveLandscape ? 'flex-row gap-8 pl-safe' : 'flex-col gap-4'}`}>
                 <div className={`relative shrink-0 ${effectiveLandscape ? 'w-1/3 flex flex-col gap-4 overflow-y-auto pl-safe custom-scrollbar' : ''}`}>
                     <div className={`${effectiveLandscape ? 'flex flex-col gap-4 pt-4 pr-10' : 'flex flex-nowrap gap-2 border-b-2 border-gray-800 pb-2 md:pb-4 overflow-x-auto px-4 pt-2 items-end scrollbar-hide touch-auto cursor-pointer'}`}>
-                        {['graphics', 'general'].map(tab => (
+                        {(['graphics', 'audio', 'general'] as const).map(tab => (
                             <TacticalTab
                                 key={tab}
                                 label={t('ui.' + tab)}
                                 isActive={activeTab === tab}
-                                onClick={() => { setActiveTab(tab as 'graphics' | 'general'); UISounds.playClick(); }}
+                                onClick={() => { setActiveTab(tab); UISounds.playClick(); }}
                                 orientation={effectiveLandscape ? 'vertical' : 'horizontal'}
                             />
                         ))}
@@ -119,6 +127,8 @@ const ScreenSettings: React.FC<ScreenSettingsProps> = React.memo(({ onClose, set
                 <div className="flex-1 flex flex-col min-w-0 pr-safe min-h-0">
                     {activeTab === 'graphics' ? (
                         <GraphicsTab tempGraphics={tempGraphics} setTempGraphics={setTempGraphics} />
+                    ) : activeTab === 'audio' ? (
+                        <AudioTab tempGraphics={tempGraphics} setTempGraphics={setTempGraphics} />
                     ) : (
                         <GeneralTab tempGraphics={tempGraphics} setTempGraphics={setTempGraphics} setTick={setTick} />
                     )}
@@ -337,6 +347,78 @@ const GraphicsTab: React.FC<GraphicsTabProps> = React.memo(({ tempGraphics, setT
                     </TacticalButton>
                 </div>
             </TacticalCard>
+        </div>
+    );
+});
+
+interface AudioTabProps {
+    tempGraphics: GameSettings;
+    setTempGraphics: React.Dispatch<React.SetStateAction<GameSettings>>;
+}
+
+const AUDIO_CHANNELS: {
+    key: 'masterVolume' | 'musicVolume' | 'ambientVolume' | 'sfxVolume' | 'voiceVolume' | 'uiVolume';
+    labelKey: string;
+    subKey: string;
+    previewSound?: SoundID;
+}[] = [
+    { key: 'masterVolume', labelKey: 'ui.audio_master', subKey: 'ui.audio_master_sub', previewSound: SoundID.UI_CLICK },
+    { key: 'musicVolume', labelKey: 'ui.audio_music', subKey: 'ui.audio_music_sub' },
+    { key: 'ambientVolume', labelKey: 'ui.audio_ambient', subKey: 'ui.audio_ambient_sub' },
+    { key: 'sfxVolume', labelKey: 'ui.audio_sfx', subKey: 'ui.audio_sfx_sub', previewSound: SoundID.SHOT_PISTOL },
+    { key: 'voiceVolume', labelKey: 'ui.audio_voice', subKey: 'ui.audio_voice_sub', previewSound: SoundID.RADIO },
+    { key: 'uiVolume', labelKey: 'ui.audio_ui', subKey: 'ui.audio_ui_sub', previewSound: SoundID.UI_CONFIRM },
+];
+
+const AudioTab: React.FC<AudioTabProps> = React.memo(({ tempGraphics, setTempGraphics }) => {
+    const updateVolume = (
+        key: 'masterVolume' | 'musicVolume' | 'ambientVolume' | 'sfxVolume' | 'voiceVolume' | 'uiVolume',
+        rawVal: number
+    ) => {
+        const clamped = Math.max(0, Math.min(1, rawVal));
+        setTempGraphics(prev => {
+            const next = { ...prev, [key]: clamped };
+            audioEngine.applyAudioSettings(next);
+            return next;
+        });
+    };
+
+    return (
+        <div className="flex flex-col items-center justify-start h-full max-w-2xl mx-auto space-y-4 overflow-y-auto pr-4 custom-scrollbar py-4 px-2">
+            {AUDIO_CHANNELS.map(ch => {
+                const val = tempGraphics[ch.key] ?? (SETTINGS_DEFAULT[ch.key] ?? 0.8);
+                const pct = Math.round(val * 100);
+                return (
+                    <TacticalCard
+                        key={ch.key}
+                        color={0x3b82f6}
+                        className="w-full shrink-0 flex flex-col gap-3 p-4 md:p-5"
+                    >
+                        <div className="flex justify-between items-center gap-4">
+                            <div>
+                                <h3 className="text-lg font-semibold text-white uppercase tracking-wider">{t(ch.labelKey)}</h3>
+                                <p className="text-gray-400 text-xs font-mono">{t(ch.subKey)}</p>
+                            </div>
+                            <span className="font-mono text-sm font-bold text-blue-400 min-w-[48px] text-right">
+                                {pct}%
+                            </span>
+                        </div>
+                        <div className="flex items-center gap-3">
+                            <input
+                                type="range"
+                                min={0}
+                                max={100}
+                                step={1}
+                                value={pct}
+                                onChange={(e) => updateVolume(ch.key, Number(e.target.value) / 100)}
+                                onMouseUp={() => { if (ch.previewSound) audioEngine.playSound(ch.previewSound, 0.45); }}
+                                onTouchEnd={() => { if (ch.previewSound) audioEngine.playSound(ch.previewSound, 0.45); }}
+                                className="w-full h-2 bg-zinc-800 rounded-lg appearance-none cursor-pointer accent-blue-500"
+                            />
+                        </div>
+                    </TacticalCard>
+                );
+            })}
         </div>
     );
 });

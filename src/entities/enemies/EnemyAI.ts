@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { WinterEngine } from '../../core/engine/WinterEngine';
-import { Enemy, AIState, EnemyEffectType, EnemyDeathState, EnemyType, EnemyFlags, ENEMY_ATTACK_RANGE, SEARCH_TIMERS } from '../../entities/enemies/EnemyTypes';
+import { Enemy, AIState, EnemyEffectType, EnemyDeathState, EnemyType, EnemyFlags, ENEMY_ATTACK_RANGE, SEARCH_TIMERS, EnemyGrowlType } from '../../entities/enemies/EnemyTypes';
 import { DamageID, EnemyAttackType } from '../../entities/player/CombatTypes';
 import { EnemyAttackHandler } from './EnemyAttackHandler';
 import { WorldStreamer } from '../../core/world/WorldStreamer';
 import { WEAPONS } from '../../content/weapons';
 import { haptic } from '../../utils/HapticManager';
-import { WeaponSounds } from '../../utils/audio/AudioLib';
+import { WeaponSounds, EnemySounds } from '../../utils/audio/AudioLib';
 import { WaterSystem, _buoyancyResult } from '../../systems/WaterSystem';
 import { PlayerStatusFlags } from '../../types/CareerStats';
 import { SoundID } from '../../utils/audio/AudioTypes';
@@ -184,14 +184,16 @@ export const EnemyAI = {
             switch (finalDeathState) {
                 case EnemyDeathState.ELECTROCUTED:
                     enemy.deathVel.set(0, 0, 0);
+                    EnemySounds.playDeath(EnemyDeathState.ELECTROCUTED, enemy.mesh.position);
                     break;
 
                 case EnemyDeathState.BURNED:
-                    callbacks.playSound(SoundID.ZOMBIE_DEATH_BURN);
+                    EnemySounds.playDeath(EnemyDeathState.BURNED, enemy.mesh.position);
                     break;
 
                 case EnemyDeathState.EXPLODED:
                     // Bloater/Boss Detonation Logic
+                    EnemySounds.playDeath(EnemyDeathState.EXPLODED, enemy.mesh.position);
                     if (dmgType !== DamageID.GRENADE) {
                         const pos = enemy.mesh.position;
                         WeaponSounds.playExplosion(pos);
@@ -231,13 +233,15 @@ export const EnemyAI = {
                     break;
 
                 case EnemyDeathState.GIBBED:
-                    enemy.statusFlags |= EnemyFlags.GIBBED;
-                    callbacks.playSound(SoundID.ZOMBIE_DEATH_SHOT);
+                    // Do NOT set EnemyFlags.GIBBED prematurely here — EnemyManager.gibEnemy() sets it
+                    // AFTER spawning gore chunks, blood splatters & decals (otherwise cleanupDeadEnemies
+                    // immediately recycles the enemy on the same tick before gibEnemy() runs!).
+                    EnemySounds.playDeath(EnemyDeathState.GIBBED, enemy.mesh.position);
                     break;
 
                 case EnemyDeathState.SHOT:
                 default:
-                    callbacks.playSound(SoundID.ZOMBIE_DEATH_SHOT);
+                    EnemySounds.playDeath(EnemyDeathState.SHOT, enemy.mesh.position);
                     _v1.subVectors(enemy.mesh.position, playerPos).normalize();
                     _v2.copy(_v1).negate();
 
@@ -314,8 +318,9 @@ export const EnemyAI = {
                     water.checkBuoyancy(enemy.mesh.position.x, enemy.mesh.position.y, enemy.mesh.position.z, renderTime);
                     checkedWaterThisFrame = true;
                     if (_buoyancyResult.inWater) {
-                        water.spawnRipple(enemy.mesh.position.x, enemy.mesh.position.z, 1.5);
+                        water.spawnRipple(enemy.mesh.position.x, enemy.mesh.position.z, renderTime, 1.5);
                         callbacks.spawnParticle(enemy.mesh.position.x, _buoyancyResult.waterLevel, enemy.mesh.position.z, FXParticleType.SPLASH, 8);
+                        if (callbacks.playSound) callbacks.playSound(SoundID.WATER_SPLASH);
                     }
                 }
 
@@ -393,6 +398,17 @@ export const EnemyAI = {
             if (_buoyancyResult.inWater) {
                 _waterCheckResult.flatDepth = _buoyancyResult.baseWaterLevel - _buoyancyResult.groundY;
                 enemy.statusFlags |= EnemyFlags.IN_WATER;
+
+                // Extinguish burning enemies cleanly upon entering water (steam hiss + smoke puff!)
+                if ((enemy.statusFlags & EnemyFlags.BURNING) !== 0) {
+                    enemy.statusFlags &= ~EnemyFlags.BURNING;
+                    enemy.burnDuration = 0;
+                    if (callbacks.playSound) callbacks.playSound(SoundID.STEAM_HISS);
+                    if (callbacks.spawnParticle) {
+                        callbacks.spawnParticle(enemy.mesh.position.x, _buoyancyResult.waterLevel + 0.6, enemy.mesh.position.z, FXParticleType.SMOKE, 5);
+                    }
+                }
+
                 if (_waterCheckResult.flatDepth > 0.4 && _waterCheckResult.flatDepth <= 1.25) enemy.statusFlags |= EnemyFlags.WADING;
                 else enemy.statusFlags &= ~EnemyFlags.WADING;
 
@@ -401,6 +417,7 @@ export const EnemyAI = {
                     enemy.swimDistance += enemy.velocity.length() * delta;
                     if (enemy.swimDistance > enemy.maxSwimDistance) {
                         enemy.statusFlags |= EnemyFlags.DROWNING;
+                        if (callbacks.playSound) callbacks.playSound(SoundID.WATER_SPLASH);
                     }
                 } else if (!inDeepWater) {
                     enemy.swimDistance = 0;
@@ -444,20 +461,28 @@ export const EnemyAI = {
             enemy.drownDmgTimer += delta;
             if (enemy.drownDmgTimer >= 0.16) {
                 enemy.drownDmgTimer = 0;
-                if (water) water.spawnRipple(enemy.mesh.position.x, enemy.mesh.position.z, 1.0, 1.35);
+                if (water) water.spawnRipple(enemy.mesh.position.x, enemy.mesh.position.z, renderTime, 1.35);
                 callbacks.spawnParticle(enemy.mesh.position.x, _buoyancyResult.waterLevel, enemy.mesh.position.z, FXParticleType.SPLASH, 6);
+                if (Math.random() < 0.35 && callbacks.playSound) callbacks.playSound(SoundID.WATER_SPLASH);
 
+                // Single authoritative HP decrement via handleEnemyHit (fixes 2x double damage!)
                 const tickDmg = enemy.maxHp * 0.05;
-                enemy.hp -= tickDmg;
-                if (callbacks.handleEnemyHit) callbacks.handleEnemyHit(enemy, tickDmg, DamageType.DROWNING, DamageID.DROWNING);
+                if (callbacks.handleEnemyHit) {
+                    callbacks.handleEnemyHit(enemy, tickDmg, DamageType.DROWNING, DamageID.DROWNING);
+                } else {
+                    enemy.hp -= tickDmg;
+                }
 
                 if (enemy.hp <= 0 && enemy.deathState === EnemyDeathState.ALIVE) {
                     if (engine.systems.performanceMonitor?.aiLoggingEnabled ?? false) {
                         console.log(`[AI] ${EnemyType[enemy.type]}_${enemy.id} killed by: Environment (DROWNED)`);
                     }
+                    enemy.deathTimer = simTime;
+                    enemy.lastDamageType = DamageID.DROWNING;
                     enemy.deathState = EnemyDeathState.DROWNED;
                     enemy.velocity.set(0, 0, 0);
                     enemy.knockbackVel.set(0, 0, 0);
+                    EnemySounds.playDeath(EnemyDeathState.DROWNED, enemy.mesh.position);
                 }
             }
             return;
@@ -474,10 +499,19 @@ export const EnemyAI = {
         } else {
             enemy.statusFlags &= ~EnemyFlags.SLOWED;
         }
-        if (enemy.blindDuration > 0) enemy.blindDuration -= delta;
+        if (enemy.blindDuration > 0) {
+            enemy.blindDuration -= delta;
+            if (enemy.blindDuration <= 0) {
+                enemy.blindDuration = 0;
+                enemy.statusFlags &= ~EnemyFlags.BLINDED;
+            }
+        } else {
+            enemy.statusFlags &= ~EnemyFlags.BLINDED;
+        }
         if (enemy.burnDuration > 0) {
             enemy.burnDuration -= delta;
             if (enemy.burnDuration <= 0) {
+                enemy.burnDuration = 0;
                 enemy.statusFlags &= ~EnemyFlags.BURNING;
             }
         }
@@ -488,22 +522,8 @@ export const EnemyAI = {
             if (enemy.attackTimer < 0) enemy.attackTimer = 0;
         }
 
-        // --- VINTERDÖD STABILIZATION: PERCEPTION UPDATE (Visual + Noise) ---
+        // Visual & acoustic perception is updated centrally on a staggered 3-frame pass by EnemyDetectionSystem.
         const waveDisabled = enemy.isWaveEnemy && session.state?.sectorState?.waveDisabled;
-        if (!waveDisabled && (enemy.poolId + Math.floor(simTime * 60)) % 15 === 0 && enemy.hp > 0) {
-            const dx = playerPos.x - enemy.mesh.position.x;
-            const dz = playerPos.z - enemy.mesh.position.z;
-            const distSq = dx * dx + dz * dz;
-
-            if (distSq < ENEMY_DETECTION.VISUAL_RANGE_SQ) {
-                const enemyDetectionSystem = session.systems.enemyDetection;
-                if (enemyDetectionSystem && enemyDetectionSystem.canSeePlayer(enemy, playerPos, streamer)) {
-                    enemy.awareness = 1.0;
-                    enemy.lastSeenTime = simTime;
-                    enemy.lastKnownPosition.copy(playerPos);
-                }
-            }
-        }
 
         if (enemy.awareness > 0 && !session.state.isTimeFrozen) {
             enemy.awareness = Math.max(0, enemy.awareness - delta * 0.15);
@@ -666,6 +686,13 @@ export const EnemyAI = {
                     logStateChange(simTime, enemy, AIState.CHASE, 'VISUAL');
                     enemy.state = AIState.CHASE;
                     updateLastSeen(enemy, playerPos, simTime);
+                    // Spatial aggro vocalization when spotting player!
+                    if (enemy.type === EnemyType.BLOATER) {
+                        EnemySounds.playBloaterGurgle(enemy.mesh.position);
+                    } else {
+                        const gType = enemy.type === EnemyType.RUNNER ? EnemyGrowlType.RUNNER : (enemy.type === EnemyType.TANK || (enemy.statusFlags & EnemyFlags.BOSS) !== 0 ? EnemyGrowlType.TANK : EnemyGrowlType.WALKER);
+                        EnemySounds.playGrowl(gType, enemy.mesh.position, 0.52);
+                    }
                 } else if (enemy.awareness > 0) {
                     logStateChange(simTime, enemy, AIState.SEARCH, 'AWARE');
                     enemy.state = AIState.SEARCH;
@@ -685,6 +712,10 @@ export const EnemyAI = {
 
             case AIState.WANDER:
                 enemy.searchTimer -= delta;
+                if (distSq < 625 && Math.random() < delta * 0.14) {
+                    if (enemy.type === EnemyType.BLOATER) EnemySounds.playBloaterGurgle(enemy.mesh.position);
+                    else EnemySounds.playIdleGroan(enemy.mesh.position);
+                }
                 _wanderTarget.set(enemy.mesh.position.x + enemy.velocity.x * delta, enemy.mesh.position.y + enemy.velocity.y * delta, enemy.mesh.position.z + enemy.velocity.z * delta);
 
                 if (!isTier4 && !isKnockedBackH) {
@@ -700,6 +731,13 @@ export const EnemyAI = {
                     logStateChange(simTime, enemy, AIState.CHASE, 'VISUAL');
                     enemy.state = AIState.CHASE;
                     updateLastSeen(enemy, playerPos, simTime);
+                    // Spatial aggro vocalization when spotting player!
+                    if (enemy.type === EnemyType.BLOATER) {
+                        EnemySounds.playBloaterGurgle(enemy.mesh.position);
+                    } else {
+                        const gType = enemy.type === EnemyType.RUNNER ? EnemyGrowlType.RUNNER : (enemy.type === EnemyType.TANK || (enemy.statusFlags & EnemyFlags.BOSS) !== 0 ? EnemyGrowlType.TANK : EnemyGrowlType.WALKER);
+                        EnemySounds.playGrowl(gType, enemy.mesh.position, 0.52);
+                    }
                 } else if (enemy.awareness > 0) {
                     logStateChange(simTime, enemy, AIState.SEARCH, 'AWARE');
                     enemy.state = AIState.SEARCH;
@@ -797,6 +835,19 @@ export const EnemyAI = {
                     const chaseStepInterval = enemy.type === EnemyType.RUNNER ? 250 : 400;
                     if (simTime > enemy.lastStepTime + chaseStepInterval) {
                         enemy.lastStepTime = simTime;
+                        // Heavy ground-shaking footsteps for Tanks & Bosses
+                        if ((enemy.type === EnemyType.TANK || (enemy.statusFlags & EnemyFlags.BOSS) !== 0) && distSq < 1225) {
+                            EnemySounds.playHeavyStep(enemy.mesh.position);
+                        }
+                        // Organic ambient chase growls / bloater gurgles (rate-limited by spatial debounce)
+                        if (distSq < 900 && Math.random() < 0.045) {
+                            if (enemy.type === EnemyType.BLOATER) {
+                                EnemySounds.playBloaterGurgle(enemy.mesh.position);
+                            } else {
+                                const gType = enemy.type === EnemyType.RUNNER ? EnemyGrowlType.RUNNER : (enemy.type === EnemyType.TANK ? EnemyGrowlType.TANK : EnemyGrowlType.WALKER);
+                                EnemySounds.playGrowl(gType, enemy.mesh.position, 0.36);
+                            }
+                        }
                     }
 
                     if (enemy.attacks.length > 0) {
@@ -1100,9 +1151,13 @@ function handleStatusEffects(e: Enemy, delta: number, simTime: number, callbacks
         }
         if (simTime > (e.lastBurnTick || 0) + 500) {
             const dmg = 5;
-            e.hp -= dmg;
             if (callbacks.onEffectTick) callbacks.onEffectTick(e, EnemyEffectType.FLAME);
-            if (callbacks.handleEnemyHit) callbacks.handleEnemyHit(e, dmg, DamageType.BURN, e.burnSource || DamageID.BURN, false);
+            // Single authoritative HP decrement via handleEnemyHit (fixes 2x double burn damage!)
+            if (callbacks.handleEnemyHit) {
+                callbacks.handleEnemyHit(e, dmg, DamageType.BURN, e.burnSource || DamageID.BURN, false);
+            } else {
+                e.hp -= dmg;
+            }
             e.lastBurnTick = simTime;
         }
     }

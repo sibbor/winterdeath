@@ -178,9 +178,9 @@ export const patchGrassWindMaterial = <T extends THREE.Material>(material: T): T
             vec4 wPos = iMat * vec4(position, 1.0);
             
             // Exponential Grass Bend.
-            // Anchored at base (y=0), highly reactive at tips.
+            // Anchored at base (y=0), highly reactive at tips (including shorter grass tufts h=0.3..0.7).
             float h = max(0.0, position.y);
-            float bendFactor = pow(h, 1.5) * 1.2;
+            float bendFactor = pow(h, 1.15) * 1.35;
 
             // Calculate AGGRESSIVE repulsion from interactors (Players/Vehicles)
             vec2 bendVec = vec2(0.0);
@@ -269,13 +269,13 @@ export const patchHedgeWindMaterial = <T extends THREE.Material>(material: T): T
 
             vec4 wPos = iMat * vec4(position, 1.0);
             
-            // Hedge Stiffness logic.
-            // Hedges are dense; they should only sway subtly.
+            // Hedge Stiffness logic: stiff against ambient wind, responsive parting against entities/vehicles.
             // position.y is 0..1 (from SHARED_GEO.hedgeBox)
-            float stiffness = 0.05;
-            float swayFactor = max(0.0, position.y) * stiffness;
+            float hHedge = max(0.0, position.y);
+            float windFactor = hHedge * 0.05;
+            float bendFactor = hHedge * 0.35;
 
-            // Calculate interactor bending (explosions, vehicles)
+            // Calculate interactor bending (players, family, enemies, vehicles, explosions)
             vec2 bendVec = vec2(0.0);
             float explosionShake = 0.0;
             for (int i = 0; i < 8; i++) {
@@ -286,14 +286,13 @@ export const patchHedgeWindMaterial = <T extends THREE.Material>(material: T): T
                 float d = length(diff);
                 if (d < interactor.w) {
                     float pushFactor = 1.0 - (d / interactor.w);
-                    // Hedges push away slightly stiffer
-                    float push = pushFactor * 0.15; 
+                    float push = pushFactor * 0.85;
                     vec2 dir = d > 0.001 ? normalize(diff) : vec2(0.0, 1.0);
                     bendVec += dir * push;
 
                     // Hedges shake on big explosions
                     if (interactor.w > 3.0) {
-                        explosionShake += pushFactor * sin(uTime * 40.0 + wPos.x * 12.0) * 0.12;
+                        explosionShake += pushFactor * sin(uTime * 40.0 + wPos.x * 12.0) * 0.25;
                     }
                 }
             }
@@ -318,10 +317,9 @@ export const patchHedgeWindMaterial = <T extends THREE.Material>(material: T): T
             vec3 localWind = invRot * vWind;
             vec3 localBend = invRot * vBend;
 
-            // Calculate final displacement and CLAMP it to prevent unrealistic bending.
-            // Max displacement in local X/Z plane is 0.2 meters.
-            vec3 disp = (localWind + localBend) * swayFactor;
-            float maxDisp = 0.2;
+            // Calculate final displacement and CLAMP it to prevent unrealistic stretching.
+            vec3 disp = (localWind * windFactor) + (localBend * bendFactor);
+            float maxDisp = 0.35;
             
             // Smoothly clamp the displacement
             float dispLen = length(disp.xz);

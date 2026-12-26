@@ -89,7 +89,7 @@ export const MAX_ENTITIES = {
     TRIGGERS: 256,
     SCRAP: 300,
     FOOTPRINTS: 100,
-    DECALS: 250,
+    DECALS: 600,
     PARTICLE_REQUESTS: 5000,
     PARTICLE_STATES: 10000,
     SPAWN_QUEUE: 512
@@ -160,10 +160,10 @@ export const SKY_SYSTEM = {
     HEMI_LIGHT: 'HEMI_LIGHT'
 };
 
-// LightSystem
+// LightSystem (Calibrated for 60 FPS PBR: 8 active local lights + 1 lazy-updated shadow PointLight)
 export const LIGHT_SYSTEM = {
-    MAX_VISIBLE_LIGHTS: 16,
-    MAX_SHADOW_CASTING_LIGHTS: 2,
+    MAX_VISIBLE_LIGHTS: 8,
+    MAX_SHADOW_CASTING_LIGHTS: 1,
     DEFAULT_DISTANCE: 10,
     DEFAULT_COLOR: 0x000000
 };
@@ -215,7 +215,13 @@ export const SETTINGS_DEFAULT: GameSettings = {
     showChallengePopups: true,
     showFps: false,
     debugMode: false,
-    hudEffectsQuality: true
+    hudEffectsQuality: true,
+    masterVolume: 0.85,
+    musicVolume: 0.70,
+    ambientVolume: 0.85,
+    sfxVolume: 0.90,
+    voiceVolume: 0.95,
+    uiVolume: 0.80
 };
 
 export enum FamilyMemberID {

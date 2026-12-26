@@ -7,7 +7,7 @@ import { GameSessionLogic } from './GameSessionLogic';
 import { InputAction, INPUT_KEY_MAP } from '../../core/engine/InputManager';
 import { audioEngine } from '../../utils/audio/AudioEngine';
 import { UISounds, WeaponSounds } from '../../utils/audio/AudioLib';
-import { SoundID, MusicID } from '../../utils/audio/AudioTypes';
+import { SoundID, MusicID, AudioSnapshot } from '../../utils/audio/AudioTypes';
 import { t } from '../../utils/i18n';
 import { WEATHER_SYSTEM, WIND_SYSTEM, FamilyMemberID } from '../../content/constants';
 import { useGameSessionUiState } from './useGameSessionState';
@@ -832,9 +832,9 @@ const GameSession = React.forwardRef<GameSessionHandle, GameCanvasProps>((props,
                     // Trigger UI state change via context callback to alert App.tsx
                     setupContextRef.current?.ui.setBossIntroActive(true);
 
-                    // Play boss fight music immediately on intro start
-                    audioEngine.playMusic(MusicID.BOSS_FIGHT);
-                    audioEngine.stopAmbience();
+                    // Crossfade cleanly to boss fight music while keeping sector ambience softly active!
+                    audioEngine.playMusic(MusicID.BOSS_FIGHT, 1.2);
+                    audioEngine.duckMix(0.45, 0.25, 0.8);
 
                     if (refs.bossIntroTimerRef.current) clearTimeout(refs.bossIntroTimerRef.current);
                     refs.bossIntroTimerRef.current = setTimeout(() => {
@@ -960,12 +960,25 @@ const GameSession = React.forwardRef<GameSessionHandle, GameCanvasProps>((props,
     }, [props.gameState.currentSector]);
 
     useEffect(() => {
-        // TODO: FIX NO MUSIC PLAYING
+        if (props.isPaused) {
+            audioEngine.setSnapshot(AudioSnapshot.PAUSED, 0.2);
+        } else {
+            audioEngine.setSnapshot(AudioSnapshot.GAMEPLAY, 0.25);
+        }
+    }, [props.isPaused]);
+
+    useEffect(() => {
         if (props.isGameRunning && !props.isPaused && !uiState.isSectorLoading) {
             const currentSector = refs.propsRef.current.currentSectorData;
 
-            if (currentSector?.ambientLoop && !audioEngine.isMusicPlaying()) {
-                audioEngine.playMusic(currentSector.ambientLoop);
+            // Cleanly separate AMBIENT bus (wind/storm/cave/forest) from MUSIC bus (dark Nordic tension)!
+            if (currentSector?.ambientLoop) {
+                audioEngine.playAmbience(currentSector.ambientLoop, 2.2);
+                // Automatic cave acoustics (reverb send on SFX) inside cave sectors
+                audioEngine.setReverb(currentSector.ambientLoop === SoundID.AMBIENT_CAVE ? 0.30 : 0.0);
+            }
+            if (!audioEngine.isMusicPlaying()) {
+                audioEngine.playMusic(MusicID.GAMEPLAY_TENSE, 2.2);
             }
 
             if (currentSector?.intro && !hasPlayedIntroRef.current) {
@@ -980,6 +993,14 @@ const GameSession = React.forwardRef<GameSessionHandle, GameCanvasProps>((props,
             }
         }
     }, [props.isGameRunning, props.isPaused, uiState.isSectorLoading, props.gameState.currentSector]);
+
+    useEffect(() => {
+        return () => {
+            audioEngine.stopAllGameplayLoops(0.15);
+            audioEngine.setReverb(0);
+            audioEngine.setSnapshot(AudioSnapshot.GAMEPLAY, 0.2);
+        };
+    }, [props.gameState.currentSector]);
 
     useImperativeHandle(ref, () => ({
         requestPointerLock: () => {
@@ -1236,10 +1257,10 @@ const GameSession = React.forwardRef<GameSessionHandle, GameCanvasProps>((props,
                         const pProps = latestStateRef.current.props;
                         const sectorData = pProps.currentSectorData || SectorSystem.getSector(pProps.currentSector || 0);
 
-                        // Stop boss music, play victory sound & resume ambient music:
-                        audioEngine.stopMusic();
+                        // Crossfade back from boss music to exploration tension & play victory fanfare:
                         audioEngine.playSound(SoundID.UI_VICTORY);
-                        if (sectorData?.ambientLoop) audioEngine.playMusic(sectorData.ambientLoop);
+                        audioEngine.playMusic(MusicID.GAMEPLAY_TENSE, 2.5);
+                        if (sectorData?.ambientLoop) audioEngine.playAmbience(sectorData.ambientLoop, 2.0);
 
                         // Reward SP
                         rewardSP(2);

@@ -97,8 +97,8 @@ export const HudSystem = {
         const wep = DataResolver.getWeapons()[state.combat.activeWeapon];
         const stats = state.player.statsBuffer;
 
-        // Clamp reloadProgress for stable rendering
-        const reloadDuration = (wep?.reloadTime || 1000) + (input.actions[InputAction.FIRE] ? 1000 : 0);
+        // Clamp reloadProgress for stable rendering (uses authoritative reloadDuration for manual -50% / auto -25%)
+        const reloadDuration = Math.max(1, state.combat.reloadDuration || wep?.reloadTime || 1000);
         const reloadRemaining = state.combat.reloadEndTime - now;
         const reloadProgress = state.combat.isReloading
             ? Math.max(0, Math.min(1, 1 - (reloadRemaining / reloadDuration)))
@@ -355,8 +355,9 @@ export const HudSystem = {
         }
 
         const wep = DataResolver.getWeapons()[state.combat.activeWeapon];
+        const curReloadDur = Math.max(1, state.combat.reloadDuration || wep?.reloadTime || 1000);
         _current.reloadProgress = state.combat.isReloading
-            ? 1 - ((state.combat.reloadEndTime - now) / ((wep?.reloadTime || 1000) + (input.actions[InputAction.FIRE] ? 1000 : 0)))
+            ? Math.max(0, Math.min(1, 1 - ((state.combat.reloadEndTime - now) / curReloadDur)))
             : 1;
 
         const spGained = state.sessionStats.spGained;

@@ -60,11 +60,14 @@ function _executeThrow(
     const tMax = 1.0 + (dist / maxDist) * 0.5;
     const damage = WeaponHandler.getScaledDamage(state.combat.activeWeapon, state.gameState.weaponLevels[state.combat.activeWeapon]);
 
+    WeaponSounds.playThrow();
     ProjectileSystem.launchThrowable(_v2, _v3, state.combat.activeWeapon, tMax, damage);
 
     if (wep.reloadTime && wep.reloadTime > 0) {
         state.combat.isReloading = true;
-        state.combat.reloadEndTime = simTime + (wep.reloadTime * reloadMult);
+        const actualReloadTime = wep.reloadTime * reloadMult;
+        state.combat.reloadDuration = actualReloadTime;
+        state.combat.reloadEndTime = simTime + actualReloadTime;
         WeaponSounds.playMagOut();
     }
 
@@ -84,6 +87,15 @@ export const WeaponHandler = {
     id: 'weapon_handler',
     enabled: true,
     persistent: true,
+
+    /**
+     * Stops any active continuous looping weapon sounds cleanly so switching,
+     * dodging, reloading, or entering a vehicle never leaves audio stuck on.
+     */
+    stopContinuousSounds: () => {
+        WeaponSounds.stopFlamethrower();
+        WeaponSounds.stopArcCannon();
+    },
 
     /**
      * Handles slot-specific input hotkeys (Keys 1-5)
@@ -114,6 +126,11 @@ export const WeaponHandler = {
         }
 
         if (state.combat.activeWeapon !== next) {
+            if (state.combat.activeWeapon === WeaponID.FLAMETHROWER) {
+                WeaponSounds.stopFlamethrower();
+            } else if (state.combat.activeWeapon === WeaponID.ARC_CANNON) {
+                WeaponSounds.stopArcCannon();
+            }
             state.combat.activeWeapon = next;
             state.combat.isReloading = false;
             state.combat.reloadEndTime = 0;
@@ -218,7 +235,9 @@ export const WeaponHandler = {
 
         if (acts[InputAction.RELOAD] && !state.combat.isReloading && !isThrowable && !isRadio && !isEnergy && (state.combat.weaponAmmo[state.combat.activeWeapon] || 0) < (wep.magSize || 0)) {
             state.combat.isReloading = true;
-            const actualReloadTime = (wep.reloadTime || 0) * (state.player.statsBuffer[StatID.MULTIPLIER_RELOAD] || 1.0);
+            // Manual reload: 50% faster (* 0.5)
+            const actualReloadTime = (wep.reloadTime || 0) * (state.player.statsBuffer[StatID.MULTIPLIER_RELOAD] || 1.0) * 0.5;
+            state.combat.reloadDuration = actualReloadTime;
             state.combat.reloadEndTime = simTime + actualReloadTime;
             UIEventRingBuffer.push(UIEventType.RELOAD_WEAPON, actualReloadTime, 0, simTime);
             WeaponSounds.playMagOut();
@@ -248,8 +267,13 @@ export const WeaponHandler = {
      * Enforces lightning/flame vector transformations safely inside localized buffers.
      */
     handleFiring: (session: GameSessionLogic, scene: THREE.Scene, playerGroup: THREE.Group, input: any, state: any, loadout: any, aimCrossMesh: THREE.Group | null, trajectoryLineMesh: THREE.Mesh | null | undefined, delta: number, simTime: number, renderTime: number) => {
-        if (state.vehicle.active || state.ui.cinematicActive) return;
-        if (state.player.isDodging || state.combat.isReloading) return;
+        if (state.vehicle.active || state.ui.cinematicActive || state.player.isDodging || state.combat.isReloading) {
+            if ((state.combat as any).lastFireState) {
+                WeaponHandler.stopContinuousSounds();
+                (state.combat as any).lastFireState = false;
+            }
+            return;
+        }
 
         let weapon = (WEAPONS as any)[state.combat.activeWeapon] as WeaponStats;
         if (!weapon) {
@@ -301,6 +325,9 @@ export const WeaponHandler = {
                 const isFiring = input.actions[InputAction.FIRE] && hasAmmo;
 
                 if (isFiring) {
+                    if (wepId === WeaponID.FLAMETHROWER && !(state.combat as any).lastFireState) {
+                        WeaponSounds.playFlamethrowerIgnite();
+                    }
                     if (weapon.isEnergy) {
                         state.combat.weaponAmmo[wepId] -= 20 * delta;
                         if (state.combat.weaponAmmo[wepId] < 0) state.combat.weaponAmmo[wepId] = 0;
@@ -309,7 +336,16 @@ export const WeaponHandler = {
                         if (simTime > state.combat.lastShotTime + actualFireRate) {
                             if (wepId == WeaponID.FLAMETHROWER) WeaponSounds.playFlamethrower();
                             else if (wepId == WeaponID.ARC_CANNON) WeaponSounds.playArcCannon();
-                            else WeaponSounds.playShot(wepId); // currently only the minigun
+                            else WeaponSounds.playShot(wepId);
+
+                            // Alert nearby enemies to roaring flames or crackling arc discharges
+                            if (state.callbacks && state.callbacks.makeNoise) {
+                                state.callbacks.makeNoise(
+                                    playerGroup.position,
+                                    NoiseType.GUNSHOT,
+                                    wepId === WeaponID.FLAMETHROWER ? 35 : 50
+                                );
+                            }
 
                             state.combat.lastShotTime = simTime;
                             CareerStatsSystem.recordShot(session, wepId);
@@ -355,7 +391,7 @@ export const WeaponHandler = {
                             _v1.set(0.3, 1.4, 0.8).applyQuaternion(playerGroup.quaternion);
                             _v2.copy(playerGroup.position).add(_v1);
                         }
-                        WeaponFX.createMuzzleSmoke(_v2);
+                        WeaponFX.createMuzzleSmoke(_v2, scene, state.combat.particles);
                     }
                 }
                 (state.combat as any).lastFireState = isFiring;
@@ -398,16 +434,16 @@ export const WeaponHandler = {
                         const totalDamage = WeaponHandler.getScaledDamage(wepId, state.gameState.weaponLevels[wepId]);
                         const damagePerPellet = totalDamage / pellets;
 
-                        // Pure 2D XZ aim direction & centered bullet origin (zero right-hand parallax & never skips point-blank enemies!)
+                        // Pure 2D XZ aim direction & centered player origin (zero parallax & never skips point-blank Runners!)
                         _v4.set(0, 0, 1).applyQuaternion(playerGroup.quaternion);
                         _v4.y = 0;
                         if (_v4.lengthSq() > 0.0001) _v4.normalize();
                         else _v4.set(0, 0, 1);
 
                         _v1.set(
-                            playerGroup.position.x + _v4.x * 0.25,
+                            playerGroup.position.x,
                             playerGroup.position.y + 1.25,
-                            playerGroup.position.z + _v4.z * 0.25
+                            playerGroup.position.z
                         );
 
                         for (let i = 0; i < pellets; i++) {
@@ -439,7 +475,9 @@ export const WeaponHandler = {
                         } else {
                             WeaponSounds.playEmptyClick();
                             state.combat.isReloading = true;
-                            const actualReloadTime = (weapon.reloadTime || 0);
+                            // Automatic reload: 25% faster (* 0.75)
+                            const actualReloadTime = (weapon.reloadTime || 0) * (state.player.statsBuffer[StatID.MULTIPLIER_RELOAD] || 1.0) * 0.75;
+                            state.combat.reloadDuration = actualReloadTime;
                             state.combat.reloadEndTime = simTime + actualReloadTime;
                             UIEventRingBuffer.push(UIEventType.RELOAD_WEAPON, actualReloadTime, 0, simTime);
                             //WeaponSounds.playMagOut();

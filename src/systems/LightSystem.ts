@@ -45,6 +45,11 @@ export class LightSystem implements System {
     private maxProxies: number;
     private maxShadows: number;
     private _activeShadowLight: LogicalLight | null = null;
+    private _indexedLightCount: number = 0;
+    private _lastShadowX: number = Infinity;
+    private _lastShadowY: number = Infinity;
+    private _lastShadowZ: number = Infinity;
+    private _shadowTickCounter: number = 0;
 
     // Internal spatial index for lights (O(1) Flat Layout)
     private readonly lightLists: LogicalLight[][] = Array.from({ length: ChunkManager.MAX_CHUNKS }, () => []);
@@ -71,9 +76,11 @@ export class LightSystem implements System {
             proxy.position.set(0, -1000, 0);
             proxy.decay = 1.0;
 
-            // Shadow settings locked for all future
+            // Shadow settings locked for all future — autoUpdate=false prevents 6 wasted cubemap passes/frame when idle!
             if (i < this.maxShadows) {
                 proxy.castShadow = true;
+                proxy.shadow.autoUpdate = false;
+                proxy.shadow.needsUpdate = false;
                 proxy.shadow.mapSize.set(LIGHT_SETTINGS.SHADOW_MAP_SIZE, LIGHT_SETTINGS.SHADOW_MAP_SIZE);
                 proxy.shadow.bias = LIGHT_SETTINGS.SHADOW_BIAS;
                 proxy.shadow.radius = LIGHT_SETTINGS.SHADOW_RADIUS;
@@ -92,22 +99,35 @@ export class LightSystem implements System {
         const cullingCenter = context.engine?.camera?.lookAtTarget;
         const logicalLights = state?.world?.lights as any[];
 
-        if (!logicalLights || logicalLights.length === 0 || !cullingCenter) {
+        if (!cullingCenter) {
             this.hideAllProxies();
             return;
+        }
+
+        // Keep spatial buckets & dynamic list strictly in sync with logicalLights (handles late-pushed WeaponFX pools!)
+        if (logicalLights) {
+            if (_lastLightSource !== logicalLights || logicalLights.length < this._indexedLightCount) {
+                this.rebuildBuckets(logicalLights);
+            } else if (logicalLights.length > this._indexedLightCount) {
+                for (let i = this._indexedLightCount; i < logicalLights.length; i++) {
+                    this._indexSingleLight(logicalLights[i]);
+                }
+                this._indexedLightCount = logicalLights.length;
+            }
         }
 
         // --- 2. SPATIAL AUDIT ---
         _shadowLights.length = 0;
         _normalLights.length = 0;
 
-        // 3. Process Static Lights in Active Chunks (Optimized: Bounded Loop)
+        // 3. Process Static Lights in Active Chunks (Optimized: Bounded Loop — each static light visited ONCE)
         for (let i = 0; i < ChunkManager.MAX_CHUNKS; i++) {
             if (ChunkManager.isActive(i)) {
                 const bucket = this.lightLists[i];
                 const bLen = bucket.length;
                 for (let j = 0; j < bLen; j++) {
                     const l = bucket[j];
+                    if (l.intensity <= 0.001) continue;
                     if (!l._worldPos) l._worldPos = new THREE.Vector3();
                     if (l.position) l._worldPos.copy(l.position);
 
@@ -122,36 +142,37 @@ export class LightSystem implements System {
             }
         }
 
-        // 4. Process Dynamic Lights (Muzzle flashes, player lights, attached lights)
-        if (logicalLights) {
-            const dLen = logicalLights.length;
-            for (let i = 0; i < dLen; i++) {
-                const l = logicalLights[i];
+        // 4. Process Dynamic Lights ONLY (WeaponFX flashes, attached lights — no longer double-scans static lights!)
+        const dynList = this.dynamicLightsList;
+        const dLen = dynList.length;
+        for (let i = 0; i < dLen; i++) {
+            const l = dynList[i];
+            if (l.intensity <= 0.001) continue;
 
-                if (!l._worldPos) l._worldPos = new THREE.Vector3();
+            if (!l._worldPos) l._worldPos = new THREE.Vector3();
 
-                if (l.targetObject) {
-                    l.targetObject.getWorldPosition(l._worldPos);
-                    if (l.offset) {
-                        l._worldPos.x += l.offset.x;
-                        l._worldPos.y += l.offset.y;
-                        l._worldPos.z += l.offset.z;
-                    }
-                } else if (l.position) {
-                    l._worldPos.copy(l.position);
+            if (l.targetObject) {
+                l.targetObject.getWorldPosition(l._worldPos);
+                if (l.offset) {
+                    l._worldPos.x += l.offset.x;
+                    l._worldPos.y += l.offset.y;
+                    l._worldPos.z += l.offset.z;
                 }
+            } else if (l.position) {
+                l._worldPos.copy(l.position);
+            }
 
-                const sqDist = l._worldPos.distanceToSquared(cullingCenter);
-                if (sqDist < 3600) {
-                    l._sqDist = sqDist;
-                    if (l.castShadow) _shadowLights.push(l);
-                    else _normalLights.push(l);
-                }
+            const sqDist = l._worldPos.distanceToSquared(cullingCenter);
+            if (sqDist < 3600) {
+                l._sqDist = sqDist;
+                if (l.castShadow) _shadowLights.push(l);
+                else _normalLights.push(l);
             }
         }
 
         // --- 5. MAP TO PROXIES (Zero-GC Closest Shadow Selection with Hysteresis) ---
         let proxyIdx = 0;
+        const prevShadowLight = this._activeShadowLight;
 
         // Priority 1: Pick closest shadow-casting light with 3m hysteresis to prevent shadow cubemap thrashing
         if (_shadowLights.length > 0 && proxyIdx < this.maxProxies) {
@@ -182,14 +203,30 @@ export class LightSystem implements System {
             this._activeShadowLight = bestShadow;
 
             if (bestShadow) {
-                this.mapToProxy(this.proxyPool[proxyIdx], bestShadow, renderTime);
+                const shadowProxy = this.proxyPool[proxyIdx];
+                this.mapToProxy(shadowProxy, bestShadow, renderTime);
+
+                // Lazy cubemap shadow update: only re-render the 6 shadow faces when light changed/moved or every 4th frame
+                const dx = shadowProxy.position.x - this._lastShadowX;
+                const dy = shadowProxy.position.y - this._lastShadowY;
+                const dz = shadowProxy.position.z - this._lastShadowZ;
+                const moved = (dx * dx + dy * dy + dz * dz) > 0.0025;
+                this._shadowTickCounter++;
+                if (bestShadow !== prevShadowLight || moved || (this._shadowTickCounter & 3) === 0) {
+                    shadowProxy.shadow.needsUpdate = shadowProxy.intensity > 0.01;
+                    this._lastShadowX = shadowProxy.position.x;
+                    this._lastShadowY = shadowProxy.position.y;
+                    this._lastShadowZ = shadowProxy.position.z;
+                }
                 proxyIdx++;
             }
 
             // Ensure non-shadow lights never accidentally inherit shadow-casting proxy slots (6-pass cubemap!)
             while (proxyIdx < this.maxShadows && proxyIdx < this.maxProxies) {
-                this.proxyPool[proxyIdx].intensity = 0;
-                this.proxyPool[proxyIdx].position.set(0, -1000, 0);
+                const p = this.proxyPool[proxyIdx];
+                p.intensity = 0;
+                p.position.set(0, -1000, 0);
+                p.shadow.needsUpdate = false;
                 proxyIdx++;
             }
 
@@ -202,11 +239,13 @@ export class LightSystem implements System {
             }
         } else {
             this._activeShadowLight = null;
-            // Park shadow-casting proxy slots offscreen so non-shadow gameplay lights (burning cars, muzzle flashes)
-            // never trigger expensive 6-pass PointLight cubemap shadow renders
+            this._lastShadowX = Infinity;
+            // Park shadow-casting proxy slots offscreen with shadow.needsUpdate=false (0 GPU cubemap passes!)
             while (proxyIdx < this.maxShadows && proxyIdx < this.maxProxies) {
-                this.proxyPool[proxyIdx].intensity = 0;
-                this.proxyPool[proxyIdx].position.set(0, -1000, 0);
+                const p = this.proxyPool[proxyIdx];
+                p.intensity = 0;
+                p.position.set(0, -1000, 0);
+                p.shadow.needsUpdate = false;
                 proxyIdx++;
             }
         }
@@ -278,9 +317,28 @@ export class LightSystem implements System {
         }
     }
 
+    private _indexSingleLight(l: any) {
+        if (!l) return;
+        if (!l._worldPos) l._worldPos = new THREE.Vector3();
+
+        // Attached lights, pooled WeaponFX flash lights (active prop), or offscreen-parked dynamic lights go to dynamicLightsList
+        if (l.targetObject || l.active !== undefined || (l.position && l.position.y < -500)) {
+            this.dynamicLightsList.push(l);
+        } else if (l.position) {
+            const nx = ChunkManager.getCoordIndex(l.position.x);
+            const nz = ChunkManager.getCoordIndex(l.position.z);
+            const idx = (nz * ChunkManager.GRID_DIM) + nx;
+
+            l.currentChunkKey = ChunkManager.getSmiKey(nx, nz);
+            if (idx >= 0 && idx < ChunkManager.MAX_CHUNKS) {
+                this.lightLists[idx].push(l);
+            }
+        }
+    }
+
     public rebuildBuckets(lights: (THREE.PointLight | LogicalLight)[]) {
-        // Optimization: Only rebuild if the reference to the global list changed
-        if (_lastLightSource === lights) return;
+        // Optimization: Only rebuild if the reference or length shrank
+        if (_lastLightSource === lights && lights.length === this._indexedLightCount) return;
         _lastLightSource = lights;
 
         for (let i = 0; i < ChunkManager.MAX_CHUNKS; i++) {
@@ -289,25 +347,9 @@ export class LightSystem implements System {
         this.dynamicLightsList.length = 0;
 
         for (let i = 0; i < lights.length; i++) {
-            const l = lights[i] as any;
-
-            // Enforce vector initialization to prevent lazy allocations in hot-path
-            if (!l._worldPos) l._worldPos = new THREE.Vector3();
-
-            // Attached lights (targetObject) go to the dynamic list
-            if (l.targetObject) {
-                this.dynamicLightsList.push(l);
-            } else if (l.position) {
-                const nx = ChunkManager.getCoordIndex(l.position.x);
-                const nz = ChunkManager.getCoordIndex(l.position.z);
-                const idx = (nz * ChunkManager.GRID_DIM) + nx;
-
-                l.currentChunkKey = ChunkManager.getSmiKey(nx, nz);
-                if (idx >= 0 && idx < ChunkManager.MAX_CHUNKS) {
-                    this.lightLists[idx].push(l);
-                }
-            }
+            this._indexSingleLight(lights[i]);
         }
+        this._indexedLightCount = lights.length;
     }
 
 
@@ -363,6 +405,9 @@ export class LightSystem implements System {
             this.lightLists[i].length = 0;
         }
         this.dynamicLightsList.length = 0;
+        this._activeShadowLight = null;
+        this._indexedLightCount = 0;
+        this._lastShadowX = Infinity;
         _lastLightSource = null;
     }
 

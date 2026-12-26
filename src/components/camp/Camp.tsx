@@ -64,6 +64,7 @@ const areEqual = (prevProps: CampProps, nextProps: CampProps) => {
         prevProps.currentSector === nextProps.currentSector &&
         prevProps.activeOverlay === nextProps.activeOverlay &&
         prevProps.weather === nextProps.weather &&
+        prevProps.debugMode === nextProps.debugMode &&
         prevProps.isGameRunning === nextProps.isGameRunning;
 };
 
@@ -109,6 +110,16 @@ const Camp: React.FC<CampProps> = ({ stats, currentLoadout, onSaveStats, current
     const debugModeRef = useRef(debugMode);
     useEffect(() => { debugModeRef.current = debugMode; }, [debugMode]);
 
+    // Stable refs for live values read inside the single-mount interactivity loop (prevents clearUpdateContext resets!)
+    const statsRef = useRef(stats);
+    statsRef.current = stats;
+    const loadoutRef = useRef(currentLoadout);
+    loadoutRef.current = currentLoadout;
+    const currentSectorRef = useRef(currentSector);
+    currentSectorRef.current = currentSector;
+    const isGameRunningRef = useRef(isGameRunning);
+    isGameRunningRef.current = isGameRunning;
+
     const textures = useMemo(() => createProceduralTextures(), []);
 
     // Refs for scene data shared between build and interactivity effects
@@ -126,12 +137,14 @@ const Camp: React.FC<CampProps> = ({ stats, currentLoadout, onSaveStats, current
     useEffect(() => {
         if (isGameRunning) {
             audioEngine.resume();
+            audioEngine.setReverb(0);
+            audioEngine.stopAllGameplayLoops(0.15);
             AmbientSounds.startCampfire();
-            audioEngine.playMusic(5); // MusicID.CAMP_CALM
+            audioEngine.playMusic(5, 2.2); // MusicID.CAMP_CALM
         }
         return () => {
             AmbientSounds.stopCampfire();
-            audioEngine.stopMusic();
+            audioEngine.stopMusic(1.5);
         };
     }, [isGameRunning]);
 
@@ -324,7 +337,7 @@ const Camp: React.FC<CampProps> = ({ stats, currentLoadout, onSaveStats, current
         let lastRaycastTime = 0
 
         const onMM = (e: MouseEvent) => {
-            if (!isGameRunning) return;
+            if (!isGameRunningRef.current) return;
 
             mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
             mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
@@ -333,7 +346,7 @@ const Camp: React.FC<CampProps> = ({ stats, currentLoadout, onSaveStats, current
         };
 
         const onCL = () => {
-            if (!isGameRunning || activeOverlayRef.current) return;
+            if (!isGameRunningRef.current || activeOverlayRef.current) return;
             const hovered = hoveredRef.current;
             if (hovered) {
                 if (hovered.startsWith('family_') || hovered.startsWith('player_')) {
@@ -359,7 +372,7 @@ const Camp: React.FC<CampProps> = ({ stats, currentLoadout, onSaveStats, current
         };
 
         const onTS = (e: TouchEvent) => {
-            if (!isGameRunning || !containerRef.current) return;
+            if (!isGameRunningRef.current || !containerRef.current) return;
             const rect = containerRef.current.getBoundingClientRect();
             const touch = e.touches[0];
             mouse.x = ((touch.clientX - rect.left) / rect.width) * 2 - 1;
@@ -437,7 +450,7 @@ const Camp: React.FC<CampProps> = ({ stats, currentLoadout, onSaveStats, current
             _campCtx.activeMembers = sceneActiveMembersRef.current;
             _campCtx.activeChats = activeChats.current;
             _campCtx.chatOverlay = chatOverlayRef.current;
-            _campCtx.isGameRunning = isGameRunning;
+            _campCtx.isGameRunning = isGameRunningRef.current;
             // Zero-GC: mutate pre-allocated objects — no new objects or closures per frame.
             _nextChatterTimeCtx.val = nextChatterTime.current;
             _nextWildlifeTimeCtx.val = nextWildlifeTime.current;
@@ -455,7 +468,7 @@ const Camp: React.FC<CampProps> = ({ stats, currentLoadout, onSaveStats, current
 
             monitor.begin('raycasting');
 
-            if (isGameRunning && !activeOverlayRef.current) {
+            if (isGameRunningRef.current && !activeOverlayRef.current) {
                 if (mouseMoved && (renderTime - lastRaycastTime > 100)) {
                     lastRaycastTime = renderTime;
                     mouseMoved = false;
@@ -466,6 +479,9 @@ const Camp: React.FC<CampProps> = ({ stats, currentLoadout, onSaveStats, current
                     const height = container.clientHeight;
 
                     let newHover = null, toolTipText = '', toolTipSubText = '', tooltipX = 0, tooltipY = 0;
+                    const curStats = statsRef.current;
+                    const curLoadout = loadoutRef.current;
+                    const curSector = currentSectorRef.current;
 
                     if (hits.length > 0) {
                         let target: any = hits[0].object;
@@ -478,19 +494,19 @@ const Camp: React.FC<CampProps> = ({ stats, currentLoadout, onSaveStats, current
                             } else {
                                 toolTipText = t(`stations.${target.userData.name || newHover}`);
                                 if (newHover === 'armory') {
-                                    toolTipSubText = `${t(weaponName(currentLoadout.primary))} • ${t(weaponName(currentLoadout.secondary))} • ${t(weaponName(currentLoadout.throwable))}${currentLoadout.special !== 'none' ? ` • ${t(weaponName(currentLoadout.special))}` : ''}`;
+                                    toolTipSubText = `${t(weaponName(curLoadout.primary))} • ${t(weaponName(curLoadout.secondary))} • ${t(weaponName(curLoadout.throwable))}${curLoadout.special !== 'none' ? ` • ${t(weaponName(curLoadout.special))}` : ''}`;
                                 } else if (newHover === 'adventure_log') {
-                                    const totalCollectibles = StatsBridge.getCollectiblesDiscoveredLength(stats);
-                                    const totalClues = StatsBridge.getCluesDiscoveredCount(stats);
-                                    const totalPois = StatsBridge.getPoisDiscoveredCount(stats);
-                                    const totalEnemies = StatsBridge.getZombiesDiscoveredCount(stats);
-                                    const totalBosses = StatsBridge.getBossesDiscoveredCount(stats);
+                                    const totalCollectibles = StatsBridge.getCollectiblesDiscoveredLength(curStats);
+                                    const totalClues = StatsBridge.getCluesDiscoveredCount(curStats);
+                                    const totalPois = StatsBridge.getPoisDiscoveredCount(curStats);
+                                    const totalEnemies = StatsBridge.getZombiesDiscoveredCount(curStats);
+                                    const totalBosses = StatsBridge.getBossesDiscoveredCount(curStats);
                                     toolTipSubText = `${t('camp_tooltips.collectibles')}: ${totalCollectibles} • ${t('camp_tooltips.clues')}: ${totalClues} • ${t('camp_tooltips.poi')}: ${totalPois} • ${t('camp_tooltips.enemies')}: ${totalEnemies} • ${t('camp_tooltips.bosses')}: ${totalBosses}`;
                                 } else if (newHover === 'sectors') {
-                                    const finishedSectors = StatsBridge.getSectorsCompleted(stats);
-                                    toolTipSubText = `${t('camp_tooltips.finished_sectors')}: ${finishedSectors} • ${t('camp_tooltips.selected_sector')}: ${t(DataResolver.getSectorName(currentSector))}`;
+                                    const finishedSectors = StatsBridge.getSectorsCompleted(curStats);
+                                    toolTipSubText = `${t('camp_tooltips.finished_sectors')}: ${finishedSectors} • ${t('camp_tooltips.selected_sector')}: ${t(DataResolver.getSectorName(curSector))}`;
                                 } else if (newHover === 'skills') {
-                                    toolTipSubText = `${t('camp_tooltips.vitality')}: ${StatsBridge.getMaxHP(stats)} • ${t('camp_tooltips.adrenaline')}: ${StatsBridge.getMaxStamina(stats)} • ${t('camp_tooltips.reflexes')}: ${StatsBridge.getSpeed(stats).toFixed(1)} ${t('ui.speed_unit')}`;
+                                    toolTipSubText = `${t('camp_tooltips.vitality')}: ${StatsBridge.getMaxHP(curStats)} • ${t('camp_tooltips.adrenaline')}: ${StatsBridge.getMaxStamina(curStats)} • ${t('camp_tooltips.reflexes')}: ${StatsBridge.getSpeed(curStats).toFixed(1)} ${t('ui.speed_unit')}`;
                                 }
                             }
                             const vec = _v1; target.getWorldPosition(vec); vec.y += 1.8; vec.project(camera.threeCamera);
@@ -562,12 +578,8 @@ const Camp: React.FC<CampProps> = ({ stats, currentLoadout, onSaveStats, current
             window.removeEventListener('touchstart', onTS);
             window.removeEventListener('resize', onResize);
             if (engineRef.current) engineRef.current.clearUpdateContext();
-            // NOTE: ChunkManager.clear() is intentionally NOT called here.
-            // This cleanup runs on every isGameRunning/stats/loadout change, including
-            // the warmup-complete transition, which would wipe the camp trees.
-            // Camp→Sector cleanup is handled by GameSessionLoop and CampWorld.build().
         };
-    }, [isGameRunning, stats, currentLoadout, currentSector]);
+    }, []);
 
     const closeModal = () => { UISounds.playClick(); setActiveOverlay(OverlayType.NONE); };
 
@@ -618,17 +630,20 @@ const Camp: React.FC<CampProps> = ({ stats, currentLoadout, onSaveStats, current
                     onStartSector={() => { }}
                     debugMode={debugMode} onToggleDebug={onToggleDebug} onResetGame={() => setActiveOverlay(OverlayType.RESET_CONFIRM)}
                     onDebugScrap={() => {
-                        const next = StatsBridge.deepCloneStats(stats);
+                        const cur = statsRef.current;
+                        const next = { ...cur, statsBuffer: cur.statsBuffer.slice() };
                         StatsBridge.addStatInt(next, StatID.SCRAP, 100);
                         onSaveStats(next);
                     }}
                     onDebugSkill={() => {
-                        const next = StatsBridge.deepCloneStats(stats);
+                        const cur = statsRef.current;
+                        const next = { ...cur, statsBuffer: cur.statsBuffer.slice() };
                         StatsBridge.addStatInt(next, StatID.SKILL_POINTS, 10);
                         onSaveStats(next);
                     }}
                     onDebugCP={() => {
-                        const next = StatsBridge.deepCloneStats(stats);
+                        const cur = statsRef.current;
+                        const next = { ...cur, statsBuffer: cur.statsBuffer.slice() };
                         StatsBridge.addStatInt(next, StatID.CHALLENGE_POINTS, 10);
                         StatsBridge.addStatInt(next, StatID.TOTAL_CHALLENGE_POINTS, 10);
                         onSaveStats(next);

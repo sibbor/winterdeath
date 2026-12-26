@@ -252,11 +252,10 @@ export const AssetPreloader = {
                 _dummyScene.remove(_dummyScene.children[0]);
             }
 
-            // Populate with proxy lights - LightSystem will handle it
-            // Only add up to 5 lights for warmup. 
-            // Most shaders only care about 1-4 lights; adding 100+ is pure overhead.
-            const ENGINE_MAX_VISIBLE = Math.min(engine.maxVisibleLights || 3, 5);
-            const SHADOW_BUDGET = engine.maxSafeShadows || 1;
+            // Match LightSystem's exact PointLight & shadow counts 1:1 so precompiled shaders hit the Three.js
+            // program cache on Frame 1 with ZERO runtime shader recompilations!
+            const ENGINE_MAX_VISIBLE = LIGHT_SYSTEM.MAX_VISIBLE_LIGHTS;
+            const SHADOW_BUDGET = LIGHT_SYSTEM.MAX_SHADOW_CASTING_LIGHTS;
 
             for (let i = 0; i < ENGINE_MAX_VISIBLE; i++) {
                 const proxy = new THREE.PointLight(LIGHT_SYSTEM.DEFAULT_COLOR, 0, LIGHT_SYSTEM.DEFAULT_DISTANCE);

@@ -19,6 +19,12 @@ export interface GameSettings {
     showFps: boolean;
     debugMode: boolean;
     hudEffectsQuality: boolean;
+    masterVolume?: number;
+    musicVolume?: number;
+    ambientVolume?: number;
+    sfxVolume?: number;
+    voiceVolume?: number;
+    uiVolume?: number;
 }
 
 export type SectorStats = SessionStats;

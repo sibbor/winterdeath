@@ -41,8 +41,9 @@ const areEqual = (prevProps: CampHUDProps, nextProps: CampHUDProps) => {
     if (prevProps.isMobileDevice !== nextProps.isMobileDevice) return false;
     if (prevProps.currentSectorName !== nextProps.currentSectorName) return false;
     if (prevProps.hoveredStation !== nextProps.hoveredStation) return false;
+    if (prevProps.debugMode !== nextProps.debugMode) return false;
 
-    // PERFORMANCE FIX: Stats and DebugMode are now handled via useRef bypass.
+    // PERFORMANCE FIX: Stats are checked by reference.
     return prevProps.stats === nextProps.stats;
 };
 
@@ -159,7 +160,7 @@ const CampHUD: React.FC<CampHUDProps> = React.memo(({
 
                 <div className="flex gap-4 pointer-events-auto">
                     {/* Skill Points */}
-                    <div onClick={() => { if (debugMode) onDebugSkill(); else onOpenSkills(); }}
+                    <div onClick={(e) => { e.stopPropagation(); if (debugModeRef.current) { UISounds.playPickUp(); onDebugSkill(); } else { onOpenSkills(); } }}
                         className={`w-20 h-20 aspect-square border-2 backdrop-blur-sm cursor-pointer transition-all hover:scale-110 flex flex-col items-center justify-center bg-purple-950/40 hover:bg-purple-900/60 border-purple-500 shadow-[0_0_15px_rgba(168,85,247,0.2)] relative overflow-hidden group`}>
                         <div className="absolute inset-0 pointer-events-none opacity-20 group-hover:opacity-100 transition-opacity duration-700 shimmer-overlay" />
                         <span className={`text-[10px] block uppercase font-bold text-purple-400 opacity-70 relative z-10`}>{t('ui.sp')}</span>
@@ -167,7 +168,7 @@ const CampHUD: React.FC<CampHUDProps> = React.memo(({
                     </div>
 
                     {/* Scrap */}
-                    <div onClick={() => { if (debugMode) onDebugScrap(); else onOpenArmory(); }}
+                    <div onClick={(e) => { e.stopPropagation(); if (debugModeRef.current) { UISounds.playPickUp(); onDebugScrap(); } else { onOpenArmory(); } }}
                         className={`w-20 h-20 aspect-square border-2 backdrop-blur-sm cursor-pointer transition-all hover:scale-110 flex flex-col items-center justify-center bg-yellow-950/40 hover:bg-yellow-900/60 border-yellow-500 shadow-[0_0_15px_rgba(234,179,8,0.2)] relative overflow-hidden group`}>
                         <div className="absolute inset-0 pointer-events-none opacity-20 group-hover:opacity-100 transition-opacity duration-700 shimmer-overlay" />
                         <span className={`text-[10px] block uppercase font-bold text-yellow-500 opacity-70 relative z-10`}>{t('ui.scrap')}</span>
@@ -175,7 +176,7 @@ const CampHUD: React.FC<CampHUDProps> = React.memo(({
                     </div>
 
                     {/* Challenge Points (CP) */}
-                    <div onClick={() => { if (debugMode) onDebugCP(); else onOpenAdventureLog(DiscoveryType.CHALLENGE); }}
+                    <div onClick={(e) => { e.stopPropagation(); if (debugModeRef.current) { UISounds.playPickUp(); onDebugCP(); } else { onOpenAdventureLog(DiscoveryType.CHALLENGE); } }}
                         className={`w-20 h-20 aspect-square border-2 backdrop-blur-sm cursor-pointer transition-all hover:scale-110 flex flex-col items-center justify-center bg-red-950/40 hover:bg-red-900/60 border-red-500 shadow-[0_0_15px_rgba(239,68,68,0.2)] relative overflow-hidden group`}>
                         <div className="absolute inset-0 pointer-events-none opacity-20 group-hover:opacity-100 transition-opacity duration-700 shimmer-overlay" />
                         <span className={`text-[10px] block uppercase font-bold text-red-500 opacity-70 relative z-10`}>CP</span>

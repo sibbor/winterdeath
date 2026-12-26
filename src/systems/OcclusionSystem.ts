@@ -91,8 +91,14 @@ function removeGhost(root: THREE.Object3D): void {
 }
 
 // ============================================================================
-// OcclusionSystem
+// OcclusionSystem (Instanced Zero-GC Enemy X-Ray Ghosts: 2 draw calls total!)
 // ============================================================================
+const MAX_ENEMY_GHOSTS = 128;
+const _ghostMat4 = new THREE.Matrix4();
+const _ghostPos = new THREE.Vector3();
+const _ghostQuat = new THREE.Quaternion();
+const _ghostScale = new THREE.Vector3();
+
 export class OcclusionSystem implements System {
     readonly systemId = SystemID.OCCLUSION;
     id = 'occlusion';
@@ -101,7 +107,10 @@ export class OcclusionSystem implements System {
 
     private playerGroup: { current: THREE.Group | null };
     private activeFamilyMembers: { current: Array<{ mesh: THREE.Group }> };
-    private ghostedEnemies: Set<THREE.Object3D> = new Set();
+    private _enemyMaskInstanced: THREE.InstancedMesh | null = null;
+    private _enemyGhostInstanced: THREE.InstancedMesh | null = null;
+    private _prevGhostCount: number = -1;
+    private _scene: THREE.Scene | null = null;
 
     constructor(
         playerGroup: { current: THREE.Group | null },
@@ -111,8 +120,33 @@ export class OcclusionSystem implements System {
         this.activeFamilyMembers = activeFamilyMembers;
     }
 
+    private _ensureEnemyGhostMeshes(scene: THREE.Scene) {
+        if (!this._enemyMaskInstanced) {
+            this._enemyMaskInstanced = new THREE.InstancedMesh(_capsuleGeo, _stencilMaskMat, MAX_ENEMY_GHOSTS);
+            this._enemyMaskInstanced.renderOrder = 1;
+            this._enemyMaskInstanced.frustumCulled = false;
+            this._enemyMaskInstanced.count = 0;
+            this._enemyMaskInstanced.visible = false;
+            this._enemyMaskInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+            this._enemyMaskInstanced.userData.isSystemic = true;
+        }
+        if (!this._enemyGhostInstanced) {
+            this._enemyGhostInstanced = new THREE.InstancedMesh(_capsuleGeo, _enemyGhostMat, MAX_ENEMY_GHOSTS);
+            this._enemyGhostInstanced.renderOrder = 2;
+            this._enemyGhostInstanced.frustumCulled = false;
+            this._enemyGhostInstanced.count = 0;
+            this._enemyGhostInstanced.visible = false;
+            this._enemyGhostInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+            this._enemyGhostInstanced.userData.isSystemic = true;
+        }
+        if (this._enemyMaskInstanced.parent !== scene) scene.add(this._enemyMaskInstanced);
+        if (this._enemyGhostInstanced.parent !== scene) scene.add(this._enemyGhostInstanced);
+        this._scene = scene;
+    }
+
     update(session: GameSessionLogic, delta: number, simTime: number, renderTime: number): void {
         const state = session.state;
+        const scene = session.engine?.scene;
 
         // 1. PLAYER ghost
         const playerGroup = this.playerGroup.current;
@@ -136,39 +170,60 @@ export class OcclusionSystem implements System {
             if (!hasGhost) attachGhost(mesh, _familyGhostMat);
         }
 
-        // 3. ENEMY ghosts
+        // 3. ENEMY ghosts (Zero-GC InstancedMesh: 2 draw calls total instead of 2*N child meshes + ZERO Set allocation!)
+        if (!scene) return;
+        this._ensureEnemyGhostMeshes(scene);
+
+        const maskMesh = this._enemyMaskInstanced!;
+        const ghostMesh = this._enemyGhostInstanced!;
         const enemies = state.enemies.pool;
-        for (let i = 0; i < enemies.length; i++) {
+        const pPos = state.player.position;
+        let count = 0;
+
+        for (let i = 0; i < enemies.length && count < MAX_ENEMY_GHOSTS; i++) {
             const enemy: Enemy = enemies[i];
             if (!enemy || !enemy.mesh || (enemy.statusFlags & EnemyFlags.DEAD) !== 0) continue;
 
+            // Only build ghosts for enemies within visible screen radius (~55m)
+            const dx = enemy.mesh.position.x - pPos.x;
+            const dz = enemy.mesh.position.z - pPos.z;
+            if (dx * dx + dz * dz > 3025) continue;
 
-            if (!this.ghostedEnemies.has(enemy.mesh)) {
-                // OBS: Säkerställ att enemy.mesh faktiskt ligger i scene-grafen!
-                // Ligger den inte i scenen kommer attachGhost inte generera några draw calls.
-                attachGhost(enemy.mesh, _enemyGhostMat);
-                this.ghostedEnemies.add(enemy.mesh);
-            }
+            const s = enemy.originalScale || 1.0;
+            const w = enemy.widthScale || 1.0;
+            _ghostPos.copy(enemy.mesh.position);
+            _ghostQuat.identity();
+
+            // Stencil mask (1.2x scale to prevent self-glow)
+            _ghostScale.set(s * w * 1.2, s * 1.2, s * w * 1.2);
+            _ghostMat4.compose(_ghostPos, _ghostQuat, _ghostScale);
+            maskMesh.setMatrixAt(count, _ghostMat4);
+
+            // Colored occluded ghost
+            _ghostScale.set(s * w, s, s * w);
+            _ghostMat4.compose(_ghostPos, _ghostQuat, _ghostScale);
+            ghostMesh.setMatrixAt(count, _ghostMat4);
+            count++;
         }
 
-        // 4. Prune stale enemy ghosts
-        // FIX 2: Bytte ut felkällan (.length jämförelsen) mot ett robust Set-upplägg
-        if (this.ghostedEnemies.size > 0) {
-            const activeSet: Set<THREE.Object3D> = new Set();
-            const enemiesPool = state.enemies.pool;
-            for (let i = 0; i < enemiesPool.length; i++) {
-                if (((enemiesPool[i].statusFlags & EnemyFlags.DEAD) === 0) && enemiesPool[i].mesh) {
-                    activeSet.add(enemiesPool[i].mesh);
-                }
-            }
-
-            for (const mesh of this.ghostedEnemies) {
-                if (!activeSet.has(mesh)) {
-                    removeGhost(mesh);
-                    this.ghostedEnemies.delete(mesh);
-                }
-            }
+        if (count > 0) {
+            maskMesh.visible = true;
+            ghostMesh.visible = true;
+            maskMesh.count = count;
+            ghostMesh.count = count;
+            maskMesh.instanceMatrix.clearUpdateRanges();
+            maskMesh.instanceMatrix.addUpdateRange(0, count * 16);
+            maskMesh.instanceMatrix.needsUpdate = true;
+            ghostMesh.instanceMatrix.clearUpdateRanges();
+            ghostMesh.instanceMatrix.addUpdateRange(0, count * 16);
+            ghostMesh.instanceMatrix.needsUpdate = true;
+        } else if (this._prevGhostCount !== 0) {
+            maskMesh.count = 0;
+            ghostMesh.count = 0;
+            maskMesh.visible = false;
+            ghostMesh.visible = false;
         }
+        this._prevGhostCount = count;
     }
 
     clear(): void {
@@ -180,7 +235,17 @@ export class OcclusionSystem implements System {
             if (family[i].mesh) removeGhost(family[i].mesh);
         }
 
-        for (const mesh of this.ghostedEnemies) removeGhost(mesh);
-        this.ghostedEnemies.clear();
+        if (this._enemyMaskInstanced) {
+            if (this._enemyMaskInstanced.parent) this._enemyMaskInstanced.parent.remove(this._enemyMaskInstanced);
+            this._enemyMaskInstanced.dispose();
+            this._enemyMaskInstanced = null;
+        }
+        if (this._enemyGhostInstanced) {
+            if (this._enemyGhostInstanced.parent) this._enemyGhostInstanced.parent.remove(this._enemyGhostInstanced);
+            this._enemyGhostInstanced.dispose();
+            this._enemyGhostInstanced = null;
+        }
+        this._prevGhostCount = -1;
+        this._scene = null;
     }
 }

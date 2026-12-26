@@ -51,6 +51,11 @@ export class EnemyDetectionSystem implements System {
 
     public init(session: GameSessionLogic) {
         this.session = session;
+        this.activeNoiseCount = 0;
+    }
+
+    public clear() {
+        this.activeNoiseCount = 0;
     }
 
     /**
@@ -96,6 +101,11 @@ export class EnemyDetectionSystem implements System {
      * Determines if an enemy has direct line of sight to the player utilizing SpatialGrid occlusion.
      */
     canSeePlayer(enemy: Enemy, playerPos: THREE.Vector3, streamer: WorldStreamer): boolean {
+        // Blinded enemies (e.g. Flashbang) cannot visually acquire the player
+        if ((enemy.statusFlags & EnemyFlags.BLINDED) !== 0) {
+            return false;
+        }
+
         const dx = playerPos.x - enemy.mesh.position.x;
         const dy = playerPos.y - enemy.mesh.position.y;
         const dz = playerPos.z - enemy.mesh.position.z;
@@ -204,35 +214,34 @@ export class EnemyDetectionSystem implements System {
                 }
             }
 
-            // 3. AUDIO CHECK - Skip if currently attacking, grappling, OR if currently seeing the player
+            // 3. AUDIO CHECK - Skip if currently attacking or grappling.
+            // Normal noises yield to direct visual pursuit, while throwable distractions
+            // (Grenade, Molotov, Flashbang) can pull enemies off-target to investigate!
             const seesPlayer = simTime - (e.lastSeenTime || 0) < 500 && e.awareness > 0.8;
 
-            if (!isAggressive && !seesPlayer && this.activeNoiseCount > 0) {
+            if (!isAggressive && this.activeNoiseCount > 0) {
                 const hearingThreshold = e.hearingThreshold || 1.0;
-                // Max potential hearing range is limited to VISUAL_RANGE_SQ
-                const maxRangeSq = ENEMY_DETECTION.VISUAL_RANGE_SQ * hearingThreshold * hearingThreshold;
 
                 for (let j = 0; j < this.activeNoiseCount; j++) {
                     const evt = this.noiseEvents[j];
 
+                    // Determine if this noise is a distracting throwable explosion/impact
+                    const isDistraction = evt.type === NoiseType.GRENADE ||
+                        evt.type === NoiseType.MOLOTOV ||
+                        evt.type === NoiseType.FLASHBANG;
+
+                    // Non-distraction noises are ignored while the enemy already has clear sight of the player
+                    if (seesPlayer && !isDistraction) continue;
+
+                    const effectiveRadius = evt.radius * hearingThreshold;
                     const dx = evt.pos.x - e.mesh.position.x;
                     const dz = evt.pos.z - e.mesh.position.z;
                     const distSq = dx * dx + dz * dz;
-
-                    // Coarse distance early out
-                    if (distSq > maxRangeSq) continue;
-
-                    const effectiveRadius = evt.radius * hearingThreshold;
 
                     if (distSq <= effectiveRadius * effectiveRadius) {
                         e.lastKnownPosition.copy(evt.pos);
                         e.lastHeardNoiseType = evt.type;
                         e.awareness = 1.0;
-
-                        // Determine if this noise is a distracting throwable explosion/impact
-                        const isDistraction = evt.type === NoiseType.GRENADE ||
-                            evt.type === NoiseType.MOLOTOV ||
-                            evt.type === NoiseType.FLASHBANG;
 
                         // If it's a throwable distraction, force them to search/investigate the noise position, even if in CHASE.
                         // Zero-GC: Write directly to rotation.y (deferred yaw) instead of calling
@@ -247,7 +256,7 @@ export class EnemyDetectionSystem implements System {
 
                         if (e.state === AIState.IDLE || e.state === AIState.WANDER || e.state === AIState.SEARCH) {
                             e.state = AIState.SEARCH;
-                            e.searchTimer = ENEMY_DETECTION.SEARCH_DURATION;
+                            e.searchTimer = SEARCH_TIMERS[evt.type] || ENEMY_DETECTION.SEARCH_DURATION;
                             e.lastSeenTime = 0;
                             e.mesh.rotation.y = Math.atan2(dx, dz);
                             break;

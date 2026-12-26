@@ -27,28 +27,32 @@ export const FOOTSTEP_MAP: Partial<Record<MATERIAL_TYPE, SoundID>> = {
     [MaterialType.SNOW]: SoundID.FOOTSTEP_SNOW,
     [MaterialType.WOOD]: SoundID.FOOTSTEP_WOOD,
     [MaterialType.METAL]: SoundID.FOOTSTEP_METAL,
-    [MaterialType.CONCRETE]: SoundID.FOOTSTEP_SNOW,
-    [MaterialType.STONE]: SoundID.FOOTSTEP_SNOW,
+    [MaterialType.CONCRETE]: SoundID.FOOTSTEP_CONCRETE,
+    [MaterialType.STONE]: SoundID.FOOTSTEP_CONCRETE,
     [MaterialType.DIRT]: SoundID.FOOTSTEP_DIRT,
     [MaterialType.GRAVEL]: SoundID.FOOTSTEP_GRAVEL,
-    [MaterialType.ASPHALT]: SoundID.FOOTSTEP_SNOW,
+    [MaterialType.ASPHALT]: SoundID.FOOTSTEP_ASPHALT,
     [MaterialType.WATER]: SoundID.FOOTSTEP_WATER,
     [MaterialType.PLANT]: SoundID.FOOTSTEP_VEGETATION,
-    [MaterialType.SAND]: SoundID.FOOTSTEP_DIRT // Fallback to dirt footstep for sand
+    [MaterialType.SAND]: SoundID.FOOTSTEP_DIRT
 };
 
 // For impact sounds
 export const IMPACT_MAP: Partial<Record<MATERIAL_TYPE, SoundID>> = {
-    [MaterialType.GENERIC]: SoundID.IMPACT_STONE,
-    [MaterialType.SNOW]: SoundID.IMPACT_STONE,
+    [MaterialType.GENERIC]: SoundID.IMPACT_SNOW,
+    [MaterialType.SNOW]: SoundID.IMPACT_SNOW,
     [MaterialType.WOOD]: SoundID.IMPACT_WOOD,
     [MaterialType.METAL]: SoundID.IMPACT_METAL,
-    [MaterialType.CONCRETE]: SoundID.IMPACT_STONE,
+    [MaterialType.CONCRETE]: SoundID.IMPACT_CONCRETE,
     [MaterialType.STONE]: SoundID.IMPACT_STONE,
-    [MaterialType.DIRT]: SoundID.IMPACT_STONE,
+    [MaterialType.DIRT]: SoundID.IMPACT_DIRT,
+    [MaterialType.GRAVEL]: SoundID.IMPACT_DIRT,
+    [MaterialType.ASPHALT]: SoundID.IMPACT_CONCRETE,
     [MaterialType.WATER]: SoundID.IMPACT_WATER,
+    [MaterialType.GLASS]: SoundID.IMPACT_GLASS,
+    [MaterialType.PLANT]: SoundID.IMPACT_PLANT,
     [MaterialType.FLESH]: SoundID.IMPACT_FLESH,
-    [MaterialType.SAND]: SoundID.IMPACT_STONE
+    [MaterialType.SAND]: SoundID.IMPACT_DIRT
 };
 
 /**

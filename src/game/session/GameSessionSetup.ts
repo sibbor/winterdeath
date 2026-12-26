@@ -901,8 +901,9 @@ export class GameSessionSetup {
         }
 
         // Register passive global managers in the system registry
-        engine.registerSystem(SystemID.ENEMY_MANAGER, EnemyManager);
-        engine.registerSystem(SystemID.HUD, HudSystem);
+        // EnemyManager is ticked deterministically at 60Hz by EnemySystem — register non-tickable to prevent double-update race condition!
+        engine.registerSystem(SystemID.ENEMY_MANAGER, EnemyManager, false);
+        engine.registerSystem(SystemID.HUD, HudSystem, false);
 
         session.attachSystem(new PlayerStatsSystem(playerGroup, refs.distanceTraveledRef));
         session.attachSystem(new PlayerManager(playerGroup, refs.playerMeshRef, refs, refs.propsRef));
@@ -928,6 +929,8 @@ export class GameSessionSetup {
         session.attachSystem(new EnemySystem({
             setBubble: callbacks.setBubble,
             rewardXP: callbacks.rewardXP,
+            spawnParticle: callbacks.spawnParticle,
+            spawnDecal: callbacks.spawnDecal,
             t: callbacks.t,
             onBossKilled: (id: number) => {
                 engine.camera.shake(10.0);
@@ -956,10 +959,9 @@ export class GameSessionSetup {
                     refs.bossGrowlLoopIndexRef.current = -1;
                 }
 
-                audioEngine.stopMusic();
                 const curSector = (props as any).currentSectorData || SectorSystem.getSector(props.gameState.currentSector || 0);
-                const loopId = curSector.ambientLoop || MusicID.GAMEPLAY_TENSE;
-                audioEngine.playMusic(loopId);
+                audioEngine.playMusic(MusicID.GAMEPLAY_TENSE, 2.2);
+                if (curSector?.ambientLoop) audioEngine.playAmbience(curSector.ambientLoop, 2.0);
             },
             handlePlayerHit: (damage: number, attacker: any, damageType: DamageType, damageSource: DamageID, isDoT?: boolean, effectType?: StatusEffectID, duration?: number, intensity?: number, specificAttackType?: EnemyAttackType) =>
                 CombatEngine.handlePlayerHit(session, damage, attacker, damageType, damageSource, isDoT, effectType, duration, intensity, specificAttackType),
@@ -1228,11 +1230,11 @@ export class GameSessionSetup {
             state.enemies.activeBoss = null;
             state.enemies.bossDefeatedTime = 0;
 
-            // Stop boss music and restore the sector's ambient loop.
-            audioEngine.stopMusic();
+            // Crossfade back from boss music to sector tension & ensure ambience is active
+            audioEngine.playMusic(MusicID.GAMEPLAY_TENSE, 1.8);
             const currentSectorDataForAudio = (props as any).currentSectorData || SectorSystem.getSector(props.gameState.currentSector || 0);
             if (currentSectorDataForAudio?.ambientLoop) {
-                audioEngine.playMusic(currentSectorDataForAudio.ambientLoop);
+                audioEngine.playAmbience(currentSectorDataForAudio.ambientLoop, 1.8);
             }
 
             // Force HUD to reflect the cleared boss state immediately.

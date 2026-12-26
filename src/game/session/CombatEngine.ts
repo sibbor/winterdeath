@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GameSessionLogic } from './GameSessionLogic';
 import { Enemy, EnemyDeathState, EnemyFlags, EnemyType } from '../../entities/enemies/EnemyTypes';
+import { EnemyPoolState } from '../../core/pools/EnemyPool';
 import { DamageID, DamageType, EnemyAttackType, PlayerDeathState } from '../../entities/player/CombatTypes';
 import { WEAPONS, WeaponBehavior } from '../../content/weapons';
 import { DamageNumberSystem } from '../../systems/DamageNumberSystem';
@@ -40,7 +41,7 @@ export class CombatEngine {
         sourceId: DamageID,
         isCritical: boolean = false
     ): boolean {
-        if (!target || target.deathState !== EnemyDeathState.ALIVE || rawDamage <= 0) {
+        if (!target || target.deathState !== EnemyDeathState.ALIVE || target.hp <= 0 || rawDamage <= 0) {
             return false;
         }
 
@@ -57,6 +58,9 @@ export class CombatEngine {
 
         const actualDmg = Math.max(0, Math.min(target.hp, rawDamage));
         target.hp -= actualDmg;
+        if (target.poolId >= 0 && target.poolId < EnemyPoolState.hp.length) {
+            EnemyPoolState.hp[target.poolId] = target.hp;
+        }
         target.lastDamageType = sourceId;
         target.hitTime = session.engine.simTime;
         target.lastHitWasHighImpact = isCritical;
@@ -191,7 +195,13 @@ export class CombatEngine {
         state.player.lastDamageTime = now;
 
         if (state.combat.particles && !isDoT) {
-            FXSystem.spawnParticle(session.engine.scene, state.combat.particles, state.player.position.x, 1.5, state.player.position.z, FXParticleType.BLOOD_SPLATTER, 6);
+            if (damageType === DamageType.BURN) {
+                FXSystem.spawnParticle(session.engine.scene, state.combat.particles, state.player.position.x, 1.3, state.player.position.z, FXParticleType.ENEMY_EFFECT_FLAME, 3);
+            } else if (damageType === DamageType.ELECTRIC) {
+                FXSystem.spawnParticle(session.engine.scene, state.combat.particles, state.player.position.x, 1.4, state.player.position.z, FXParticleType.SPARK, 5, undefined, undefined, 0x55eeff, 0.9);
+            } else if (damageType !== DamageType.DROWNING) {
+                FXSystem.spawnParticle(session.engine.scene, state.combat.particles, state.player.position.x, 1.5, state.player.position.z, FXParticleType.BLOOD_SPLATTER, 6);
+            }
         }
 
         if (state.player.statsBuffer[StatID.HP] <= 0) {
@@ -292,7 +302,13 @@ export class CombatEngine {
         if (acts[InputAction.UP]) _v1.z -= 1; if (acts[InputAction.DOWN]) _v1.z += 1;
         if (acts[InputAction.LEFT]) _v1.x -= 1; if (acts[InputAction.RIGHT]) _v1.x += 1;
 
-        if (_v1.lengthSq() > 0) {
+        if (
+            state.player.deathState === PlayerDeathState.DROWNED ||
+            state.player.deathState === PlayerDeathState.ELECTROCUTED ||
+            state.player.deathState === PlayerDeathState.BURNED
+        ) {
+            state.player.deathVel.set(0, 0, 0);
+        } else if (_v1.lengthSq() > 0) {
             state.player.deathVel.copy(_v1).normalize().multiplyScalar(15);
         } else if (attacker && attacker.mesh) {
             state.player.deathVel.subVectors(state.player.position, attacker.mesh.position).normalize().multiplyScalar(12);

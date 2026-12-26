@@ -64,6 +64,7 @@ export class LootSystem implements System {
         this.instancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         this.instancedMesh.count = LootSystem.MAX_SCRAP;
         this.instancedMesh.frustumCulled = false;
+        this.instancedMesh.visible = false;
         scene.add(this.instancedMesh);
 
         // Pre-allocate the physical data objects
@@ -125,6 +126,12 @@ export class LootSystem implements System {
     }
 
     private updateLoot(playerPos: THREE.Vector3, delta: number, simTime: number): number {
+        if (this.activeCount === 0) {
+            if (this.instancedMesh.visible) this.instancedMesh.visible = false;
+            return 0;
+        }
+        if (!this.instancedMesh.visible) this.instancedMesh.visible = true;
+
         let collectedAmount = 0;
         let gpuNeedsUpdate = false;
 
@@ -299,6 +306,7 @@ export class LootSystem implements System {
 
         this.updateInstanceMatrix(item);
         this.instancedMesh.instanceMatrix.needsUpdate = true;
+        this.instancedMesh.visible = true;
 
         // Add to active iteration list
         this.activeIndices[this.activeCount++] = poolIdx;
@@ -316,6 +324,7 @@ export class LootSystem implements System {
         }
 
         this.instancedMesh.instanceMatrix.needsUpdate = true;
+        this.instancedMesh.visible = false;
 
         this.spawnHead = 0;
         this.spawnTail = 0;

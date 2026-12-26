@@ -5,9 +5,11 @@ import { LogicalLight } from './LightSystem';
 import { FXParticleType, FXDecalType } from '../types/FXTypes';
 import { COLORS } from '../utils/ui/ColorUtils';
 import { ParticlePool } from '../core/pools/ParticlePool';
-import { WeaponID } from '../entities/player/CombatTypes';
+import { WeaponID, ToolID, HoldableID } from '../entities/player/CombatTypes';
 import { COMBAT } from '../content/constants';
 import { WEAPONS, WeaponStats, DEFAULT_MUZZLE } from '../content/weapons';
+import { BossRig } from '../utils/assets/models/BossModels';
+import { ProjectileSystem } from './ProjectileSystem';
 
 export enum WeaponLightType {
     ELECTRIC = 0,
@@ -23,14 +25,23 @@ const _v5 = new THREE.Vector3();
 const _colorScratch = new THREE.Color();
 
 // --- POOLS ---
-const LIGHTNING_POOL_SIZE = 40;
+const LIGHTNING_POOL_SIZE = 64;
 const LIGHTNING_SEGMENTS = 6;
 const LIGHT_POOL_SIZE = 12;
+const BEAM_CYL_POOL_SIZE = 8;
 
 interface LightningNode {
     lineMain: THREE.Line;
     lineCore: THREE.Line;
     life: number;
+    active: boolean;
+}
+
+interface PlasmaBeamNode {
+    core: THREE.Mesh;
+    sheath: THREE.Mesh;
+    life: number;
+    maxLife: number;
     active: boolean;
 }
 
@@ -43,12 +54,28 @@ interface WeaponLightNode extends LogicalLight {
 }
 
 const _lightningPool: LightningNode[] = [];
+const _beamPool: PlasmaBeamNode[] = [];
 const _lightPool: WeaponLightNode[] = [];
 let _poolsInitialized = false;
 let _lightsInjected = false;
+let _beamGeo: THREE.CylinderGeometry | null = null;
+let _beamCoreMat: THREE.MeshBasicMaterial | null = null;
+let _beamSheathMat: THREE.MeshBasicMaterial | null = null;
+const _bMid = new THREE.Vector3();
+const _bFocal = new THREE.Vector3();
+const _bEnd = new THREE.Vector3();
+const _bStartSpread = new THREE.Vector3();
+const _bChainStart = new THREE.Vector3();
+const _bChainEnd = new THREE.Vector3();
 
 const initPools = (scene: THREE.Scene) => {
-    if (_poolsInitialized) return;
+    if (_poolsInitialized) {
+        // Ensure pools live in the currently active scene (supports seamless Sector <-> Model Viewer switching!)
+        if (_lightningPool.length > 0 && _lightningPool[0].lineMain.parent !== scene) {
+            WeaponFX.reAttach(scene);
+        }
+        return;
+    }
 
     // Arc cannon lightning uses shared materials from the central registry (no per-init allocations)
     const matMain = MATERIALS.arc_cannon_bolt;
@@ -76,6 +103,35 @@ const initPools = (scene: THREE.Scene) => {
         _lightningPool.push({ lineMain, lineCore, life: 0, active: false });
     }
 
+    // Pooled 2-layer composite plasma beam cylinders (Frekvensen ELECTRIC_BEAM — 1:1 Gameplay & Model Viewer!)
+    _beamGeo = new THREE.CylinderGeometry(1, 1, 1, 8, 1, true);
+    _beamGeo.rotateX(Math.PI * 0.5);
+    _beamCoreMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+    });
+    _beamSheathMat = new THREE.MeshBasicMaterial({
+        color: 0x33ddff,
+        transparent: true,
+        opacity: 0.52,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+    });
+    for (let i = 0; i < BEAM_CYL_POOL_SIZE; i++) {
+        const core = new THREE.Mesh(_beamGeo, _beamCoreMat);
+        const sheath = new THREE.Mesh(_beamGeo, _beamSheathMat);
+        core.frustumCulled = false;
+        sheath.frustumCulled = false;
+        core.visible = false;
+        sheath.visible = false;
+        scene.add(core);
+        scene.add(sheath);
+        _beamPool.push({ core, sheath, life: 0, maxLife: 0.1, active: false });
+    }
+
     for (let i = 0; i < LIGHT_POOL_SIZE; i++) {
         _lightPool.push({
             isLogicalLight: true,
@@ -98,15 +154,56 @@ const initPools = (scene: THREE.Scene) => {
 
 export const WeaponFX = {
 
+    reAttach: (scene: THREE.Scene) => {
+        if (!_poolsInitialized) {
+            initPools(scene);
+            return;
+        }
+        for (let i = 0; i < LIGHTNING_POOL_SIZE; i++) {
+            const node = _lightningPool[i];
+            if (node.lineMain.parent !== scene) scene.add(node.lineMain);
+            if (node.lineCore.parent !== scene) scene.add(node.lineCore);
+        }
+        for (let i = 0; i < BEAM_CYL_POOL_SIZE; i++) {
+            const bn = _beamPool[i];
+            if (bn.core.parent !== scene) scene.add(bn.core);
+            if (bn.sheath.parent !== scene) scene.add(bn.sheath);
+        }
+    },
+
+    clear: () => {
+        if (!_poolsInitialized) return;
+        for (let i = 0; i < LIGHTNING_POOL_SIZE; i++) {
+            const node = _lightningPool[i];
+            node.active = false;
+            node.life = 0;
+            node.lineMain.visible = false;
+            node.lineCore.visible = false;
+        }
+        for (let i = 0; i < BEAM_CYL_POOL_SIZE; i++) {
+            const bn = _beamPool[i];
+            bn.active = false;
+            bn.life = 0;
+            bn.core.visible = false;
+            bn.sheath.visible = false;
+        }
+        for (let i = 0; i < LIGHT_POOL_SIZE; i++) {
+            const ln = _lightPool[i];
+            ln.active = false;
+            ln.life = 0;
+            ln.intensity = 0;
+            ln.position.set(0, -1000, 0);
+        }
+    },
+
     updateFX: (ctx: any, delta: number) => {
         if (!_poolsInitialized) return;
 
         if (!_lightsInjected && ctx) {
             const state = ctx.state || ctx.session?.state || ctx;
-            if (state) {
-                const world = state.world || state;
-                if (!world.lights) world.lights = [];
-                world.lights.push(..._lightPool);
+            if (state && state.world) {
+                if (!state.world.lights) state.world.lights = [];
+                state.world.lights.push(..._lightPool);
                 _lightsInjected = true;
             }
         }
@@ -119,6 +216,18 @@ export const WeaponFX = {
                     node.lineMain.visible = false;
                     node.lineCore.visible = false;
                     node.active = false;
+                }
+            }
+        }
+
+        for (let i = 0; i < BEAM_CYL_POOL_SIZE; i++) {
+            const bn = _beamPool[i];
+            if (bn.active) {
+                bn.life -= delta;
+                if (bn.life <= 0) {
+                    bn.core.visible = false;
+                    bn.sheath.visible = false;
+                    bn.active = false;
                 }
             }
         }
@@ -487,20 +596,193 @@ export const WeaponFX = {
         );
     },
 
+    /**
+     * Frekvensen arm & hand crackling electric arcs + sparks (Zero-GC, 1:1 Gameplay & Model Viewer).
+     */
+    drawArmCrackles: (
+        scene: THREE.Scene,
+        lShoulder: THREE.Vector3,
+        lHand: THREE.Vector3,
+        rShoulder: THREE.Vector3,
+        rHand: THREE.Vector3,
+        spawnParticle?: (x: number, y: number, z: number, type: FXParticleType, count: number, mesh?: any, vel?: THREE.Vector3, color?: number, scale?: number, life?: number) => void
+    ) => {
+        WeaponFX.drawArcLightning(scene, lShoulder, lHand, false);
+        WeaponFX.drawArcLightning(scene, rShoulder, rHand, false);
+        if (Math.random() > 0.35) {
+            WeaponFX.drawArcLightning(scene, lHand, rHand, false);
+        }
+        if (spawnParticle) {
+            spawnParticle(lHand.x, lHand.y, lHand.z, FXParticleType.SPARK, 2, undefined, undefined, 0x55eeff, 0.75);
+            spawnParticle(rHand.x, rHand.y, rHand.z, FXParticleType.SPARK, 2, undefined, undefined, 0xffffff, 0.75);
+        }
+    },
+
+    /**
+     * Frekvensen ELECTRIC_BEAM: 10 converging electric arcs from BOTH hands meeting at a blazing focal point,
+     * merging into 1 thick 2-layer 3D composite plasma beam + braided lightning bolts (Zero-GC, 1:1 Gameplay & Model Viewer!).
+     */
+    drawCompositeElectricBeam: (
+        scene: THREE.Scene,
+        lHand: THREE.Vector3,
+        rHand: THREE.Vector3,
+        forwardDir: THREE.Vector3,
+        length: number = 9.0,
+        spawnParticle?: (x: number, y: number, z: number, type: FXParticleType, count: number, mesh?: any, vel?: THREE.Vector3, color?: number, scale?: number, life?: number) => void
+    ) => {
+        initPools(scene);
+
+        _bMid.addVectors(lHand, rHand).multiplyScalar(0.5);
+        _bFocal.copy(_bMid).addScaledVector(forwardDir, 1.45);
+        _bEnd.copy(_bFocal).addScaledVector(forwardDir, length);
+
+        // 1. 10 converging electric arcs (5 from left hand + 5 from right hand) -> focal convergence node
+        for (let i = 0; i < 5; i++) {
+            _bStartSpread.set(
+                lHand.x + (Math.random() - 0.5) * 0.22,
+                lHand.y + (Math.random() - 0.5) * 0.22,
+                lHand.z + (Math.random() - 0.5) * 0.16
+            );
+            WeaponFX.drawArcLightning(scene, _bStartSpread, _bFocal, false);
+
+            _bStartSpread.set(
+                rHand.x + (Math.random() - 0.5) * 0.22,
+                rHand.y + (Math.random() - 0.5) * 0.22,
+                rHand.z + (Math.random() - 0.5) * 0.16
+            );
+            WeaponFX.drawArcLightning(scene, _bStartSpread, _bFocal, false);
+        }
+
+        // 2. Blazing convergence core flash + dynamic light
+        if (spawnParticle) {
+            spawnParticle(_bFocal.x, _bFocal.y, _bFocal.z, FXParticleType.ELECTRIC_FLASH, 1, undefined, undefined, 0xaaeeff, 0.85, 0.09);
+        }
+        WeaponFX.spawnDynamicLight(scene, _bFocal, COLORS.ELECTRIC_FLASH.num, 14.0, length * 1.5, 0.12, WeaponLightType.ELECTRIC);
+
+        // 3. Thick composite main 3D plasma cylinder (white-hot core + cyan plasma outer sheath)
+        let beamNode: PlasmaBeamNode | null = null;
+        for (let i = 0; i < BEAM_CYL_POOL_SIZE; i++) {
+            if (!_beamPool[i].active) {
+                beamNode = _beamPool[i];
+                break;
+            }
+        }
+        if (!beamNode) beamNode = _beamPool[0];
+        if (beamNode) {
+            _bMid.addVectors(_bFocal, _bEnd).multiplyScalar(0.5);
+            beamNode.core.position.copy(_bMid);
+            beamNode.core.lookAt(_bEnd);
+            beamNode.core.scale.set(0.11, 0.11, length);
+            beamNode.core.visible = true;
+
+            beamNode.sheath.position.copy(_bMid);
+            beamNode.sheath.lookAt(_bEnd);
+            beamNode.sheath.scale.set(0.28, 0.28, length);
+            beamNode.sheath.visible = true;
+
+            beamNode.life = 0.11;
+            beamNode.maxLife = 0.11;
+            beamNode.active = true;
+        }
+
+        // 4. Braided high-voltage lightning bolts wrapped around the thick composite beam
+        WeaponFX.drawArcLightning(scene, _bFocal, _bEnd, true);
+    },
+
+    /**
+     * Metallkrossaren MAGNETIC_CHAIN: Electrified arcs leaping directly along BOTH detached chains
+     * (root -> hook) + hook sparks (Zero-GC, 1:1 Gameplay & Model Viewer!).
+     */
+    drawChainLightning: (
+        scene: THREE.Scene,
+        rig: BossRig,
+        spawnParticle?: (x: number, y: number, z: number, type: FXParticleType, count: number, mesh?: any, vel?: THREE.Vector3, color?: number, scale?: number, life?: number) => void
+    ) => {
+        if (!rig.chains) return;
+        for (let ci = 0; ci < rig.chains.length; ci++) {
+            const ch = rig.chains[ci];
+            ch.root.getWorldPosition(_bChainStart);
+            ch.hook.getWorldPosition(_bChainEnd);
+            WeaponFX.drawArcLightning(scene, _bChainStart, _bChainEnd, false);
+            if (spawnParticle) {
+                spawnParticle(_bChainEnd.x, _bChainEnd.y, _bChainEnd.z, FXParticleType.SPARK, 2, undefined, undefined, ci === 0 ? 0x55eeff : 0xffaa33, 0.85);
+            }
+        }
+    },
+
+    /**
+     * Fires any weapon's authentic gameplay visual FX (used 1:1 by Model Viewer!).
+     */
+    triggerWeaponPreview: (
+        scene: THREE.Scene,
+        weaponId: HoldableID,
+        muzzlePos: THREE.Vector3,
+        dir: THREE.Vector3,
+        ctx: any
+    ) => {
+        if (weaponId === ToolID.RADIO) {
+            ctx.spawnParticle(muzzlePos.x, muzzlePos.y, muzzlePos.z, FXParticleType.SHOCKWAVE, 1, undefined, undefined, 0x22ee88, 3.0, 0.55);
+            return;
+        }
+
+        if (weaponId === WeaponID.GRENADE) {
+            _bEnd.copy(muzzlePos).addScaledVector(dir, 2.4);
+            _bEnd.y = 0.2;
+            WeaponFX.createGrenadeImpact(_bEnd, 4.2, false, ctx);
+            return;
+        }
+
+        if (weaponId === WeaponID.MOLOTOV) {
+            _bEnd.copy(muzzlePos).addScaledVector(dir, 2.2);
+            _bEnd.y = 0.2;
+            WeaponFX.createMolotovImpact(_bEnd, 3.5, false, ctx);
+            return;
+        }
+
+        if (weaponId === WeaponID.FLASHBANG) {
+            _bEnd.copy(muzzlePos).addScaledVector(dir, 2.2);
+            _bEnd.y = 0.3;
+            WeaponFX.createFlashbangImpact(_bEnd, false, ctx);
+            return;
+        }
+
+        if (weaponId === WeaponID.FLAMETHROWER) {
+            WeaponFX.drawFlames(scene, muzzlePos, dir, 6.5);
+            WeaponFX.createMuzzleEffect(scene, WeaponID.FLAMETHROWER, muzzlePos, dir);
+            return;
+        }
+
+        if (weaponId === WeaponID.ARC_CANNON) {
+            _bEnd.copy(muzzlePos).addScaledVector(dir, 5.5);
+            WeaponFX.drawArcLightning(scene, muzzlePos, _bEnd, true);
+            ctx.spawnParticle(muzzlePos.x, muzzlePos.y, muzzlePos.z, FXParticleType.ELECTRIC_FLASH, 2, undefined, undefined, 0x55eeff, 0.7);
+            return;
+        }
+
+        // Ballistic firearms (Pistol, Revolver, SMG, Rifle, Shotgun, Minigun) -> real gameplay muzzle + projectiles!
+        WeaponFX.createMuzzleEffect(scene, weaponId as WeaponID, muzzlePos, dir);
+        ctx.spawnParticle(muzzlePos.x, muzzlePos.y, muzzlePos.z, FXParticleType.SPARK, weaponId === WeaponID.SHOTGUN ? 6 : 3, undefined, undefined, 0xffdd66, 0.65);
+        ctx.spawnParticle(muzzlePos.x, muzzlePos.y, muzzlePos.z, FXParticleType.SMOKE, 1, undefined, undefined, 0x6a7280, weaponId === WeaponID.SHOTGUN ? 0.35 : 0.22, 0.55);
+
+        const isShotgun = weaponId === WeaponID.SHOTGUN;
+        const pellets = isShotgun ? 8 : 1;
+        const spread = isShotgun ? 0.16 : (weaponId === WeaponID.MINIGUN ? 0.06 : 0.01);
+        for (let i = 0; i < pellets; i++) {
+            const angleOff = spread > 0 ? (Math.random() - 0.5) * spread * 2.0 : 0;
+            const ca = Math.cos(angleOff);
+            const sa = Math.sin(angleOff);
+            _bStartSpread.set(dir.x * ca - dir.z * sa, 0, dir.x * sa + dir.z * ca).normalize();
+            ProjectileSystem.launchBullet(muzzlePos, _bStartSpread, weaponId as WeaponID, 10, 0.28);
+        }
+    },
+
     // Muzzle: Smoke
-    createMuzzleSmoke: (start: THREE.Vector3) => {
-        for (let i = 0; i < 8; i++) {
-            const req = FXSystem._getSpawnRequest();
-
-            req.scene = null as any;
-            req.x = start.x; req.y = start.y; req.z = start.z;
-            req.type = FXParticleType.SMOKE;
-            req.customVel.set((Math.random() - 0.5) * 2, 1 + Math.random() * 2, (Math.random() - 0.5) * 2);
-            req.hasCustomVel = true;
-            req.scale = 0.5 + Math.random() * 0.8;
-            req.life = 0.8 + Math.random() * 1.2;
-
-            FXSystem.essentialQueue.push(req);
+    createMuzzleSmoke: (start: THREE.Vector3, scene?: THREE.Scene | null, particlesList?: any[]) => {
+        if (scene && particlesList) {
+            for (let i = 0; i < 6; i++) {
+                _v1.set((Math.random() - 0.5) * 1.4, 0.9 + Math.random() * 1.4, (Math.random() - 0.5) * 1.4);
+                FXSystem.spawnParticle(scene, particlesList, start.x, start.y, start.z, FXParticleType.SMOKE, 1, undefined, _v1, undefined, 0.35 + Math.random() * 0.45, 0.8 + Math.random() * 0.8);
+            }
         }
     },
 

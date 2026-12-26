@@ -100,6 +100,18 @@ export const getSharedFireTexture = (): THREE.CanvasTexture => {
     return _sharedFireTexture;
 };
 
+export const createIceMaterial = (): THREE.MeshStandardMaterial =>
+    new THREE.MeshStandardMaterial({
+        color: 0xbaf2ff,
+        emissive: 0x1e88c8,
+        emissiveIntensity: 0.55,
+        roughness: 0.12,
+        metalness: 0.18,
+        transparent: true,
+        opacity: 0.88,
+        flatShading: true
+    });
+
 export const getSharedGlowTexture = (): THREE.CanvasTexture => {
     if (!_sharedGlowTexture) {
         const canvas = document.createElement('canvas');
@@ -486,8 +498,8 @@ export const MATERIALS = {
     glassShard: new THREE.MeshBasicMaterial({ color: 0xccffff, transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false }),
     gore: new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        emissive: 0x280404,
-        roughness: 0.35,
+        emissive: 0x420808,
+        roughness: 0.32,
         metalness: 0.08,
         flatShading: true
     }), splash: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.8, depthWrite: false, vertexColors: true }),

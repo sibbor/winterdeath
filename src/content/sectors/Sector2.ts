@@ -769,45 +769,13 @@ export const Sector2: SectorDef = {
         await SectorBuilder.fillVegetation(ctx, VEGETATION_TYPE.GRASS, sparseGrassPoly, 0.4);
         await yieldIfBudgetExceeded();
 
-        // --- 5. MOUNTAIN BOUNDARY ---
+        // --- 5. MOUNTAIN BOUNDARY (Automatic dual-side colliders generated inside TerrainGenerator.createMountain) ---
         SectorBuilder.createMountain(ctx, [
             new THREE.Vector3(124, 0, 16),
             new THREE.Vector3(139, 0, -22),
             new THREE.Vector3(150, 0, -53),
             new THREE.Vector3(233, 0, -106)
         ], 10, 7);
-
-        // Generate contiguous physical bounding boxes along the mountain's spline curve
-        const mountainCurve = new THREE.CatmullRomCurve3([
-            new THREE.Vector3(124, 0, 16),
-            new THREE.Vector3(139, 0, -22),
-            new THREE.Vector3(150, 0, -53),
-            new THREE.Vector3(233, 0, -106)
-        ]);
-        const mLength = mountainCurve.getLength();
-        const mSteps = Math.ceil(mLength / 6.0); // Step every 6 meters for overlapping coverage
-        const mPt = new THREE.Vector3();
-        const mTan = new THREE.Vector3();
-
-        for (let i = 0; i <= mSteps; i++) {
-            const t = i / mSteps;
-            mountainCurve.getPointAt(t, mPt);
-            mountainCurve.getTangentAt(t, mTan).normalize();
-
-            // Rotate collider to align with the local direction of the mountain ridge
-            const angle = Math.atan2(mTan.x, mTan.z);
-            const quat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), angle);
-
-            SectorBuilder.addObstacle(ctx, {
-                position: mPt.clone(),
-                quaternion: quat,
-                collider: {
-                    type: ColliderType.BOX,
-                    size: new THREE.Vector3(12, 15, 12), // 12m width and depth to match visual base
-                    center: new THREE.Vector3(0, 7.5, 0)
-                }
-            });
-        }
         await yieldIfBudgetExceeded();
 
         // --- 6. THE MAST ---

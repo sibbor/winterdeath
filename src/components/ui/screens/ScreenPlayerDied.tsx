@@ -1,6 +1,8 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { t } from '../../../utils/i18n';
 import { UISounds } from '../../../utils/audio/AudioLib';
+import { audioEngine } from '../../../utils/audio/AudioEngine';
+import { MusicID } from '../../../utils/audio/AudioTypes';
 import { useHudStore } from '../../../hooks/useHudStore';
 import { DataResolver } from '../../../core/data/DataResolver';
 import { HORIZONTAL_HATCHING_STYLE_DARK } from './ModalLayout';
@@ -27,6 +29,7 @@ const ScreenPlayerDied: React.FC<ScreenPlayerDiedProps> = ({ onContinue, onRespa
 
     useEffect(() => {
         UISounds.playDefeat();
+        audioEngine.playMusic(MusicID.DEATH_SCREEN, 1.8);
         const tId = setTimeout(() => setIsVisible(true), 10);
         return () => clearTimeout(tId);
     }, []);

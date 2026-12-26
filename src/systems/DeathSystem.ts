@@ -156,24 +156,43 @@ export class DeathSystem implements System {
 
         // --- 2. Physics & Falling ---
         if (playerGroup) {
-            state.player.deathVel.y -= 30 * delta;
-            pgPos.addScaledVector(state.player.deathVel, delta);
-
-            if (pgPos.y <= 0.0) {
-                pgPos.y = 0.0;
+            if (isDrowning) {
+                // Drowned player floats face-down at water surface rather than sinking through terrain
+                state.player.deathVel.x *= Math.exp(-6.0 * delta);
+                state.player.deathVel.z *= Math.exp(-6.0 * delta);
                 state.player.deathVel.y = 0;
-                state.player.deathVel.x *= 0.9;
-                state.player.deathVel.z *= 0.9;
-
-                if (!state.player.hasLastTrailPos) {
-                    state.player.lastTrailPos.copy(pgPos);
-                    state.player.hasLastTrailPos = true;
+                pgPos.x += state.player.deathVel.x * delta;
+                pgPos.z += state.player.deathVel.z * delta;
+                const water = session.engine.systems.water;
+                if (water) {
+                    water.checkBuoyancy(pgPos.x, pgPos.y, pgPos.z, renderTime);
+                    const b = water.getBuoyancyResult();
+                    if (b.inWater) {
+                        const targetY = b.waterLevel - 0.12 + Math.sin(renderTime * 0.0022) * 0.04;
+                        pgPos.y = THREE.MathUtils.lerp(pgPos.y, targetY, Math.min(1.0, 6.0 * delta));
+                    }
                 }
+            } else {
+                state.player.deathVel.y -= 30 * delta;
+                pgPos.addScaledVector(state.player.deathVel, delta);
 
-                if (!isExploded && pgPos.distanceToSquared(state.player.lastTrailPos) > 2.25) {
-                    const baseScale = PLAYER.BASE_BODY_MASS;
-                    this.fxCallbacks.spawnDecal(pgPos.x, pgPos.z, (0.8 + Math.random() * 0.4) * baseScale, MATERIALS.bloodDecal);
-                    state.player.lastTrailPos.copy(pgPos);
+                if (pgPos.y <= 0.0) {
+                    pgPos.y = 0.0;
+                    state.player.deathVel.y = 0;
+                    state.player.deathVel.x *= 0.9;
+                    state.player.deathVel.z *= 0.9;
+
+                    if (!state.player.hasLastTrailPos) {
+                        state.player.lastTrailPos.copy(pgPos);
+                        state.player.hasLastTrailPos = true;
+                    }
+
+                    // Strict no-blood rule: neither fire, arc/electric, nor drowning may produce blood trails/puddles
+                    if (!isExploded && !isBurning && !isDrowning && !isElectrocuted && pgPos.distanceToSquared(state.player.lastTrailPos) > 2.25) {
+                        const baseScale = PLAYER.BASE_BODY_MASS;
+                        this.fxCallbacks.spawnDecal(pgPos.x, pgPos.z, (0.8 + Math.random() * 0.4) * baseScale, MATERIALS.bloodDecal);
+                        state.player.lastTrailPos.copy(pgPos);
+                    }
                 }
             }
 
@@ -213,14 +232,9 @@ export class DeathSystem implements System {
             // --- 2.5 Specialized Death Visuals (Zero-GC Refactor) ---
             switch (state.player.deathState) {
                 case PlayerDeathState.DROWNED:
-                    // Sinking logic
-                    state.player.deathVel.y = -0.5; // Slow sink
-                    state.player.deathVel.x *= 0.95;
-                    state.player.deathVel.z *= 0.95;
-
                     if (this.deathPhaseRef.current === DeathPhase.ANIMATION) {
                         if (renderTime % 500 < 50) {
-                            this.fxCallbacks.spawnParticle(pgPos.x, pgPos.y + 1.0, pgPos.z, FXParticleType.SPLASH, 2);
+                            this.fxCallbacks.spawnParticle(pgPos.x, pgPos.y + 0.25, pgPos.z, FXParticleType.SPLASH, 2);
                         }
                     }
                     break;

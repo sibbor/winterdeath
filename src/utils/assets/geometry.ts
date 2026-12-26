@@ -215,7 +215,7 @@ export const GEOMETRY = {
     molotov: new THREE.CylinderGeometry(0.1, 0.15, 0.5, 8),
     flashbang: new THREE.CylinderGeometry(0.1, 0.15, 0.5, 8),
     particle: new THREE.BoxGeometry(0.15, 0.15, 0.15),
-    gore: new THREE.DodecahedronGeometry(0.16, 0),
+    gore: new THREE.DodecahedronGeometry(0.22, 0),
     box: new THREE.BoxGeometry(1, 1, 1),
     sphere: new THREE.SphereGeometry(1, 12, 12),
     celestialBody: new THREE.SphereGeometry(1, 16, 16),

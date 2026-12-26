@@ -100,7 +100,7 @@ const ChallengePopup: React.FC<ChallengePopupProps> = ({ onOpenAdventureLog, set
         }
 
         isVisibleRef.current = true;
-        UISounds.playDiscovery();
+        UISounds.playChallenge();
 
         if (timeoutRef.current) clearTimeout(timeoutRef.current);
         timeoutRef.current = setTimeout(hide, 4800);
@@ -119,7 +119,7 @@ const ChallengePopup: React.FC<ChallengePopupProps> = ({ onOpenAdventureLog, set
 
     const handleInteraction = useCallback(() => {
         if (!isVisibleRef.current || !onOpenAdventureLog) return;
-        UISounds.playDiscovery();
+        UISounds.playChallenge();
         onOpenAdventureLog(DiscoveryType.CHALLENGE, activeChallengeIdRef.current.toString());
         hide();
     }, [onOpenAdventureLog, hide]);

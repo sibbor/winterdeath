@@ -5,7 +5,7 @@ import { DamageID, DamageType, WeaponID } from '../entities/player/CombatTypes';
 import { StatID, PlayerStatusFlags } from '../types/CareerStats';
 import { StatusEffectID } from '../content/perks';
 import { System, SystemID } from './System';
-import { ENTITY_STATUS, PHYSICS, COMBAT, MAX_ENTITIES } from '../content/constants';
+import { PHYSICS, COMBAT, MAX_ENTITIES } from '../content/constants';
 import { EnemyDeathState, EnemyFlags, NoiseType, NOISE_RADIUS } from '../entities/enemies/EnemyTypes';
 import { EnemyPoolState } from '../core/pools/EnemyPool';
 import { GameSessionLogic } from '../game/session/GameSessionLogic';
@@ -13,7 +13,9 @@ import { EnemyManager } from '../entities/enemies/EnemyManager';
 import { ProjectileRenderer } from '../core/renderers/ProjectileRenderer';
 import { WeaponFX } from './WeaponFX';
 import { CareerStatsSystem } from './CareerStatsSystem';
-import { GamePlaySounds } from '../utils/audio/AudioLib';
+import { GamePlaySounds, WeaponSounds } from '../utils/audio/AudioLib';
+import { audioEngine } from '../utils/audio/AudioEngine';
+import { SoundID } from '../utils/audio/AudioTypes';
 import { MaterialType } from '../content/environment';
 import { WEAPONS } from '../content/weapons';
 import { FXParticleType } from '../types/FXTypes';
@@ -24,6 +26,41 @@ import { worldStateRegistry } from '../core/world/WorldStateRegistry';
 const _whiteFlashMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
 
 const _traverseStack: THREE.Object3D[] = [];
+// Zero-GC tracked flash list (replaces leaking setTimeout calls on obstacle damage)
+const _flashingObstacles: Obstacle[] = [];
+const FLASH_DURATION_MS = 70;
+
+function restoreObstacleFlash(obs: Obstacle) {
+    if (obs.originalMeshes && obs.originalMats) {
+        for (let i = 0; i < obs.originalMeshes.length; i++) {
+            const targetMesh = obs.originalMeshes[i];
+            if (targetMesh) {
+                targetMesh.material = obs.originalMats[i];
+            }
+        }
+    }
+    obs.flashTimer = null;
+}
+
+function updateObstacleFlashes(nowMs: number) {
+    for (let i = _flashingObstacles.length - 1; i >= 0; i--) {
+        const obs = _flashingObstacles[i];
+        if (!obs || obs.isMutated || nowMs - (obs.lastHitTime || 0) >= FLASH_DURATION_MS) {
+            if (obs && !obs.isMutated) restoreObstacleFlash(obs);
+            const last = _flashingObstacles.length - 1;
+            if (i < last) _flashingObstacles[i] = _flashingObstacles[last];
+            _flashingObstacles.pop();
+        }
+    }
+}
+
+function clearObstacleFlashes() {
+    for (let i = _flashingObstacles.length - 1; i >= 0; i--) {
+        const obs = _flashingObstacles[i];
+        if (obs) restoreObstacleFlash(obs);
+    }
+    _flashingObstacles.length = 0;
+}
 
 function applyWhiteFlash(mesh: THREE.Object3D, obs: Obstacle) {
     if (!mesh) return;
@@ -64,21 +101,10 @@ function applyWhiteFlash(mesh: THREE.Object3D, obs: Obstacle) {
 
     obs.lastHitTime = performance.now();
 
-    if (obs.flashTimer) {
-        clearTimeout(obs.flashTimer);
+    if (!obs.flashTimer) {
+        obs.flashTimer = 1 as any;
+        _flashingObstacles.push(obs);
     }
-
-    obs.flashTimer = setTimeout(() => {
-        if (obs.originalMeshes && obs.originalMats) {
-            for (let i = 0; i < obs.originalMeshes.length; i++) {
-                const targetMesh = obs.originalMeshes[i];
-                if (targetMesh) {
-                    targetMesh.material = obs.originalMats[i];
-                }
-            }
-        }
-        obs.flashTimer = null;
-    }, 70);
 }
 
 function damageObstacle(session: GameSessionLogic, obs: Obstacle, damage: number, weaponId: number) {
@@ -101,10 +127,9 @@ function damageObstacle(session: GameSessionLogic, obs: Obstacle, damage: number
     if (obs.durability <= 0) {
         obs.isMutated = true;
 
-        // Cleanup cached references and timers upon deactivation/mutation
+        // Cleanup cached references upon deactivation/mutation (Zero-GC flash tracker auto-purges)
         if (obs.flashTimer) {
-            clearTimeout(obs.flashTimer);
-            obs.flashTimer = null;
+            restoreObstacleFlash(obs);
         }
         obs.flatMeshes = undefined;
         obs.originalMeshes = undefined;
@@ -197,6 +222,7 @@ export class ProjectileSystem implements System {
     private session!: GameSessionLogic;
     private renderer!: ProjectileRenderer;
     private lastShotgunHitTime: number = -1;
+    private fireZoneVoiceIdx: number = -1;
 
     init(session: GameSessionLogic) {
         ProjectilePoolState.activeCount = 0;
@@ -204,6 +230,7 @@ export class ProjectileSystem implements System {
         this.session = session;
         this.renderer = new ProjectileRenderer(session.engine.scene);
         this.lastShotgunHitTime = -1;
+        this.fireZoneVoiceIdx = -1;
     }
 
     /**
@@ -218,8 +245,11 @@ export class ProjectileSystem implements System {
         // Bind Gib Master callbacks once per tick — stable reference, Zero-GC hot path
         _gibSession = session;
 
-        // Synchronize weapon visual effects pools (Lightning/Dynamic Lights)
+        // Synchronize weapon visual effects pools (Lightning/Dynamic Lights) & obstacle hit flashes
         WeaponFX.updateFX(session, delta);
+        if (_flashingObstacles.length > 0) {
+            updateObstacleFlashes(performance.now());
+        }
 
         // --- PHASE 1: CONTINUOUS FIRE (DoD Ray-free) ---
         this.handleContinuousFire(delta, simTime);
@@ -304,9 +334,11 @@ export class ProjectileSystem implements System {
                             hit = true;
                         }
                     } else {
-                        // --- SPHERE COLLISION ---
+                        // --- 2D XZ SPHERE/CYLINDER COLLISION (Top-down bullets ignore Y height delta!) ---
                         const rad = obs.radius || 1.0;
-                        if (_v5.distanceToSquared(_v3) < rad * rad) {
+                        const odx = _v5.x - _v3.x;
+                        const odz = _v5.z - _v3.z;
+                        if (odx * odx + odz * odz < rad * rad) {
                             hit = true;
                         }
                     }
@@ -314,10 +346,11 @@ export class ProjectileSystem implements System {
                     if (hit) {
                         despawn = true;
                         if (pool.type[i] === 1) {
-                            // Throwable hit obstacle: explode immediately
+                            // Throwable hit obstacle: bounce/impact sound + detonate
+                            if (pool.weaponId[i] === DamageID.GRENADE) WeaponSounds.playGrenadeImpact(_v5);
                             this.triggerExplosion(i, false);
                         } else {
-                            GamePlaySounds.playImpact(obs.materialId || MaterialType.GENERIC);
+                            GamePlaySounds.playImpact(obs.materialId || MaterialType.GENERIC, _v5);
                             session.makeNoise(_v5, NoiseType.BULLET_HIT, NOISE_RADIUS[NoiseType.BULLET_HIT]);
 
                             if (obs.durability !== undefined && obs.durability > 0) {
@@ -375,9 +408,13 @@ export class ProjectileSystem implements System {
                         const enemyIdx = enemy.poolId | 0;
                         if (state.handleEnemyHit) {
                             const px = _v1.x; const pz = _v1.z;
-                            const vx = _v2.x; const vz = _v2.z;
-                            const ex = enemy.mesh.position.x;
-                            const ez = enemy.mesh.position.z;
+                            // Relative swept 2D XZ segment (accounts for fast sprinting/leaping Runners!)
+                            const evx = enemy.velocity ? enemy.velocity.x * delta : 0;
+                            const evz = enemy.velocity ? enemy.velocity.z * delta : 0;
+                            const vx = _v2.x - evx;
+                            const vz = _v2.z - evz;
+                            const ex = enemy.mesh.position.x - evx;
+                            const ez = enemy.mesh.position.z - evz;
 
                             // Pure 2D top-down XZ segment-to-circle hit detection (ignores Y height completely!)
                             const vLenSq = vx * vx + vz * vz;
@@ -391,8 +428,8 @@ export class ProjectileSystem implements System {
                             const dz = closestZ - ez;
                             const distSq = dx * dx + dz * dz;
 
-                            // Responsive top-down 2D hit radius so shots aimed toward an enemy reliably connect
-                            const hitRad = Math.max(0.95, (enemy.hitRadius || 0.8) + 0.35);
+                            // Responsive top-down 2D hit radius so single-shot weapons (Revolver) reliably connect on fast Runners
+                            const hitRad = Math.max(1.05, (enemy.hitRadius || 0.8) + 0.42);
                             if (distSq <= hitRad * hitRad) {
                                 const wepStats = WEAPONS[pool.weaponId[i]];
 
@@ -417,14 +454,20 @@ export class ProjectileSystem implements System {
                                 if (
                                     (state.combat.statusFlags & PlayerStatusFlags.GIB_MASTER) !== 0 &&
                                     enemy.deathState !== EnemyDeathState.GIBBED &&
+                                    enemy.deathState !== EnemyDeathState.DEAD &&
                                     (enemy.statusFlags & EnemyFlags.DEAD) === 0
                                 ) {
+                                    if (enemy.hp > 0) {
+                                        state.handleEnemyHit(enemy, enemy.hp, wepStats?.defaultDamageType || 1, pool.weaponId[i], true);
+                                    }
                                     enemy.deathState = EnemyDeathState.GIBBED;
                                     enemy.lastDamageType = pool.weaponId[i];
                                     _gibForceDir.set(pool.velX[i], pool.velY[i], pool.velZ[i]).normalize().multiplyScalar(6.0);
                                     EnemyManager.gibEnemy(enemy, _gibCallbacks, _gibForceDir);
+                                    enemy.deathState = EnemyDeathState.DEAD;
                                     enemy.statusFlags |= EnemyFlags.DEAD;
-                                    EnemyPoolState.statusFlags[enemyIdx] |= EnemyFlags.DEAD;
+                                    EnemyPoolState.deathState[enemyIdx] = EnemyDeathState.DEAD;
+                                    EnemyPoolState.statusFlags[enemyIdx] = enemy.statusFlags;
                                 }
 
                                 if (pool.weaponId[i] === WeaponID.SHOTGUN) {
@@ -441,7 +484,7 @@ export class ProjectileSystem implements System {
 
                                 _v5.set(pool.velX[i], pool.velY[i] + 2.0, pool.velZ[i]).normalize().multiplyScalar(5.0);
                                 this.session.spawnParticle(pool.posX[i], pool.posY[i], pool.posZ[i], FXParticleType.BLOOD_SPLATTER, 6, undefined, _v5);
-                                GamePlaySounds.playImpact(MaterialType.FLESH);
+                                GamePlaySounds.playImpact(MaterialType.FLESH, enemy.mesh.position);
 
                                 const canPierce = wepStats?.piercing && pool.pierceCount[i] < 3;
 
@@ -535,7 +578,8 @@ export class ProjectileSystem implements System {
             const enemy = nearby[i];
             if (!enemy) continue;
             const eIdx = enemy.poolId | 0;
-            if ((EnemyPoolState.statusFlags[eIdx] & ENTITY_STATUS.DEAD) !== 0) continue;
+            if (enemy.deathState !== EnemyDeathState.ALIVE || enemy.hp <= 0) continue;
+            if ((EnemyPoolState.statusFlags[eIdx] & EnemyFlags.DEAD) !== 0) continue;
             const dx = enemy.mesh.position.x - px;
             const dz = enemy.mesh.position.z - pz;
             const distSq = dx * dx + dz * dz;
@@ -557,10 +601,29 @@ export class ProjectileSystem implements System {
                     // Critical entity stamp for AoE explosive sweeps
                     enemyObj.lastDamageType = pool.weaponId[idx];
                     enemyObj.lastHitWasHighImpact = true;
+
+                    // Flashbang blinds & stuns without lethal damage
+                    if (pool.weaponId[idx] === DamageID.FLASHBANG) {
+                        enemyObj.stunDuration = Math.max(enemyObj.stunDuration, 3.5);
+                        enemyObj.blindDuration = Math.max(enemyObj.blindDuration, 3.5);
+                        enemyObj.statusFlags |= (EnemyFlags.STUNNED | EnemyFlags.BLINDED);
+                        EnemyPoolState.statusFlags[eIdx] = enemyObj.statusFlags;
+                    } else if (pool.weaponId[idx] === DamageID.MOLOTOV) {
+                        if ((enemyObj.statusFlags & EnemyFlags.IN_WATER) === 0) {
+                            enemyObj.statusFlags |= EnemyFlags.BURNING;
+                            enemyObj.burnDuration = Math.max(enemyObj.burnDuration, 5.0);
+                            enemyObj.burnSource = DamageID.MOLOTOV;
+                            EnemyPoolState.statusFlags[eIdx] = enemyObj.statusFlags;
+                        }
+                    }
+
+                    // Single authoritative HP decrement via CombatEngine.handleEnemyHit (fixes 2x double damage!)
+                    if (damage > 0) {
+                        const dmgType = pool.weaponId[idx] === DamageID.MOLOTOV ? DamageType.BURN : DamageType.EXPLOSION;
+                        this.session.state.handleEnemyHit(enemyObj, damage, dmgType, pool.weaponId[idx], pool.weaponId[idx] === DamageID.GRENADE);
+                    }
+                    hitCount++;
                 }
-                EnemyPoolState.hp[eIdx] -= damage;
-                this.session.state.handleEnemyHit(activeEnemies[eIdx], damage, DamageType.EXPLOSION, pool.weaponId[idx], true);
-                hitCount++;
             }
         }
 
@@ -584,11 +647,13 @@ export class ProjectileSystem implements System {
         }
 
         if (pool.weaponId[idx] === DamageID.GRENADE) {
+            WeaponSounds.playGrenadeDetonate(_v1, hitWater);
             WeaponFX.createGrenadeImpact(_v1, radius, hitWater, this.session);
             if (hitWater && this.session.engine.systems.water) {
                 this.session.engine.systems.water.spawnExplosionRipple(px, pz, this.session.state.renderTime, 5.0);
             }
         } else if (pool.weaponId[idx] === DamageID.MOLOTOV) {
+            WeaponSounds.playMolotovDetonate(_v1, hitWater);
             WeaponFX.createMolotovImpact(_v1, radius, hitWater, this.session);
             if (hitWater && this.session.engine.systems.water) {
                 this.session.engine.systems.water.spawnRipple(px, pz, this.session.state.renderTime, 1.2);
@@ -604,20 +669,39 @@ export class ProjectileSystem implements System {
                 }
             }
         } else if (pool.weaponId[idx] === DamageID.FLASHBANG) {
+            WeaponSounds.playFlashbangDetonate(_v1, hitWater);
             WeaponFX.createFlashbangImpact(_v1, hitWater, this.session);
             if (hitWater && this.session.engine.systems.water) {
                 this.session.engine.systems.water.spawnExplosionRipple(px, pz, this.session.state.renderTime, 1.8);
+            } else if (!hitWater && this.session?.state?.player?.position) {
+                // Concussive ear-ringing & brief audio muffle if flashbang detonates near the player
+                const pPos = this.session.state.player.position;
+                const fdx = px - pPos.x;
+                const fdz = pz - pPos.z;
+                const fDistSq = fdx * fdx + fdz * fdz;
+                if (fDistSq < 144.0) { // Within 12m
+                    const proximity = 1.0 - Math.sqrt(fDistSq) / 12.0;
+                    audioEngine.playSound(SoundID.FLASHBANG_RING, 0.18 + proximity * 0.42);
+                    (this.session.state.combat as any).flashbangAudioUntil = (this.session.state.simTime || 0) + Math.round(900 + proximity * 900);
+                }
             }
         }
     }
 
     private processFireZones(delta: number, simTime: number, state: any) {
         let fCount = state.combat.fireZoneCount | 0;
-        if (fCount === 0) return;
+        if (fCount === 0) {
+            if (this.fireZoneVoiceIdx !== -1) {
+                audioEngine.stopVoice(this.fireZoneVoiceIdx, 0.25);
+                this.fireZoneVoiceIdx = -1;
+            }
+            return;
+        }
 
         const fireZones = state.combat.fireZones;
         const enemies = EnemyManager.getActiveEnemies();
         const ctx = this.session;
+        let closestDistSq = Infinity;
 
         for (let i = 0; i < fCount; i++) {
             const fz = fireZones[i];
@@ -633,6 +717,13 @@ export class ProjectileSystem implements System {
                 }
                 state.combat.fireZoneCount = lastIdx; fCount = lastIdx; i--;
                 continue;
+            }
+
+            if (ctx) {
+                const pdx = ctx.state.player.position.x - fz.x;
+                const pdz = ctx.state.player.position.z - fz.z;
+                const dSq = pdx * pdx + pdz * pdz;
+                if (dSq < closestDistSq) closestDistSq = dSq;
             }
 
             _v1.set(fz.x, 0, fz.z);
@@ -668,7 +759,7 @@ export class ProjectileSystem implements System {
 
                     for (let j = 0; j < nearCount; j++) {
                         const enemy = nearby[j];
-                        if (!enemy) continue;
+                        if (!enemy || enemy.deathState !== EnemyDeathState.ALIVE || enemy.hp <= 0) continue;
                         const jIdx = enemy.poolId | 0;
                         if ((EnemyPoolState.statusFlags[jIdx] & EnemyFlags.DEAD) !== 0) continue;
 
@@ -678,24 +769,39 @@ export class ProjectileSystem implements System {
                         const enemyHitRad = enemy.hitRadius || 0.8;
                         const maxFireDist = fz.radius + enemyHitRad;
                         if (dx * dx + dz * dz <= maxFireDist * maxFireDist) {
-                            EnemyPoolState.hp[jIdx] -= dmg;
-                            EnemyPoolState.statusFlags[jIdx] = (EnemyPoolState.statusFlags[jIdx] | EnemyFlags.BURNING) | 0;
-
                             const enemyObj = enemies[jIdx];
                             if (enemyObj) {
-                                enemyObj.statusFlags = (enemyObj.statusFlags | EnemyFlags.BURNING) | 0;
-                                enemyObj.burnSource = fz.sourceId || DamageID.BURN;
+                                // Only ignite if not standing in water
+                                if ((enemyObj.statusFlags & EnemyFlags.IN_WATER) === 0) {
+                                    enemyObj.statusFlags = (enemyObj.statusFlags | EnemyFlags.BURNING) | 0;
+                                    EnemyPoolState.statusFlags[jIdx] = enemyObj.statusFlags;
+                                    enemyObj.burnDuration = Math.max(enemyObj.burnDuration, 5.0);
+                                    enemyObj.burnSource = fz.sourceId || DamageID.BURN;
+                                }
 
                                 // Entity damage stamp for environment fire zones
                                 enemyObj.lastDamageType = fz.sourceId || DamageID.BURN;
                                 enemyObj.lastHitWasHighImpact = false;
-                            }
 
-                            state.handleEnemyHit(enemyObj, dmg, DamageType.BURN, fz.sourceId, false);
+                                // Single authoritative HP decrement via CombatEngine.handleEnemyHit (fixes 2x double damage!)
+                                state.handleEnemyHit(enemyObj, dmg, DamageType.BURN, fz.sourceId, false);
+                            }
                         }
                     }
                 }
             }
+        }
+
+        // Spatial burning fire-pool audio loop for active Molotov zones
+        if (fCount > 0 && closestDistSq < 1600) {
+            if (this.fireZoneVoiceIdx === -1) {
+                this.fireZoneVoiceIdx = WeaponSounds.startFireLoop();
+            }
+            const vol = Math.max(0, 1.0 - Math.sqrt(closestDistSq) / 40.0) * 0.55;
+            audioEngine.updateVoiceVolume(this.fireZoneVoiceIdx, vol, 0.1);
+        } else if (this.fireZoneVoiceIdx !== -1) {
+            audioEngine.stopVoice(this.fireZoneVoiceIdx, 0.25);
+            this.fireZoneVoiceIdx = -1;
         }
     }
 
@@ -740,6 +846,7 @@ export class ProjectileSystem implements System {
             pool.velX[index] = pool.velX[lastIdx]; pool.velY[index] = pool.velY[lastIdx]; pool.velZ[index] = pool.velZ[lastIdx];
             pool.life[index] = pool.life[lastIdx]; pool.damage[index] = pool.damage[lastIdx]; pool.weaponId[index] = pool.weaponId[lastIdx];
             pool.isPlayer[index] = pool.isPlayer[lastIdx]; pool.hasGravity[index] = pool.hasGravity[lastIdx]; pool.type[index] = pool.type[lastIdx];
+            pool.pierceCount[index] = pool.pierceCount[lastIdx];
         }
         pool.activeCount--;
     }
@@ -751,11 +858,19 @@ export class ProjectileSystem implements System {
      */
     private handleContinuousFire(delta: number, time: number) {
         const state = this.session.state;
-        if (!state.inputState.fire || state.combat.isReloading) return;
+        if (
+            !state.inputState.fire ||
+            state.combat.isReloading ||
+            state.vehicle.active ||
+            state.ui.cinematicActive ||
+            state.player.isDodging ||
+            (state.combat.statusFlags & PlayerStatusFlags.DEAD) !== 0
+        ) return;
 
         const wepId = state.combat.activeWeapon;
         if (wepId !== WeaponID.FLAMETHROWER && wepId !== WeaponID.ARC_CANNON) return;
-        if (state.combat.weaponAmmo[wepId] <= 0) return;
+        const isUnlimited = !!state.sectorState?.unlimitedAmmo;
+        if (!isUnlimited && state.combat.weaponAmmo[wepId] <= 0) return;
 
         const px = state.player.position.x;
         const pz = state.player.position.z;
@@ -826,7 +941,9 @@ export class ProjectileSystem implements System {
                 WeaponFX.drawFlames(this.session.engine.scene, _v2, _v1, range);
 
                 for (let i = 0; i < activeCount; i++) {
-                    if (((EnemyPoolState.statusFlags[i] | 0) & (ENTITY_STATUS.DEAD | 0)) !== 0) continue;
+                    const target = enemies[i];
+                    if (!target || target.deathState !== EnemyDeathState.ALIVE || target.hp <= 0) continue;
+                    if (((EnemyPoolState.statusFlags[i] | 0) & EnemyFlags.DEAD) !== 0) continue;
 
                     const ex = EnemyPoolState.posX[i] - px;
                     const ez = EnemyPoolState.posZ[i] - pz;
@@ -840,21 +957,22 @@ export class ProjectileSystem implements System {
                     const invDist = 1.0 / Math.sqrt(dSq);
                     if ((ex * invDist * aimX + ez * invDist * aimZ) > cosHalfAngle) {
                         anyHit = true;
-                        EnemyPoolState.hp[i] -= damage;
 
                         // Explicit entity combat stamping
-                        enemies[i].lastDamageType = wepId;
-                        enemies[i].lastHitWasHighImpact = false;
+                        target.lastDamageType = wepId;
+                        target.lastHitWasHighImpact = false;
 
-                        state.handleEnemyHit(enemies[i], damage, DamageType.BURN, wepId as unknown as DamageID, false);
+                        // Single authoritative HP decrement via CombatEngine.handleEnemyHit (fixes 2x double damage!)
+                        const killed = state.handleEnemyHit(target, damage, DamageType.BURN, wepId as unknown as DamageID, false);
 
-                        if (EnemyPoolState.hp[i] <= 0) {
+                        if (killed) {
                             state.metrics.hitStopTime = Math.max(state.metrics.hitStopTime || 0, 35) | 0;
-                        } else {
-                            // Apply burning status bitmask
-                            EnemyPoolState.statusFlags[i] = (EnemyPoolState.statusFlags[i] | EnemyFlags.BURNING) | 0;
-                            enemies[i].statusFlags = (enemies[i].statusFlags | EnemyFlags.BURNING) | 0;
-                            enemies[i].burnSource = wepId;
+                        } else if ((target.statusFlags & EnemyFlags.IN_WATER) === 0) {
+                            // Apply burning status bitmask & finite burn duration (4.5s)
+                            target.statusFlags = (target.statusFlags | EnemyFlags.BURNING) | 0;
+                            EnemyPoolState.statusFlags[i] = target.statusFlags;
+                            target.burnDuration = Math.max(target.burnDuration, 4.5);
+                            target.burnSource = wepId;
 
                             if (Math.random() < 0.3) {
                                 _v4.set(EnemyPoolState.posX[i], 1.0, EnemyPoolState.posZ[i]);
@@ -862,8 +980,9 @@ export class ProjectileSystem implements System {
                             }
                         }
 
-                        if (Math.random() > 0.85) {
-                            this.session.spawnParticle(EnemyPoolState.posX[i], 1.2, EnemyPoolState.posZ[i], FXParticleType.BLOOD_SPLATTER, 3);
+                        // Strict no-blood rule: Flamethrower spawns fire/sparks only — ZERO blood splatter or blood puddles!
+                        if (Math.random() > 0.72) {
+                            this.session.spawnParticle(EnemyPoolState.posX[i], 1.1, EnemyPoolState.posZ[i], FXParticleType.ENEMY_EFFECT_FLAME, 2);
                         }
                     }
                 }
@@ -874,7 +993,9 @@ export class ProjectileSystem implements System {
                 const beamWidth = 1.2;
 
                 for (let i = 0; i < activeCount; i++) {
-                    if (((EnemyPoolState.statusFlags[i] | 0) & (ENTITY_STATUS.DEAD | 0)) !== 0) continue;
+                    const target = enemies[i];
+                    if (!target || target.deathState !== EnemyDeathState.ALIVE || target.hp <= 0) continue;
+                    if (((EnemyPoolState.statusFlags[i] | 0) & EnemyFlags.DEAD) !== 0) continue;
 
                     const ex = EnemyPoolState.posX[i] - px;
                     const ez = EnemyPoolState.posZ[i] - pz;
@@ -888,50 +1009,54 @@ export class ProjectileSystem implements System {
                     const cross = ex * aimZ - ez * aimX;
                     if (Math.abs(cross) < beamWidth) {
                         anyHit = true;
-                        EnemyPoolState.hp[i] -= damage;
-                        enemies[i].stunDuration = Math.max(enemies[i].stunDuration, 0.5);
+                        target.stunDuration = Math.max(target.stunDuration, 0.5);
 
                         // Explicit entity combat stamping
-                        enemies[i].lastDamageType = wepId;
-                        enemies[i].lastHitWasHighImpact = false;
+                        target.lastDamageType = wepId;
+                        target.lastHitWasHighImpact = false;
 
-                        state.handleEnemyHit(enemies[i], damage, DamageType.ELECTRIC, wepId as unknown as DamageID, false);
+                        // Single authoritative HP decrement via CombatEngine.handleEnemyHit (fixes 2x double damage!)
+                        const killedPrimary = state.handleEnemyHit(target, damage, DamageType.ELECTRIC, wepId as unknown as DamageID, false);
 
                         // --- NESTED ARC CHAINING PIPELINE ---
                         let chainCount = 0;
-                        _v3.copy(enemies[i].mesh.position);
+                        _v3.copy(target.mesh.position);
 
                         for (let j = 0; j < activeCount && chainCount < 4; j++) {
                             if ((i | 0) === (j | 0)) continue;
-                            if (((EnemyPoolState.statusFlags[j] | 0) & (ENTITY_STATUS.DEAD | 0)) !== 0) continue;
+                            const chainTarget = enemies[j];
+                            if (!chainTarget || chainTarget.deathState !== EnemyDeathState.ALIVE || chainTarget.hp <= 0) continue;
+                            if (((EnemyPoolState.statusFlags[j] | 0) & EnemyFlags.DEAD) !== 0) continue;
 
                             const cx = EnemyPoolState.posX[j] - EnemyPoolState.posX[i];
                             const cz = EnemyPoolState.posZ[j] - EnemyPoolState.posZ[i];
                             const cDistSq = cx * cx + cz * cz;
 
                             if (cDistSq < 64) { // 8 meter maximum jumping distance bounds
-                                EnemyPoolState.hp[j] -= damage * 0.7;
-                                enemies[j].stunDuration = Math.max(enemies[j].stunDuration, 0.5);
+                                chainTarget.stunDuration = Math.max(chainTarget.stunDuration, 0.5);
 
                                 // Stamp chained sub-targets safely
-                                enemies[j].lastDamageType = wepId;
-                                enemies[j].lastHitWasHighImpact = false;
+                                chainTarget.lastDamageType = wepId;
+                                chainTarget.lastHitWasHighImpact = false;
 
-                                state.handleEnemyHit(enemies[j], damage * 0.7, DamageType.ELECTRIC, wepId as unknown as DamageID, false);
-                                WeaponFX.drawArcLightning(this.session.engine.scene, _v3, enemies[j].mesh.position, false);
-                                _v3.copy(enemies[j].mesh.position);
+                                state.handleEnemyHit(chainTarget, damage * 0.7, DamageType.ELECTRIC, wepId as unknown as DamageID, false);
+                                WeaponFX.drawArcLightning(this.session.engine.scene, _v3, chainTarget.mesh.position, false);
+                                if (chainCount === 0) WeaponSounds.playArcChainZap(chainTarget.mesh.position);
+                                _v3.copy(chainTarget.mesh.position);
                                 chainCount++;
                             }
                         }
                         // Render the primary authoritative connection beam
-                        WeaponFX.drawArcLightning(this.session.engine.scene, state.player.position, enemies[i].mesh.position, true);
+                        WeaponFX.drawArcLightning(this.session.engine.scene, state.player.position, target.mesh.position, true);
 
-                        if (EnemyPoolState.hp[i] <= 0) {
+                        if (killedPrimary) {
                             state.metrics.hitStopTime = Math.max(state.metrics.hitStopTime || 0, 35) | 0;
                         }
 
-                        if (Math.random() > 0.85) {
-                            this.session.spawnParticle(EnemyPoolState.posX[i], 1.2, EnemyPoolState.posZ[i], FXParticleType.BLOOD_SPLATTER, 3);
+                        // Strict no-blood rule: Arc Cannon spawns cyan electric sparks/flash only — ZERO blood splatter or blood puddles!
+                        if (Math.random() > 0.65) {
+                            this.session.spawnParticle(EnemyPoolState.posX[i], 1.2, EnemyPoolState.posZ[i], FXParticleType.SPARK, 3, undefined, undefined, 0x55eeff, 0.9);
+                            this.session.spawnParticle(EnemyPoolState.posX[i], 1.2, EnemyPoolState.posZ[i], FXParticleType.ELECTRIC_FLASH, 1, undefined, undefined, 0x77ffff, 0.8);
                         }
                     }
                 }
@@ -959,10 +1084,16 @@ export class ProjectileSystem implements System {
 
     static clear(scene?: THREE.Scene, projectiles?: any[], fireZones?: any[]) {
         ProjectilePoolState.activeCount = 0;
+        clearObstacleFlashes();
     }
 
     clear() {
         ProjectilePoolState.activeCount = 0;
+        clearObstacleFlashes();
+        if (this.fireZoneVoiceIdx !== -1) {
+            audioEngine.stopVoice(this.fireZoneVoiceIdx, 0.12);
+            this.fireZoneVoiceIdx = -1;
+        }
         if (this.renderer) this.renderer.clear();
     }
 

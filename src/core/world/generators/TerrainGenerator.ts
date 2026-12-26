@@ -7,7 +7,7 @@ import { SectorBuildContext } from '../../../game/session/SectorTypes';
 import { GroundType } from '../../engine/EnvironmentalTypes';
 import { GeneratorUtils } from './GeneratorUtils';
 import { WinterEngine } from '../../engine/WinterEngine';
-import { PhysicsGroup } from '../CollisionResolution';
+import { PhysicsGroup, ColliderType } from '../CollisionResolution';
 import { WaterShape } from '../../../types/WaterTypes';
 
 // --- PERFORMANCE SCRATCHPADS (Zero-GC) ---
@@ -22,9 +22,11 @@ const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 
 const COLORS = {
-    SNOW: new THREE.Color(0xffffff),
-    ROCK_LIGHT: new THREE.Color(0xddddee),
-    ROCK_DARK: new THREE.Color(0x888899),
+    SNOW: new THREE.Color(0xdce6f0),
+    SNOW_SHADE: new THREE.Color(0x9fb2c7),
+    ROCK_LIGHT: new THREE.Color(0x7c8696),
+    ROCK_MID: new THREE.Color(0x586272),
+    ROCK_DARK: new THREE.Color(0x3a4250),
 };
 
 export const TerrainGenerator = {
@@ -145,16 +147,17 @@ export const TerrainGenerator = {
     createMountain: (ctx: SectorBuildContext, points: THREE.Vector3[], depth: number = 20, height: number = 15, caveConfig?: { position: THREE.Vector3, rotation?: number, cutoutLength?: number }) => {
         if (!points || points.length < 2) return;
 
-        const geometries: THREE.BufferGeometry[] = [];
         const curve = new THREE.CatmullRomCurve3(points);
         const length = curve.getLength();
 
-        const steps = Math.floor(length / 2.0);
-        const numLayers = Math.max(1, Math.ceil(depth / 6));
-        const layerThickness = depth / numLayers;
+        // Low-poly continuous faceted mountain ridge:
+        // ~5.5m per lengthwise segment -> ~90% fewer triangles than stacked dodecahedra & crisp stylized silhouette!
+        const stepLength = Math.max(4.5, Math.min(7.0, depth * 0.48));
+        const steps = Math.max(4, Math.ceil(length / stepLength));
 
         const openingPos = new THREE.Vector3();
         const openingDir = new THREE.Vector3(0, 0, 1);
+        const cutoutLength = caveConfig?.cutoutLength !== undefined ? caveConfig.cutoutLength : 40;
 
         if (caveConfig) {
             const opening = TerrainGenerator.createMountainOpening(depth / 1.5);
@@ -169,43 +172,33 @@ export const TerrainGenerator = {
         }
 
         const hash = (x: number) => {
-            let n = Math.sin(x * 12.9898) * 43758.5453;
+            const n = Math.sin(x * 12.9898 + 78.233) * 43758.5453;
             return n - Math.floor(n);
         };
 
-        // Reuse shared geometries to avoid massive allocations in the loop
-        const dodecaBase = new THREE.DodecahedronGeometry(1, 0);
-        const icosaBase = new THREE.IcosahedronGeometry(1, 0);
-
-        const addRockBlock = (pos: THREE.Vector3, scale: THREE.Vector3, rot: THREE.Euler, type: 'dodeca' | 'icosa' = 'dodeca', isPortal: boolean = false) => {
-            if (caveConfig && !isPortal) {
-                // Project position relative to openingPos onto openingDir
-                _v1.subVectors(pos, openingPos);
-                const distAlong = _v1.dot(openingDir);
-
-                // Get perpendicular component
-                _v2.copy(openingDir).multiplyScalar(distAlong);
-                _v1.sub(_v2); // perp vector
-                const distAcross = _v1.length();
-
-                const maxRadius = Math.max(scale.x, scale.z);
-                const tunnelHalfWidth = 6.5 + maxRadius * 0.5;
-                const cutoutLength = caveConfig.cutoutLength !== undefined ? caveConfig.cutoutLength : 40;
-                if (Math.abs(distAlong) <= cutoutLength && distAcross <= tunnelHalfWidth) {
-                    return;
-                }
-            }
-
-            const geo = (type === 'icosa' ? icosaBase : dodecaBase).clone();
-            _quat.setFromEuler(rot);
-            _matrix.compose(pos, _quat, scale);
-            geo.applyMatrix4(_matrix);
-            geometries.push(geo);
+        const isInsideCaveCutout = (x: number, z: number, extraHalfWidth: number = 0): boolean => {
+            if (!caveConfig) return false;
+            const rx = x - openingPos.x;
+            const rz = z - openingPos.z;
+            const distAlong = rx * openingDir.x + rz * openingDir.z;
+            const px = rx - openingDir.x * distAlong;
+            const pz = rz - openingDir.z * distAlong;
+            const distAcrossSq = px * px + pz * pz;
+            const halfW = 7.2 + extraHalfWidth;
+            return Math.abs(distAlong) <= cutoutLength && distAcrossSq <= halfW * halfW;
         };
 
-        const inwardDir = new THREE.Vector3();
+        // 5-vertex cross-section profile per station:
+        // [0] Front foot (offset 0, y=-0.8) -> [1] Front crag -> [2] Main alpine peak -> [3] Back crag -> [4] Back foot (offset depth, y=-0.8)
+        const PROFILE_VERTS = 5;
+        const stationCoords: Float32Array[] = new Array(steps + 1);
+        const stationPts: THREE.Vector3[] = new Array(steps + 1);
+        const stationInwards: THREE.Vector3[] = new Array(steps + 1);
+        const stationActive: Uint8Array = new Uint8Array(steps + 1);
+
         const pt = new THREE.Vector3();
         const tangent = new THREE.Vector3();
+        const inwardDir = new THREE.Vector3();
 
         for (let i = 0; i <= steps; i++) {
             const t = i / steps;
@@ -213,88 +206,272 @@ export const TerrainGenerator = {
             curve.getTangentAt(t, tangent).normalize();
             inwardDir.set(tangent.z, 0, -tangent.x).normalize();
 
-            for (let layer = 0; layer < numLayers; layer++) {
-                if (layer > 0 && i % (layer + 1) !== 0) continue;
+            stationPts[i] = pt.clone();
+            stationInwards[i] = inwardDir.clone();
 
-                const layerHeightFactor = numLayers === 1 ? 1 : layer / (numLayers - 1);
-                const currentHeight = height * (0.4 + 0.6 * layerHeightFactor);
+            const centerX = pt.x + inwardDir.x * (depth * 0.5);
+            const centerZ = pt.z + inwardDir.z * (depth * 0.5);
 
-                const sX = 4 + hash(i + layer) * 4;
-                const sZ = 4 + hash(i + layer + 1) * 4;
-                const sY = currentHeight * (0.7 + 0.3 * hash(i + layer + 2));
-                _scale.set(sX, sY, sZ);
+            // Cutout check: skip stations whose front face or ridge center cuts across the cave tunnel
+            if (isInsideCaveCutout(pt.x, pt.z, 0.5) || isInsideCaveCutout(centerX, centerZ, 0.0)) {
+                stationActive[i] = 0;
+                continue;
+            }
+            stationActive[i] = 1;
 
-                const maxRadius = Math.max(_scale.x, _scale.z);
-                const safeOffset = (layer * layerThickness) + maxRadius * 0.5;
+            // Organic tapering near the very start/end of open ridges
+            const endFade = (i === 0 || i === steps) ? 0.55 : ((i === 1 || i === steps - 1) ? 0.85 : 1.0);
+            const peakWave = 0.82 + 0.34 * Math.sin(i * 1.15 + 0.4) * 0.5 + 0.30 * hash(i * 3.1 + 1.0);
+            const peakH = height * peakWave * endFade;
 
-                _pos.copy(pt);
-                _v1.copy(inwardDir).multiplyScalar(safeOffset);
-                _pos.add(_v1);
-                _pos.y = _scale.y * 0.3;
+            const fCragH = peakH * (0.46 + 0.24 * hash(i * 5.7 + 2.0));
+            const bCragH = peakH * (0.44 + 0.24 * hash(i * 7.3 + 3.0));
 
-                _euler.set(hash(i) * 0.4, hash(i + 1) * Math.PI, hash(i + 2) * 0.4);
+            // Slight natural jaggedness in cross-section offsets (clamped strictly inside [0, depth] so colliders match 1:1!)
+            const fFootOff = -0.25 + hash(i * 2.3) * 0.5;
+            const fCragOff = depth * (0.20 + (hash(i * 4.1) - 0.5) * 0.10);
+            const peakOff = depth * (0.50 + (hash(i * 6.7) - 0.5) * 0.18);
+            const bCragOff = depth * (0.80 + (hash(i * 8.9) - 0.5) * 0.10);
+            const bFootOff = depth + (-0.25 + hash(i * 9.7) * 0.5);
 
-                addRockBlock(_pos, _scale, _euler, layer === 0 ? 'icosa' : 'dodeca');
+            // Slight tangential jitter on upper ridge vertices for authentic faceted low-poly rock crags
+            const peakTanJitter = (hash(i * 11.3) - 0.5) * stepLength * 0.35;
+            const fTanJitter = (hash(i * 13.1) - 0.5) * stepLength * 0.25;
+            const bTanJitter = (hash(i * 15.7) - 0.5) * stepLength * 0.25;
+
+            const ring = new Float32Array(PROFILE_VERTS * 3);
+            // 0: Front foot
+            ring[0] = pt.x + inwardDir.x * fFootOff;
+            ring[1] = -0.8;
+            ring[2] = pt.z + inwardDir.z * fFootOff;
+            // 1: Front crag shoulder
+            ring[3] = pt.x + inwardDir.x * fCragOff + tangent.x * fTanJitter;
+            ring[4] = fCragH;
+            ring[5] = pt.z + inwardDir.z * fCragOff + tangent.z * fTanJitter;
+            // 2: Main peak ridge
+            ring[6] = pt.x + inwardDir.x * peakOff + tangent.x * peakTanJitter;
+            ring[7] = peakH;
+            ring[8] = pt.z + inwardDir.z * peakOff + tangent.z * peakTanJitter;
+            // 3: Back crag shoulder
+            ring[9] = pt.x + inwardDir.x * bCragOff + tangent.x * bTanJitter;
+            ring[10] = bCragH;
+            ring[11] = pt.z + inwardDir.z * bCragOff + tangent.z * bTanJitter;
+            // 4: Back foot
+            ring[12] = pt.x + inwardDir.x * bFootOff;
+            ring[13] = -0.8;
+            ring[14] = pt.z + inwardDir.z * bFootOff;
+
+            stationCoords[i] = ring;
+        }
+
+        // Build non-indexed low-poly faceted triangle soup directly (Zero intermediate geometry clones!)
+        const positions: number[] = [];
+        const pushTri = (
+            ax: number, ay: number, az: number,
+            bx: number, by: number, bz: number,
+            cx: number, cy: number, cz: number
+        ) => {
+            positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+        };
+
+        const pushCap = (ring: Float32Array, flipWinding: boolean) => {
+            // Fan triangles from bottom midpoint (avg of front & back feet) to seal ridge ends watertight
+            const mx = (ring[0] + ring[12]) * 0.5;
+            const my = -0.8;
+            const mz = (ring[2] + ring[14]) * 0.5;
+            for (let k = 0; k < PROFILE_VERTS - 1; k++) {
+                const i0 = k * 3;
+                const i1 = (k + 1) * 3;
+                if (flipWinding) {
+                    pushTri(mx, my, mz, ring[i1], ring[i1 + 1], ring[i1 + 2], ring[i0], ring[i0 + 1], ring[i0 + 2]);
+                } else {
+                    pushTri(mx, my, mz, ring[i0], ring[i0 + 1], ring[i0 + 2], ring[i1], ring[i1 + 1], ring[i1 + 2]);
+                }
+            }
+        };
+
+        // Helper to register automatic dual-side mountain collision barriers
+        const streamer = ctx.engine?.systems?.worldStreamer;
+        const registerBoxObstacle = (pos: THREE.Vector3, angleY: number, sizeX: number, sizeY: number, sizeZ: number) => {
+            const quat = new THREE.Quaternion().setFromAxisAngle(_up, angleY);
+            const obstacle: any = {
+                position: pos,
+                quaternion: quat,
+                rotation: angleY,
+                radius: Math.hypot(sizeX * 0.5, sizeZ * 0.5),
+                physicsGroup: PhysicsGroup.WALL,
+                materialId: MaterialType.STONE,
+                collider: {
+                    type: ColliderType.BOX,
+                    size: new THREE.Vector3(sizeX, sizeY, sizeZ),
+                    center: new THREE.Vector3(0, sizeY * 0.5, 0)
+                }
+            };
+            ctx.obstacles.push(obstacle);
+            if (streamer) streamer.registerObstacle(obstacle);
+        };
+
+        const collHeight = Math.max(12, height + 6);
+
+        for (let i = 0; i < steps; i++) {
+            const aActive = stationActive[i] === 1;
+            const bActive = stationActive[i + 1] === 1;
+
+            if (!aActive || !bActive) continue;
+
+            const rA = stationCoords[i];
+            const rB = stationCoords[i + 1];
+
+            // Cap start of each continuous ridge section
+            if (i === 0 || stationActive[i - 1] === 0) {
+                pushCap(rA, true);
+            }
+            // Cap end of each continuous ridge section
+            if (i + 1 === steps || stationActive[i + 2] === 0) {
+                pushCap(rB, false);
+            }
+
+            // Connect cross-section rings A -> B with alternating low-poly diagonals
+            for (let k = 0; k < PROFILE_VERTS - 1; k++) {
+                const k0 = k * 3;
+                const k1 = (k + 1) * 3;
+
+                const ax0 = rA[k0], ay0 = rA[k0 + 1], az0 = rA[k0 + 2];
+                const ax1 = rA[k1], ay1 = rA[k1 + 1], az1 = rA[k1 + 2];
+                const bx0 = rB[k0], by0 = rB[k0 + 1], bz0 = rB[k0 + 2];
+                const bx1 = rB[k1], by1 = rB[k1 + 1], bz1 = rB[k1 + 2];
+
+                // Outward-facing winding: tangent = B - A, profile = k1 - k0 (inwardDir).
+                // (B - A) x (k1 - k0) points UP (+Y) for outward/sky normals!
+                if (((i + k) & 1) === 0) {
+                    pushTri(ax0, ay0, az0, bx0, by0, bz0, bx1, by1, bz1);
+                    pushTri(ax0, ay0, az0, bx1, by1, bz1, ax1, ay1, az1);
+                } else {
+                    pushTri(ax0, ay0, az0, bx0, by0, bz0, ax1, ay1, az1);
+                    pushTri(bx0, by0, bz0, bx1, by1, bz1, ax1, ay1, az1);
+                }
+            }
+
+            // --- AUTOMATIC DUAL-SIDE COLLISION BARRIER FOR THIS SEGMENT ---
+            // Centered strictly at the mountain ridge center (pt + inwardDir * depth/2),
+            // spanning FULL width (depth + 0.8m) so BOTH front & back cliff faces are impassable!
+            const pA = stationPts[i];
+            const pB = stationPts[i + 1];
+            const segDx = pB.x - pA.x;
+            const segDz = pB.z - pA.z;
+            const segLen = Math.hypot(segDx, segDz);
+            if (segLen > 0.05) {
+                const segTx = segDx / segLen;
+                const segTz = segDz / segLen;
+                const segInX = segTz;
+                const segInZ = -segTx;
+
+                const midX = (pA.x + pB.x) * 0.5 + segInX * (depth * 0.5);
+                const midZ = (pA.z + pB.z) * 0.5 + segInZ * (depth * 0.5);
+
+                // Respect cave cutout so tunnel stays 100% open & walkable
+                if (!isInsideCaveCutout(midX, midZ, depth * 0.35)) {
+                    const angleY = Math.atan2(segTx, segTz);
+                    // Local +X aligns with inwardDir (cross-section width = depth), Local +Z aligns with tangent (segment length)
+                    registerBoxObstacle(
+                        new THREE.Vector3(midX, 0, midZ),
+                        angleY,
+                        depth + 0.8,
+                        collHeight,
+                        segLen + 1.4
+                    );
+                }
             }
         }
 
-        // Final cleanup of base geometries after loop
-        dodecaBase.dispose();
-        icosaBase.dispose();
-
+        // Optional low-poly portal rocks framing a cave opening
+        const extraGeos: THREE.BufferGeometry[] = [];
         if (caveConfig) {
+            const dodecaBase = new THREE.DodecahedronGeometry(1, 0);
             const placePortalRock = (localPos: THREE.Vector3, scale: THREE.Vector3, localRot: THREE.Euler) => {
                 _pos.copy(localPos);
                 if (caveConfig.rotation) _pos.applyAxisAngle(_up, caveConfig.rotation);
                 _pos.add(openingPos);
                 _euler.set(localRot.x, localRot.y + (caveConfig.rotation || 0), localRot.z);
-                addRockBlock(_pos.clone(), scale, _euler.clone(), 'dodeca', true);
+                const geo = dodecaBase.clone();
+                _quat.setFromEuler(_euler);
+                _matrix.compose(_pos, _quat, scale);
+                geo.applyMatrix4(_matrix);
+                extraGeos.push(geo.index ? geo.toNonIndexed() : geo);
             };
 
             placePortalRock(new THREE.Vector3(-10, 5, -2), new THREE.Vector3(6, 10, 8), new THREE.Euler(0.1, 0.4, -0.1));
             placePortalRock(new THREE.Vector3(10, 5, -2), new THREE.Vector3(6, 10, 8), new THREE.Euler(-0.1, -0.4, 0.1));
             placePortalRock(new THREE.Vector3(-6, 10, -3), new THREE.Vector3(6, 6, 8), new THREE.Euler(0.2, 0.2, -0.4));
             placePortalRock(new THREE.Vector3(6, 10, -3), new THREE.Vector3(6, 6, 8), new THREE.Euler(0.2, -0.2, 0.4));
-            placePortalRock(new THREE.Vector3(0, 12, -3), new THREE.Vector3(8, 6, 9), new THREE.Euler(0.1, 0, 0));
-            placePortalRock(new THREE.Vector3(-6, 14, -4), new THREE.Vector3(10, 6, 8), new THREE.Euler(-0.2, 0.3, -0.1));
-            placePortalRock(new THREE.Vector3(6, 14, -4), new THREE.Vector3(10, 6, 8), new THREE.Euler(-0.1, -0.4, 0.2));
-            placePortalRock(new THREE.Vector3(0, 16, -4), new THREE.Vector3(12, 6, 8), new THREE.Euler(0, 0.1, 0));
+            placePortalRock(new THREE.Vector3(0, 13, -3.5), new THREE.Vector3(10, 6, 8.5), new THREE.Euler(0.08, 0.05, 0));
+            dodecaBase.dispose();
         }
 
-        if (geometries.length === 0) return;
+        if (positions.length === 0 && extraGeos.length === 0) return;
 
-        let mountainGeo = BufferGeometryUtils.mergeGeometries(geometries);
-        if (!mountainGeo) return;
-        mountainGeo = mountainGeo.index ? mountainGeo.toNonIndexed() : mountainGeo;
+        let mountainGeo = new THREE.BufferGeometry();
+        if (positions.length > 0) {
+            mountainGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        }
+
+        if (extraGeos.length > 0) {
+            if (positions.length > 0) {
+                for (let g = 0; g < extraGeos.length; g++) {
+                    if (extraGeos[g].getAttribute('uv')) extraGeos[g].deleteAttribute('uv');
+                    if (extraGeos[g].getAttribute('normal')) extraGeos[g].deleteAttribute('normal');
+                }
+                const merged = BufferGeometryUtils.mergeGeometries([mountainGeo, ...extraGeos]);
+                mountainGeo.dispose();
+                for (let g = 0; g < extraGeos.length; g++) extraGeos[g].dispose();
+                if (!merged) return;
+                mountainGeo = merged;
+            } else {
+                const merged = BufferGeometryUtils.mergeGeometries(extraGeos);
+                for (let g = 0; g < extraGeos.length; g++) extraGeos[g].dispose();
+                if (!merged) return;
+                mountainGeo = merged;
+            }
+        }
+
         mountainGeo.computeVertexNormals();
 
-        const count = mountainGeo.getAttribute('position').count;
-        const colors = new Float32Array(count * 3);
+        // Crisp stylized low-poly alpine vertex colors (per-face flat-shaded granite + snow cap facets)
         const finalPosAttr = mountainGeo.getAttribute('position');
         const normalAttr = mountainGeo.getAttribute('normal');
+        const count = finalPosAttr.count;
+        const colors = new Float32Array(count * 3);
 
         for (let i = 0; i < count; i += 3) {
             const hAvg = (finalPosAttr.getY(i) + finalPosAttr.getY(i + 1) + finalPosAttr.getY(i + 2)) / 3;
             _normal.fromBufferAttribute(normalAttr, i);
             const upwardness = _normal.dot(_up);
+            const sunDot = _normal.x * 0.45 + _normal.y * 0.55 + _normal.z * 0.7;
 
-            let r, g, b;
-            const snowThreshold = height * 0.6;
+            let c: THREE.Color;
+            const snowLine = height * 0.56;
 
-            if ((upwardness > 0.65 && hAvg > snowThreshold / 2) || hAvg > snowThreshold) {
-                r = COLORS.SNOW.r;
-                g = COLORS.SNOW.g;
-                b = COLORS.SNOW.b;
+            if ((upwardness > 0.52 && hAvg > snowLine * 0.55) || (upwardness > 0.30 && hAvg > snowLine)) {
+                c = sunDot > 0.15 ? COLORS.SNOW : COLORS.SNOW_SHADE;
+            } else if (sunDot > 0.25) {
+                c = COLORS.ROCK_LIGHT;
+            } else if (sunDot > -0.15) {
+                c = COLORS.ROCK_MID;
             } else {
-                const isLight = (_normal.x * 0.5 + _normal.z * 0.8) > 0;
-                r = isLight ? COLORS.ROCK_LIGHT.r : COLORS.ROCK_DARK.r;
-                g = isLight ? COLORS.ROCK_LIGHT.g : COLORS.ROCK_DARK.g;
-                b = isLight ? COLORS.ROCK_LIGHT.b : COLORS.ROCK_DARK.b;
+                c = COLORS.ROCK_DARK;
             }
+
+            // Subtle deterministic per-facet tonal variation (keeps low-poly facets crisp & readable)
+            const shade = 0.92 + 0.14 * hash(i * 0.37);
+            const r = Math.min(1, c.r * shade);
+            const g = Math.min(1, c.g * shade);
+            const b = Math.min(1, c.b * shade);
 
             for (let j = 0; j < 3; j++) {
                 const idx = (i + j) * 3;
-                colors[idx] = r; colors[idx + 1] = g; colors[idx + 2] = b;
+                colors[idx] = r;
+                colors[idx + 1] = g;
+                colors[idx + 2] = b;
             }
         }
 

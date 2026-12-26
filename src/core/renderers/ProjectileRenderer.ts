@@ -14,6 +14,7 @@ import { DamageID } from '../../entities/player/CombatTypes';
 export class ProjectileRenderer {
     private mesh: THREE.InstancedMesh;
     private scene: THREE.Scene;
+    private _prevCount: number = -1;
 
     constructor(scene: THREE.Scene) {
         this.scene = scene;
@@ -30,6 +31,7 @@ export class ProjectileRenderer {
         this.mesh.castShadow = false; // Bullets are too small/fast for shadows
         this.mesh.receiveShadow = false;
         this.mesh.count = 0;
+        this.mesh.visible = false;
 
         // Pre-allocate instance color buffer
         this.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PROJECTILES * 3), 3);
@@ -42,14 +44,18 @@ export class ProjectileRenderer {
         const pool = ProjectilePoolState;
         const activeCount = pool.activeCount;
 
-        // Tell Three.js how many instances to actually render
-        this.mesh.count = activeCount;
-
         if (activeCount === 0) {
-            this.mesh.instanceMatrix.needsUpdate = true;
-            if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+            if (this._prevCount !== 0) {
+                this.mesh.count = 0;
+                this.mesh.visible = false;
+                this._prevCount = 0;
+            }
             return;
         }
+
+        this.mesh.visible = true;
+        this.mesh.count = activeCount;
+        this._prevCount = activeCount;
 
         const matrixArray = this.mesh.instanceMatrix.array;
         const colorArray = this.mesh.instanceColor!.array as Float32Array;
@@ -104,14 +110,13 @@ export class ProjectileRenderer {
             colorArray[cOffset + 2] = colorB;
         }
 
-        // Hide inactive/remaining particles by moving them underground
-        for (let i = activeCount; i < MAX_PROJECTILES; i++) {
-            matrixArray[i * 16 + 13] = -1000;
-        }
-
-        // Notify WebGL that the instance matrix and color buffers are dirty
+        // Partial GPU buffer upload — WebGL stops at mesh.count, no need to touch or upload inactive tail!
+        this.mesh.instanceMatrix.clearUpdateRanges();
+        this.mesh.instanceMatrix.addUpdateRange(0, activeCount * 16);
         this.mesh.instanceMatrix.needsUpdate = true;
         if (this.mesh.instanceColor) {
+            this.mesh.instanceColor.clearUpdateRanges();
+            this.mesh.instanceColor.addUpdateRange(0, activeCount * 3);
             this.mesh.instanceColor.needsUpdate = true;
         }
     }

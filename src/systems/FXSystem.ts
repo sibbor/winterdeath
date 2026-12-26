@@ -204,7 +204,7 @@ for (let i = 0; i < MAX_ENTITIES.PARTICLE_STATES; i++) {
         scaleVec: new THREE.Vector3(1, 1, 1), vel: new THREE.Vector3(),
         rotVel: new THREE.Vector3(), life: 0, maxLife: 0, type: FXParticleType.NONE,
         isPooled: false, isInstanced: false, isPhysics: false, landed: false,
-        inUse: false, color: undefined, _poolIdx: i
+        inUse: false, color: undefined, _poolIdx: i, bounces: 0, skidding: false
     });
     _INITIAL_STATE_FREE.push(i);
 }
@@ -236,6 +236,71 @@ export const FXSystem = {
     // Key: SMI Chunk Key -> Value: Array of decals in that chunk
     _decalRegistry: new Map<number, THREE.Mesh[]>(),
     _registryArrayPool: [] as THREE.Mesh[][],
+
+    /**
+     * Cleanly clears active particles, decals, and instanced mesh counts.
+     * Used when entering/exiting Model Viewer or resetting a session so zero particles leak across scenes.
+     */
+    clearActive: (particlesList: ParticleState[], decalList?: THREE.Mesh[]) => {
+        for (let i = particlesList.length - 1; i >= 0; i--) {
+            const p = particlesList[i];
+            if (p) {
+                p.inUse = false;
+                FXSystem.FREE_STATE_INDICES.push(p._poolIdx);
+            }
+        }
+        particlesList.length = 0;
+
+        if (decalList) {
+            for (let i = 0; i < decalList.length; i++) {
+                const d = decalList[i];
+                if (d) {
+                    if (d.parent) d.parent.remove(d);
+                    FXSystem.recycleMesh(d as THREE.Mesh<THREE.BufferGeometry, THREE.Material>);
+                }
+            }
+            decalList.length = 0;
+        }
+
+        // Drain queues back to pools
+        while (FXSystem._essentialQueueCount > 0) {
+            const req = FXSystem.essentialQueue[FXSystem._essentialQueueHead];
+            FXSystem.essentialQueue[FXSystem._essentialQueueHead] = null;
+            FXSystem._essentialQueueHead = (FXSystem._essentialQueueHead + 1) % MAX_PARTICLE_REQUESTS;
+            FXSystem._essentialQueueCount--;
+            if (req) REQUEST_POOL.push(req);
+        }
+        while (FXSystem._ambientQueueCount > 0) {
+            const req = FXSystem.ambientQueue[FXSystem._ambientQueueHead];
+            FXSystem.ambientQueue[FXSystem._ambientQueueHead] = null;
+            FXSystem._ambientQueueHead = (FXSystem._ambientQueueHead + 1) % MAX_PARTICLE_REQUESTS;
+            FXSystem._ambientQueueCount--;
+            if (req) REQUEST_POOL.push(req);
+        }
+        while (FXSystem._decalQueueCount > 0) {
+            const req = FXSystem.decalQueue[FXSystem._decalQueueHead];
+            FXSystem.decalQueue[FXSystem._decalQueueHead] = null;
+            FXSystem._decalQueueHead = (FXSystem._decalQueueHead + 1) % MAX_DECALS;
+            FXSystem._decalQueueCount--;
+            if (req) DECAL_REQUEST_POOL.push(req);
+        }
+
+        _goreStatesBuffer.fill(null);
+        _goreBufferHead = 0;
+        _goreBufferCount = 0;
+
+        const iKeys = FXSystem._activeInstancedKeys;
+        for (let k = 0; k < iKeys.length; k++) {
+            const t = iKeys[k];
+            const imesh = FXSystem._instancedMeshes[t];
+            if (imesh) {
+                imesh.count = 0;
+                imesh.visible = false;
+            }
+            FXSystem._instancedCounts[t] = 0;
+            FXSystem._prevInstancedCounts[t] = 0;
+        }
+    },
 
     reset: () => {
         FXSystem._essentialQueueHead = 0;
@@ -271,6 +336,7 @@ export const FXSystem = {
     _instancedMeshes: [] as (THREE.InstancedMesh | undefined)[],
     _instancedAlphaAttrs: [] as (THREE.InstancedBufferAttribute | null)[],
     _instancedCounts: new Int32Array(NUM_PARTICLE_TYPES),
+    _prevInstancedCounts: new Int32Array(NUM_PARTICLE_TYPES),
     _activeInstancedKeys: [] as FXParticleType[],
 
     // --- POOLING METHODS ---
@@ -320,7 +386,7 @@ export const FXSystem = {
             scaleVec: new THREE.Vector3(1, 1, 1), vel: new THREE.Vector3(),
             rotVel: new THREE.Vector3(), life: 0, maxLife: 0, type: FXParticleType.NONE,
             isPooled: false, isInstanced: false, isPhysics: false, landed: false,
-            inUse: true, _poolIdx: FXSystem.PARTICLE_STATE_POOL.length
+            inUse: true, _poolIdx: FXSystem.PARTICLE_STATE_POOL.length, bounces: 0, skidding: false
         };
         FXSystem.PARTICLE_STATE_POOL.push(p);
         return p;
@@ -462,7 +528,15 @@ export const FXSystem = {
                 _goreBufferCount++;
                 isNewGore = true;
             } else {
-                p = _goreStatesBuffer[_goreBufferHead]!;
+                const candidate = _goreStatesBuffer[_goreBufferHead];
+                // Guard against aliasing: only overwrite in-place if the slot is STILL a live GORE particle in particlesList!
+                if (candidate && candidate.inUse && candidate.type === FXParticleType.GORE) {
+                    p = candidate;
+                } else {
+                    p = FXSystem.getPooledState();
+                    _goreStatesBuffer[_goreBufferHead] = p;
+                    isNewGore = true;
+                }
                 _goreBufferHead = (_goreBufferHead + 1) % 800;
             }
         } else {
@@ -471,6 +545,8 @@ export const FXSystem = {
 
         p.type = t;
         p.landed = false;
+        p.bounces = 0;
+        p.skidding = false;
         p.isPooled = !req.customMesh;
         p.isInstanced = isInstanced;
         p.isPhysics = PHYSICS_FLAGS[t] === 1;
@@ -484,7 +560,7 @@ export const FXSystem = {
             _dummyMatrix.lookAt(p.pos, _v1, _UP);
             _dummyQuat.setFromRotationMatrix(_dummyMatrix);
             p.rot.setFromQuaternion(_dummyQuat);
-        } else if (t === FXParticleType.SHOCKWAVE) {
+        } else if (t === FXParticleType.SHOCKWAVE || t === FXParticleType.SCREECH_WAVE || t === FXParticleType.FROST_NOVA) {
             p.rot.set(-Math.PI / 2, 0, 0);
         } else {
             p.rot.set(Math.random() * Math.PI * 2, Math.random() * Math.PI * 2, Math.random() * Math.PI * 2);
@@ -565,7 +641,8 @@ export const FXSystem = {
             case FXParticleType.SCREECH_WAVE:
             case FXParticleType.SHOCKWAVE:
             case FXParticleType.FROST_NOVA:
-                p.scaleVec.set(1, 1, 1);
+                // Store target max radius in scaleVec.z so pulsating expansion stays bounded!
+                p.scaleVec.set(0.25, 0.25, Math.max(2.0, s));
                 break;
             default:
                 fs = (0.3 + Math.random() * 0.3) * s;
@@ -671,12 +748,14 @@ export const FXSystem = {
 
         for (let i = 0; i < decalList.length; i++) {
             const existingDecal = decalList[i];
+            // Never inflate a star-shaped explosive/gib SPLATTER decal when small droplets land on top
+            if (existingDecal.geometry === GEOMETRY.splatterDecal) continue;
             if (existingDecal.material === material || (!material && existingDecal.material === MATERIALS.bloodDecal)) {
                 const dx = existingDecal.position.x - x;
                 const dz = existingDecal.position.z - z;
                 if (dx * dx + dz * dz < mergeRadiusSq) {
-                    const maxScale = scale * 2.5;
-                    existingDecal.userData.targetScale = Math.min(maxScale, existingDecal.userData.targetScale + (scale * 0.3));
+                    const maxScale = Math.min(3.5, Math.max(existingDecal.userData.targetScale || scale, scale * 1.6));
+                    existingDecal.userData.targetScale = Math.min(maxScale, existingDecal.userData.targetScale + (scale * 0.22));
                     return;
                 }
             }
@@ -745,16 +824,16 @@ export const FXSystem = {
         }
     },
 
-    updateFX: (scene: THREE.Scene, particlesList: ParticleState[], decalList: THREE.Mesh[], callbacks: any, delta: number, simTime: number, renderTime: number, state: any) => {
+    updateFX: (scene: THREE.Scene, particlesList: ParticleState[], decalList: THREE.Mesh[], callbacks: any, delta: number, simTime: number, renderTime: number, state: any, overrideCameraQuat?: THREE.Quaternion) => {
         const globalTimeScale = state?.globalTimeScale || 1.0;
         const scaledDelta = delta * globalTimeScale;
         const safeDelta = scaledDelta > 0.1 ? 0.1 : scaledDelta;
 
         const engine = WinterEngine.getInstance();
-        const wind = engine?.systems.wind?.current;
+        const wind = overrideCameraQuat ? null : engine?.systems.wind?.current;
         const windX = wind ? wind.x : 0;
         const windZ = wind ? wind.y : 0;
-        const cameraQuat = engine?.camera?.threeCamera?.quaternion;
+        const cameraQuat = overrideCameraQuat || engine?.camera?.threeCamera?.quaternion;
 
         const iKeys = FXSystem._activeInstancedKeys;
         for (let k = 0; k < iKeys.length; k++) {
@@ -769,17 +848,22 @@ export const FXSystem = {
 
         for (let i = particlesList.length - 1; i >= 0; i--) {
             const p = particlesList[i];
-            p.life -= decay;
-            if (p.life <= 0) {
-                if (p.type === FXParticleType.GORE) {
-                    p.life = 0;
-                    p.vel.set(0, 0, 0);
-                    p.rotVel.set(0, 0, 0);
-                    p.landed = true;
-                    p.pos.y = 0.22;
-                } else {
-                    FXSystem._killParticle(i, particlesList);
-                    continue;
+            // Landed GORE persists on the battlefield (managed by the 800-slot circular buffer & sector clear)
+            if (p.type === FXParticleType.GORE && p.landed) {
+                // Keep persistent landed gore intact without shrinking or disappearing
+            } else {
+                p.life -= decay;
+                if (p.life <= 0) {
+                    if (p.type === FXParticleType.GORE) {
+                        p.life = 0;
+                        p.vel.set(0, 0, 0);
+                        p.rotVel.set(0, 0, 0);
+                        p.landed = true;
+                        p.pos.y = 0.14;
+                    } else {
+                        FXSystem._killParticle(i, particlesList);
+                        continue;
+                    }
                 }
             }
 
@@ -811,23 +895,44 @@ export const FXSystem = {
                 p.pos.z += (p.vel.z + driftZ) * safeDelta;
 
                 if (p.isPhysics) {
-                    p.vel.y -= FX.GRAVITY * safeDelta;
-                    if (t === FXParticleType.GORE && p.weight !== undefined) {
-                        const dragCoeff = 0.65 / Math.max(0.25, p.weight * 0.25);
-                        const dragFriction = Math.max(0, 1.0 - (dragCoeff * safeDelta));
-                        p.vel.x *= dragFriction;
-                        p.vel.z *= dragFriction;
-                    }
-                    if (t !== FXParticleType.SPLASH && t !== FXParticleType.BLOOD_SPLATTER) {
-                        p.rot.x += p.rotVel.x * 10 * safeDelta;
-                        p.rot.y += p.rotVel.y * 8 * safeDelta;
-                        p.rot.z += p.rotVel.z * 10 * safeDelta;
-                    }
+                    if (t === FXParticleType.GORE && p.skidding) {
+                        // Grounded snow skid: slide smoothly to a dead stop at floorY with ZERO vertical gravity bounce!
+                        p.pos.y = 0.14;
+                        p.vel.y = 0;
+                        const skidFric = Math.exp(-8.5 * safeDelta);
+                        p.vel.x *= skidFric;
+                        p.vel.z *= skidFric;
+                        p.rotVel.multiplyScalar(skidFric);
+                        p.rot.x += p.rotVel.x * 6 * safeDelta;
+                        p.rot.y += p.rotVel.y * 5 * safeDelta;
+                        p.rot.z += p.rotVel.z * 6 * safeDelta;
+                        if (p.vel.x * p.vel.x + p.vel.z * p.vel.z < 0.18) {
+                            p.vel.set(0, 0, 0);
+                            p.rotVel.set(0, 0, 0);
+                            p.skidding = false;
+                            p.landed = true;
+                        }
+                    } else {
+                        // Realistic gravity for heavy gore chunks (34 m/s²) vs fast lightweight sparks/splashes (FX.GRAVITY)
+                        const grav = (t === FXParticleType.GORE) ? 34.0 : FX.GRAVITY;
+                        p.vel.y -= grav * safeDelta;
+                        if (t === FXParticleType.GORE && p.weight !== undefined) {
+                            const dragCoeff = 0.65 / Math.max(0.25, p.weight * 0.25);
+                            const dragFriction = Math.max(0, 1.0 - (dragCoeff * safeDelta));
+                            p.vel.x *= dragFriction;
+                            p.vel.z *= dragFriction;
+                        }
+                        if (t !== FXParticleType.SPLASH && t !== FXParticleType.BLOOD_SPLATTER) {
+                            p.rot.x += p.rotVel.x * 10 * safeDelta;
+                            p.rot.y += p.rotVel.y * 8 * safeDelta;
+                            p.rot.z += p.rotVel.z * 10 * safeDelta;
+                        }
 
-                    const floorY = (t === FXParticleType.GORE) ? 0.14 : (t === FXParticleType.SPLASH || t === FXParticleType.BLOOD_SPLATTER ? -5.0 : 0.05);
-                    if (p.pos.y <= floorY) {
-                        FXSystem._handleLanding(p, i, particlesList, callbacks);
-                        if (!p.inUse) continue;
+                        const floorY = (t === FXParticleType.GORE) ? 0.14 : (t === FXParticleType.SPLASH || t === FXParticleType.BLOOD_SPLATTER ? -5.0 : 0.05);
+                        if (p.pos.y <= floorY) {
+                            FXSystem._handleLanding(p, i, particlesList, callbacks);
+                            if (!p.inUse) continue;
+                        }
                     }
                 } else if (isCampFire) {
                     // Camp-style steady buoyant rise & gentle spin (no air friction kill, scale driven by lifeRatio on render)
@@ -839,11 +944,15 @@ export const FXSystem = {
                     const pScale = p.scaleVec;
                     switch (t) {
                         case FXParticleType.SHOCKWAVE:
-                        case FXParticleType.FLASH:
                         case FXParticleType.SCREECH_WAVE:
-                            const grow = (t === FXParticleType.SHOCKWAVE ? 180 : (t === FXParticleType.FLASH ? 90 : 60)) * safeDelta;
+                        case FXParticleType.FROST_NOVA:
+                            // Radius expansion & pulsation computed cleanly from lifeRatio on render
+                            break;
+                        case FXParticleType.FLASH: {
+                            const grow = 90 * safeDelta;
                             pScale.x += grow; pScale.y += grow; pScale.z += grow;
                             break;
+                        }
                         case FXParticleType.ELECTRIC_FLASH:
                             pScale.x *= 1.0 - (2.5 * safeDelta); pScale.y *= 1.0 - (2.5 * safeDelta);
                             break;
@@ -871,13 +980,7 @@ export const FXSystem = {
             }
 
             if (p.isInstanced) {
-                if (p.landed && p.type === FXParticleType.GORE) {
-                    p.scaleVec.multiplyScalar(Math.max(0, 1.0 - (0.35 * safeDelta)));
-                    if (p.scaleVec.x < 0.04) {
-                        FXSystem._killParticle(i, particlesList);
-                        continue;
-                    }
-                }
+                // Landed gore stays permanently on the snow until circular buffer wraparound (800 chunks) or sector clear!
 
                 const imesh = FXSystem._instancedMeshes[p.type];
                 const idx = FXSystem._instancedCounts[p.type];
@@ -914,13 +1017,36 @@ export const FXSystem = {
                         }
                         _tempColor.setHex(isSnowPuff ? (p.color ?? 0xe2eef8) : (pt === FXParticleType.BLACK_SMOKE ? 0x22252a : 0x484c54));
                         imesh.setColorAt(idx, _tempColor);
+                    } else if (pt === FXParticleType.SCREECH_WAVE || pt === FXParticleType.SHOCKWAVE || pt === FXParticleType.FROST_NOVA) {
+                        // Ground-level expanding ring (SCREECH_WAVE pulses violently & flashes white/magenta — 1:1 Studio & Gameplay!)
+                        const age = 1.0 - lifeRatio;
+                        const maxR = Math.max(2.0, p.scaleVec.z);
+                        _dummyQuat.setFromEuler(p.rot);
+                        if (pt === FXParticleType.SCREECH_WAVE) {
+                            const pulse = Math.sin(age * Math.PI * 16.0);
+                            const rNow = Math.max(0.15, 0.25 + age * maxR + pulse * 0.28);
+                            _renderScale.set(rNow, rNow, 1.0);
+                            _dummyMatrix.compose(p.pos, _dummyQuat, _renderScale);
+                            imesh.setMatrixAt(idx, _dummyMatrix);
+                            const baseCol = p.color ?? 0xff22aa;
+                            _tempColor.setHex(pulse > 0.45 ? 0xffffff : baseCol).multiplyScalar(Math.max(0.15, lifeRatio));
+                            imesh.setColorAt(idx, _tempColor);
+                        } else {
+                            const rNow = Math.max(0.15, 0.20 + age * maxR);
+                            _renderScale.set(rNow, rNow, 1.0);
+                            _dummyMatrix.compose(p.pos, _dummyQuat, _renderScale);
+                            imesh.setMatrixAt(idx, _dummyMatrix);
+                            const baseCol = p.color ?? (pt === FXParticleType.FROST_NOVA ? 0x88f0ff : 0xffaa33);
+                            _tempColor.setHex(baseCol).multiplyScalar(Math.max(0.15, lifeRatio));
+                            imesh.setColorAt(idx, _tempColor);
+                        }
                     } else if (pt === FXParticleType.SPARK || pt === FXParticleType.CAMPFIRE_SPARK) {
                         _dummyQuat.identity();
                         const sp = Math.max(0.01, lifeRatio * 0.65);
                         _renderScale.set(p.scaleVec.x * sp, p.scaleVec.y * sp, p.scaleVec.z * sp);
                         _dummyMatrix.compose(p.pos, _dummyQuat, _renderScale);
                         imesh.setMatrixAt(idx, _dummyMatrix);
-                        _tempColor.setHex(0xffcc55);
+                        _tempColor.setHex(p.color ?? 0xffcc55);
                         imesh.setColorAt(idx, _tempColor);
                     } else {
                         _dummyQuat.setFromEuler(p.rot);
@@ -981,11 +1107,33 @@ export const FXSystem = {
         }
 
         for (let k = 0; k < iKeys.length; k++) {
-            const t = iKeys[k]; const imesh = FXSystem._instancedMeshes[t]!;
-            imesh.count = FXSystem._instancedCounts[t]; imesh.instanceMatrix.needsUpdate = true;
-            if (imesh.instanceColor) imesh.instanceColor.needsUpdate = true;
-            const alphaAttr = FXSystem._instancedAlphaAttrs[t];
-            if (alphaAttr) alphaAttr.needsUpdate = true;
+            const t = iKeys[k];
+            const imesh = FXSystem._instancedMeshes[t]!;
+            const count = FXSystem._instancedCounts[t];
+            const prevCount = FXSystem._prevInstancedCounts[t];
+
+            if (count > 0) {
+                imesh.visible = true;
+                imesh.count = count;
+                imesh.instanceMatrix.clearUpdateRanges();
+                imesh.instanceMatrix.addUpdateRange(0, count * 16);
+                imesh.instanceMatrix.needsUpdate = true;
+                if (imesh.instanceColor) {
+                    imesh.instanceColor.clearUpdateRanges();
+                    imesh.instanceColor.addUpdateRange(0, count * 3);
+                    imesh.instanceColor.needsUpdate = true;
+                }
+                const alphaAttr = FXSystem._instancedAlphaAttrs[t];
+                if (alphaAttr) {
+                    alphaAttr.clearUpdateRanges();
+                    alphaAttr.addUpdateRange(0, count);
+                    alphaAttr.needsUpdate = true;
+                }
+            } else if (prevCount > 0 || imesh.visible) {
+                imesh.count = 0;
+                imesh.visible = false;
+            }
+            FXSystem._prevInstancedCounts[t] = count;
             FXSystem._instancedCounts[t] = 0;
         }
     },
@@ -1012,29 +1160,45 @@ export const FXSystem = {
                 FXSystem._killParticle(index, list);
                 break;
             case FXParticleType.GORE: {
-                // Realistic damped bounce + snow skid physics with blood decals
-                if (p.vel.y < -3.2) {
-                    p.pos.y = 0.15;
-                    p.vel.y = -p.vel.y * 0.38;
-                    p.vel.x *= 0.62;
-                    p.vel.z *= 0.62;
-                    p.rotVel.multiplyScalar(0.7);
+                // Bounded, framerate-independent bounce (max 2 bounces -> smooth snow skid -> permanent dead rest!)
+                const bounces = p.bounces || 0;
+                const impactVy = p.vel.y;
+                if (bounces < 2 && impactVy < -3.6) {
+                    p.bounces = bounces + 1;
+                    p.pos.y = 0.16;
+                    if (bounces === 0) {
+                        p.vel.y = Math.min(4.6, -impactVy * 0.36);
+                        p.vel.x *= 0.62;
+                        p.vel.z *= 0.62;
+                        p.rotVel.multiplyScalar(0.7);
+                        if (Math.random() < 0.45) callbacks.spawnDecal(p.pos.x, p.pos.z, 0.45 + Math.random() * 0.35, MATERIALS.bloodDecal, FXDecalType.BLOOD);
+                        GamePlaySounds.playGoreSplat(p.pos);
+                    } else {
+                        p.vel.y = Math.min(2.0, -impactVy * 0.24);
+                        p.vel.x *= 0.55;
+                        p.vel.z *= 0.55;
+                        p.rotVel.multiplyScalar(0.5);
+                        if (impactVy < -5.5) GamePlaySounds.playGoreSplat(p.pos);
+                    }
                     p.landed = false;
-                    if (Math.random() < 0.55) callbacks.spawnDecal(p.pos.x, p.pos.z, 0.55 + Math.random() * 0.45, MATERIALS.bloodDecal);
-                    GamePlaySounds.playImpact(MaterialType.FLESH);
-                } else if (p.vel.x * p.vel.x + p.vel.z * p.vel.z > 0.35) {
-                    p.pos.y = 0.14;
-                    p.vel.y = 0;
-                    p.vel.x *= 0.72;
-                    p.vel.z *= 0.72;
-                    p.rotVel.multiplyScalar(0.5);
-                    p.landed = false;
+                    p.skidding = false;
                 } else {
                     p.pos.y = 0.14;
-                    p.landed = true;
-                    if (Math.random() < 0.6) callbacks.spawnDecal(p.pos.x, p.pos.z, 0.7 + Math.random() * 0.5, MATERIALS.bloodDecal);
-                    p.vel.set(0, 0, 0);
-                    p.rotVel.set(0, 0, 0);
+                    p.vel.y = 0;
+                    if (bounces === 0) {
+                        p.bounces = 1;
+                        if (Math.random() < 0.45) callbacks.spawnDecal(p.pos.x, p.pos.z, 0.50 + Math.random() * 0.35, MATERIALS.bloodDecal, FXDecalType.BLOOD);
+                        GamePlaySounds.playGoreSplat(p.pos);
+                    }
+                    if (p.vel.x * p.vel.x + p.vel.z * p.vel.z > 0.20) {
+                        p.skidding = true;
+                        p.landed = false;
+                    } else {
+                        p.skidding = false;
+                        p.landed = true;
+                        p.vel.set(0, 0, 0);
+                        p.rotVel.set(0, 0, 0);
+                    }
                 }
                 break;
             }

@@ -73,16 +73,28 @@ export interface HairMaterialOptions {
     invertRoot?: boolean; // Set true if cone tip is at top (uv.y = 1) and dangling base is at bottom (uv.y = 0)
 }
 
+let _lastHairFrameTime = -1;
+let _frameMaxHairMotion = 0;
+
 export const HairShader = {
     /**
      * Updates global hair motion & time once per frame (Zero-GC).
-     * Wind vector is driven automatically by WindSystem via TREE_WIND_UNIFORMS.uWind!
+     * Accumulates the maximum movement speed across all characters updating within the same frame
+     * so a stationary NPC updating after Esmeralda never cancels her running hair flow!
+     * Wind vector is driven automatically by WindSystem via TREE_WIND_UNIFORMS.uWind.
      */
     update(timeSec: number, motionSpeed = 0) {
+        if (Math.abs(timeSec - _lastHairFrameTime) > 0.0005) {
+            _lastHairFrameTime = timeSec;
+            _frameMaxHairMotion = motionSpeed;
+        } else if (motionSpeed > _frameMaxHairMotion) {
+            _frameMaxHairMotion = motionSpeed;
+        }
+        const effectiveMotion = _frameMaxHairMotion;
         HAIR_UNIFORMS.uTime.value = timeSec;
         // Smooth motion-drag blend so hair trails backward when walking/running and settles completely still when stopped
-        HAIR_UNIFORMS.uMotionSpeed.value += (motionSpeed - HAIR_UNIFORMS.uMotionSpeed.value) * 0.14;
-        if (motionSpeed === 0 && HAIR_UNIFORMS.uMotionSpeed.value < 0.002) {
+        HAIR_UNIFORMS.uMotionSpeed.value += (effectiveMotion - HAIR_UNIFORMS.uMotionSpeed.value) * 0.14;
+        if (effectiveMotion === 0 && HAIR_UNIFORMS.uMotionSpeed.value < 0.002) {
             HAIR_UNIFORMS.uMotionSpeed.value = 0;
         }
     },

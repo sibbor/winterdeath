@@ -28,6 +28,10 @@ export class PlayerCombatSystem implements System {
     private laserSight: THREE.Mesh | null = null;
     private beamCone: THREE.Mesh | null = null;
     private initialized = false;
+    private _lastRayPx: number = Infinity;
+    private _lastRayPz: number = Infinity;
+    private _lastRayRotY: number = Infinity;
+    private _cachedHitDist: number = 22.0;
 
     constructor(private playerGroup: THREE.Group) { }
 
@@ -145,84 +149,97 @@ export class PlayerCombatSystem implements System {
             const px = this.playerGroup.position.x;
             const pz = this.playerGroup.position.z;
             const rotY = this.playerGroup.rotation.y;
-            const dx = Math.sin(rotY);
-            const dz = Math.cos(rotY);
 
-            let hitDist = maxRay;
-            const streamer = session.systems.worldStreamer;
-            if (streamer) {
-                const obsPool = streamer.getObstaclePool();
-                const poolIdx = obsPool.nextIndex();
-                streamer.getNearbyObstacles(px + dx * 10.0, pz + dz * 10.0, 14.0, poolIdx);
-                const obsList = obsPool.getPool(poolIdx);
-                const obsCount = obsPool.getCount(poolIdx);
+            // Spatial raycast cache: skip obstacle grid query when player position & aim angle are unchanged
+            const dpx = px - this._lastRayPx;
+            const dpz = pz - this._lastRayPz;
+            const drot = rotY - this._lastRayRotY;
+            let hitDist = this._cachedHitDist;
 
-                for (let i = 0; i < obsCount; i++) {
-                    const obs = obsList[i];
-                    if (obs.isMutated) continue;
-                    const h = obs.collider?.size ? obs.collider.size.y : (obs.height ?? 2.0);
-                    if (h < 0.85) continue;
+            if ((dpx * dpx + dpz * dpz) > 0.0004 || (drot * drot) > 0.000025) {
+                this._lastRayPx = px;
+                this._lastRayPz = pz;
+                this._lastRayRotY = rotY;
+                const dx = Math.sin(rotY);
+                const dz = Math.cos(rotY);
 
-                    const ox = obs.position.x;
-                    const oz = obs.position.z;
+                hitDist = maxRay;
+                const streamer = session.systems.worldStreamer;
+                if (streamer) {
+                    const obsPool = streamer.getObstaclePool();
+                    const poolIdx = obsPool.nextIndex();
+                    streamer.getNearbyObstacles(px + dx * 10.0, pz + dz * 10.0, 14.0, poolIdx);
+                    const obsList = obsPool.getPool(poolIdx);
+                    const obsCount = obsPool.getCount(poolIdx);
 
-                    if (obs.collider && obs.collider.type === ColliderType.BOX && obs.collider.size) {
-                        const hx = obs.collider.size.x * 0.5;
-                        const hz = obs.collider.size.z * 0.5;
-                        const rot = obs.rotation || 0;
-                        const relX = px - ox;
-                        const relZ = pz - oz;
-                        let lx = relX, lz = relZ, ldx = dx, ldz = dz;
-                        if (rot !== 0) {
-                            const c = Math.cos(-rot);
-                            const s = Math.sin(-rot);
-                            lx = relX * c - relZ * s;
-                            lz = relX * s + relZ * c;
-                            ldx = dx * c - dz * s;
-                            ldz = dx * s + dz * c;
-                        }
-                        let tmin = 0.0;
-                        let tmax = hitDist;
-                        if (Math.abs(ldx) < 1e-5) {
-                            if (lx < -hx || lx > hx) continue;
+                    for (let i = 0; i < obsCount; i++) {
+                        const obs = obsList[i];
+                        if (obs.isMutated) continue;
+                        const h = obs.collider?.size ? obs.collider.size.y : (obs.height ?? 2.0);
+                        if (h < 0.85) continue;
+
+                        const ox = obs.position.x;
+                        const oz = obs.position.z;
+
+                        if (obs.collider && obs.collider.type === ColliderType.BOX && obs.collider.size) {
+                            const hx = obs.collider.size.x * 0.5;
+                            const hz = obs.collider.size.z * 0.5;
+                            const rot = obs.rotation || 0;
+                            const relX = px - ox;
+                            const relZ = pz - oz;
+                            let lx = relX, lz = relZ, ldx = dx, ldz = dz;
+                            if (rot !== 0) {
+                                const c = Math.cos(-rot);
+                                const s = Math.sin(-rot);
+                                lx = relX * c - relZ * s;
+                                lz = relX * s + relZ * c;
+                                ldx = dx * c - dz * s;
+                                ldz = dx * s + dz * c;
+                            }
+                            let tmin = 0.0;
+                            let tmax = hitDist;
+                            if (Math.abs(ldx) < 1e-5) {
+                                if (lx < -hx || lx > hx) continue;
+                            } else {
+                                const invX = 1.0 / ldx;
+                                let t1 = (-hx - lx) * invX;
+                                let t2 = (hx - lx) * invX;
+                                if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+                                if (t1 > tmin) tmin = t1;
+                                if (t2 < tmax) tmax = t2;
+                                if (tmin > tmax) continue;
+                            }
+                            if (Math.abs(ldz) < 1e-5) {
+                                if (lz < -hz || lz > hz) continue;
+                            } else {
+                                const invZ = 1.0 / ldz;
+                                let t1 = (-hz - lz) * invZ;
+                                let t2 = (hz - lz) * invZ;
+                                if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+                                if (t1 > tmin) tmin = t1;
+                                if (t2 < tmax) tmax = t2;
+                                if (tmin > tmax) continue;
+                            }
+                            if (tmin > 0.25 && tmin < hitDist) {
+                                hitDist = tmin;
+                            }
                         } else {
-                            const invX = 1.0 / ldx;
-                            let t1 = (-hx - lx) * invX;
-                            let t2 = (hx - lx) * invX;
-                            if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
-                            if (t1 > tmin) tmin = t1;
-                            if (t2 < tmax) tmax = t2;
-                            if (tmin > tmax) continue;
-                        }
-                        if (Math.abs(ldz) < 1e-5) {
-                            if (lz < -hz || lz > hz) continue;
-                        } else {
-                            const invZ = 1.0 / ldz;
-                            let t1 = (-hz - lz) * invZ;
-                            let t2 = (hz - lz) * invZ;
-                            if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
-                            if (t1 > tmin) tmin = t1;
-                            if (t2 < tmax) tmax = t2;
-                            if (tmin > tmax) continue;
-                        }
-                        if (tmin > 0.25 && tmin < hitDist) {
-                            hitDist = tmin;
-                        }
-                    } else {
-                        const r = obs.radius || 1.0;
-                        const ocx = px - ox;
-                        const ocz = pz - oz;
-                        const b = ocx * dx + ocz * dz;
-                        const c = (ocx * ocx + ocz * ocz) - r * r;
-                        const disc = b * b - c;
-                        if (disc >= 0) {
-                            const t = -b - Math.sqrt(disc);
-                            if (t > 0.25 && t < hitDist) {
-                                hitDist = t;
+                            const r = obs.radius || 1.0;
+                            const ocx = px - ox;
+                            const ocz = pz - oz;
+                            const b = ocx * dx + ocz * dz;
+                            const c = (ocx * ocx + ocz * ocz) - r * r;
+                            const disc = b * b - c;
+                            if (disc >= 0) {
+                                const t = -b - Math.sqrt(disc);
+                                if (t > 0.25 && t < hitDist) {
+                                    hitDist = t;
+                                }
                             }
                         }
                     }
                 }
+                this._cachedHitDist = hitDist;
             }
 
             if (this.laserSight && this.laserSight.visible) {

@@ -39,6 +39,8 @@ export interface AnimState {
     activeWeapon?: number;
     isFiring?: boolean;
     isChargingThrow?: boolean;
+    isReloading?: boolean;
+    reloadProgress?: number;    // 0..1 while reloading
     lastShotTime?: number;
 
     // --- CACHED LEANING FOR SMOOTHER MOTION ---
@@ -573,6 +575,17 @@ function updateArticulatedLimbs(
             lShY = -0.64;
             lShZ = 0.0;
             lElbX = -0.46;
+        }
+        if (animState.isReloading) {
+            // Crisp tactical reload pose (tilts weapon & dips left hand toward magazine — 1:1 Gameplay & Model Viewer!)
+            const rp = Math.sin(Math.max(0, Math.min(1, animState.reloadProgress ?? 0.5)) * Math.PI);
+            rShX += 0.25 * rp;
+            rElbX -= 0.42 * rp;
+            rHandZ += 0.48 * rp;
+            lShX += 0.35 * rp;
+            lElbX -= 0.55 * rp;
+            torsoX += 0.08 * rp;
+            headX += 0.14 * rp;
         }
     } else if (holdStyle === WeaponHoldStyle.THROWABLE) {
         if (animState.isChargingThrow) {
@@ -1116,11 +1129,68 @@ export const PlayerAnimator = {
         // --- 5. Animate Articulated Limbs (Legs, Knees, Arms, Elbows, Head, Weapon Pose) ---
         if (rig) {
             updateArticulatedLimbs(rig, animState, t, simTime, delta, rotationX);
+            // Shared 3D weapon hardware animation (Minigun barrel spin, held reload tilt — 1:1 Gameplay & Model Viewer!)
+            if (rig.weaponMount && rig.weaponMount.children.length > 0) {
+                PlayerAnimator.animateHeldWeapon(
+                    rig.weaponMount,
+                    animState.activeWeapon || 0,
+                    !!animState.isFiring,
+                    animState.lastShotTime || 0,
+                    simTime,
+                    delta
+                );
+            }
         } else {
             // Legacy fallback for non-rigged entities (e.g. pets)
             const nodes = animState.nodes;
             if (nodes?.gun) {
                 nodes.gun.rotation.x = -rotationX;
+            }
+        }
+    },
+
+    /**
+     * Shared Zero-GC 3D weapon hardware animation (Minigun rotating barrel cluster).
+     * Runs identically on held weapons in gameplay AND standalone weapon meshes in Model Viewer!
+     */
+    animateHeldWeapon: (
+        weaponRoot: THREE.Object3D,
+        weaponId: number,
+        isFiring: boolean,
+        lastShotTime: number,
+        simTime: number,
+        delta: number
+    ) => {
+        const dt = delta > 0.0001 ? (delta < 0.1 ? delta : 0.1) : 0.016;
+        // WeaponID.MINIGUN === 9
+        if (weaponId === 9) {
+            const recentlyFired = lastShotTime > 0 && (simTime - lastShotTime) < 180;
+            let spin = (weaponRoot.userData._minigunSpin as number) || 0;
+            if (isFiring || recentlyFired) {
+                spin = Math.min(28.0, spin + 60.0 * dt);
+            } else {
+                spin *= Math.pow(0.92, dt * 60.0);
+                if (spin < 0.05) spin = 0;
+            }
+            weaponRoot.userData._minigunSpin = spin;
+            if (spin > 0.05) {
+                // Find the active minigun group (either weaponRoot itself or visible child weapon_9)
+                let target: THREE.Object3D = weaponRoot;
+                if (weaponRoot.name !== 'weapon_9') {
+                    for (let i = 0; i < weaponRoot.children.length; i++) {
+                        if (weaponRoot.children[i].visible) {
+                            target = weaponRoot.children[i];
+                            break;
+                        }
+                    }
+                }
+                const ch = target.children;
+                for (let i = 0; i < ch.length; i++) {
+                    const obj = ch[i];
+                    if ((obj as THREE.Mesh).isMesh && (obj as THREE.Mesh).geometry instanceof THREE.CylinderGeometry) {
+                        obj.rotation.y += spin * dt;
+                    }
+                }
             }
         }
     }

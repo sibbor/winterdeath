@@ -2,7 +2,9 @@ import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { t } from '../../../utils/i18n';
-import { UISounds } from '../../../utils/audio/AudioLib';
+import { UISounds, WeaponSounds, EnemySounds, VoiceSounds, GamePlaySounds } from '../../../utils/audio/AudioLib';
+import { audioEngine } from '../../../utils/audio/AudioEngine';
+import { SoundID } from '../../../utils/audio/AudioTypes';
 import { CharacterModels } from '../../../utils/assets/models/CharacterModels';
 import { WeaponModels } from '../../../utils/assets/models/WeaponModels';
 import { ZombieModels, ZombieGender, ZombieTexturePreset, ZOMBIE_TEXTURE_LABELS } from '../../../utils/assets/models/ZombieModels';
@@ -10,9 +12,22 @@ import { ZombieRenderer } from '../../../core/renderers/ZombieRenderer';
 import { BossModels, BossRig } from '../../../utils/assets/models/BossModels';
 import { PlayerAnimator, AnimState } from '../../../entities/player/PlayerAnimator';
 import { PLAYER_CHARACTER, FAMILY_MEMBERS, ZOMBIE_TYPES, BOSSES, WEAPONS } from '../../../content/constants';
-import { WeaponID, ToolID, HoldableID, EnemyAttackType, AttackDefinition, PlayerDeathState } from '../../../entities/player/CombatTypes';
+import { WeaponID, ToolID, HoldableID, EnemyAttackType, AttackDefinition, DamageID } from '../../../entities/player/CombatTypes';
 import { EnemyType, EnemyDeathState } from '../../../entities/enemies/EnemyTypes';
-import { StudioFX } from '../../../systems/StudioFX';
+import { BossAnimator, BossAnimState } from '../../../entities/enemies/BossAnimator';
+import { EnemyDeathAnimator, EnemyDeathPoseParams } from '../../../entities/enemies/EnemyDeathAnimator';
+import { EnemyAttackHandler } from '../../../entities/enemies/EnemyAttackHandler';
+import { EnemyManager } from '../../../entities/enemies/EnemyManager';
+import { FXSystem } from '../../../systems/FXSystem';
+import { WeaponFX } from '../../../systems/WeaponFX';
+import { ParticleSystem } from '../../../systems/ParticleSystem';
+import { ParticleRenderer } from '../../../core/renderers/ParticleRenderer';
+import { clearParticles } from '../../../core/pools/ParticlePool';
+import { ProjectilePoolState } from '../../../core/pools/ProjectilePool';
+import { ProjectileRenderer } from '../../../core/renderers/ProjectileRenderer';
+import { ProjectileSystem } from '../../../systems/ProjectileSystem';
+import { FXParticleType, FXDecalType, ParticleState } from '../../../types/FXTypes';
+import { GEOMETRY, MATERIALS } from '../../../utils/assets';
 import { RagdollPhysics } from '../../../utils/physics/RagdollPhysics';
 import { HairShader } from '../../../utils/assets/HairShader';
 import { TREE_WIND_UNIFORMS } from '../../../utils/assets/materials_wind';
@@ -21,6 +36,8 @@ interface ScreenModelViewerProps {
     onClose: () => void;
     isMobileDevice?: boolean;
 }
+
+const _studioZero = new THREE.Vector3(0, 0, 0);
 
 type ModelCategory = 'characters' | 'zombies' | 'bosses' | 'weapons';
 type CharAnimMode = 'idle' | 'walk' | 'run' | 'strafe' | 'dodge' | 'swim' | 'campfire';
@@ -346,7 +363,15 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
     const controlsRef = useRef<OrbitControls | null>(null);
     const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
     const stageGroupRef = useRef<THREE.Group | null>(null);
-    const studioFXRef = useRef<StudioFX | null>(null);
+    const studioSceneRef = useRef<THREE.Scene | null>(null);
+    const studioFxCtxRef = useRef<{
+        scene: THREE.Scene;
+        spawnParticle: (x: number, y: number, z: number, type: FXParticleType, count: number, mesh?: any, vel?: THREE.Vector3, color?: number, scale?: number, life?: number, weight?: number) => void;
+        spawnDecal: (x: number, z: number, scale: number, mat?: any, type?: FXDecalType) => void;
+        clear: () => void;
+        setTargetRing: (visible: boolean, radius?: number, colorHex?: number, pulse?: number) => void;
+        systems: { wind: null };
+    } | null>(null);
     const activeModelRef = useRef<THREE.Object3D | null>(null);
     const activeEntryRef = useRef<ModelEntry | null>(null);
     const defaultCamStateRef = useRef<{ pos: THREE.Vector3; target: THREE.Vector3 }>({
@@ -432,7 +457,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         deathFxTimerRef.current = 0;
         activeAttackRef.current = null;
 
-        const fx = studioFXRef.current;
+        const fx = studioFxCtxRef.current;
         const model = activeModelRef.current;
         const entry = activeEntryRef.current;
         if (!model) return;
@@ -459,28 +484,46 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         }
 
         if (!fx) return;
-        const h = entry?.category === 'bosses' ? 2.2 : 1.1;
-        const s = entry?.category === 'bosses' ? 1.8 : 1.0;
-        const weightKg = entry?.bodyWeightKg ?? (entry?.category === 'bosses' ? 280 : 75);
+        const isBoss = entry?.category === 'bosses';
+        const isBloater = entry?.zombieType === EnemyType.BLOATER;
+        const h = isBoss ? 2.2 : 1.1;
+        const s = isBoss ? 1.8 : 1.0;
+        const weightKg = entry?.bodyWeightKg ?? (isBoss ? 280 : 75);
 
         if (nextDeath === 'shot') {
-            fx.spawnBloodBurst(0, h, 0, 16);
+            fx.spawnParticle(0, h, 0, FXParticleType.BLOOD_SPLATTER, 12);
+            fx.spawnDecal(0, 0, 1.6 * s, MATERIALS.bloodDecal, FXDecalType.BLOOD);
+            if (entry?.category === 'characters') VoiceSounds.playDeathScream();
+            else audioEngine.playSound(SoundID.ZOMBIE_DEATH_SHOT, 0.72);
         } else if (nextDeath === 'gibbed') {
-            fx.spawnGibBurst(0, h, 0, weightKg, false);
-            model.visible = false; // Gibbed into 1:1 mass-scaled chunks + blood!
+            // Exact 1:1 gameplay EnemyManager.spawnGoreBurst!
+            fx.spawnDecal(0, 0, isBoss ? 5.0 : 2.5, MATERIALS.bloodDecal, FXDecalType.SPLATTER);
+            EnemyManager.spawnGoreBurst(0, 0, 0, weightKg, s, false, isBloater, isBoss, DamageID.REVOLVER, fx);
+            GamePlaySounds.playGoreExplode();
+            model.visible = false;
         } else if (nextDeath === 'exploded') {
-            fx.spawnExplosion(0, h, 0, 3.6 * s);
-            fx.spawnGibBurst(0, h, 0, weightKg, true);
+            // Exact 1:1 gameplay WeaponFX.createGrenadeImpact + EnemyManager.spawnGoreBurst!
+            WeaponFX.createGrenadeImpact(new THREE.Vector3(0, 0.2, 0), 3.6 * s, false, fx);
+            fx.spawnDecal(0, 0, isBoss ? 6.0 : 3.2, MATERIALS.bloodDecal, FXDecalType.SPLATTER);
+            EnemyManager.spawnGoreBurst(0, 0, 0, weightKg, s, true, isBloater, isBoss, DamageID.EXPLOSION, fx);
+            audioEngine.playSound(SoundID.EXPLOSION, 0.85);
+            GamePlaySounds.playGoreExplode();
             model.visible = false;
         } else if (nextDeath === 'burned') {
-            for (let i = 0; i < 8; i++) fx.spawnBurnTick(0, h * 0.7, 0, 0.7 * s);
-            fx.triggerFlashLight(0, h, 0, 0xff6611, 10, 0.25);
+            for (let i = 0; i < 6; i++) {
+                fx.spawnParticle((Math.random() - 0.5) * 0.7 * s, 0.3 + Math.random() * h, (Math.random() - 0.5) * 0.7 * s, FXParticleType.ENEMY_EFFECT_FLAME, 1);
+            }
+            audioEngine.playSound(SoundID.ZOMBIE_DEATH_BURN, 0.78);
         } else if (nextDeath === 'electrocuted') {
-            for (let i = 0; i < 4; i++) fx.spawnElectricTick(0, h, 0, 0.7 * s);
+            fx.spawnParticle(0, h, 0, FXParticleType.ELECTRIC_FLASH, 3, undefined, undefined, 0x77ffff, 0.9);
+            fx.spawnParticle(0, h, 0, FXParticleType.SPARK, 6, undefined, undefined, 0x55eeff, 0.9);
+            audioEngine.playSound(SoundID.ZOMBIE_DEATH_ELECTROCUTED, 0.80);
         } else if (nextDeath === 'drowned') {
-            fx.spawnSplashTick(0, 0.2, 0, 10);
+            fx.spawnParticle(0, 0.2, 0, FXParticleType.SPLASH, 10);
+            audioEngine.playSound(SoundID.ZOMBIE_DEATH_DROWN, 0.72);
         } else if (nextDeath === 'frozen') {
-            fx.spawnFrostBurst(0, h * 0.7, 0, 2.8);
+            EnemyAttackHandler.spawnFreezeJumpLanding(fx.scene, 0, 0, 0, 2.8, fx.spawnParticle);
+            audioEngine.playSound(SoundID.ICE_SHATTER_ERUPT, 0.82);
         }
     }, [restoreModelColors]);
 
@@ -489,6 +532,13 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         UISounds.playClick();
         if (deathModeRef.current !== 'alive') {
             triggerDeathMode('alive');
+        }
+        if (att.type === EnemyAttackType.ELECTRIC_BEAM) {
+            audioEngine.playSound(SoundID.BOSS_ELECTRIC_CHARGE, 0.65);
+        } else if (att.type === EnemyAttackType.EXPLODE) {
+            audioEngine.playSound(SoundID.ZOMBIE_GROWL_BLOATER, 0.72);
+        } else if (att.type === EnemyAttackType.FREEZE_JUMP) {
+            audioEngine.playSound(SoundID.DODGE, 0.65, 0.65);
         }
         const chargeDur = Math.max(0.18, (att.chargeTime || 260) * 0.001);
         const strikeDur = Math.max(0.28, (att.activeTime || 360) * 0.001);
@@ -501,9 +551,9 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         };
     }, [triggerDeathMode]);
 
-    // Trigger single Weapon Fire (works both on Weapons tab AND when Robert holds a weapon!)
+    // Trigger single Weapon Fire via 1:1 gameplay WeaponFX + authentic WeaponSounds!
     const triggerWeaponFire = useCallback(() => {
-        const fx = studioFXRef.current;
+        const fx = studioFxCtxRef.current;
         const model = activeModelRef.current;
         const entry = activeEntryRef.current;
         if (!fx || !model || !entry) return;
@@ -511,11 +561,27 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         const wid = entry.category === 'weapons' ? entry.weaponId : (entry.isPlayerCharacter ? equippedWeaponRef.current : WeaponID.NONE);
         if (!wid || wid === WeaponID.NONE) return;
 
-        UISounds.playClick();
         weaponRecoilRef.current = 1.0;
         weaponSpinSpeedRef.current = Math.min(28, weaponSpinSpeedRef.current + 14);
         weaponHeatLevelRef.current = Math.min(1.0, weaponHeatLevelRef.current + 0.14);
         charLastShotTimeRef.current = performance.now();
+
+        if (wid === WeaponID.FLAMETHROWER) {
+            WeaponSounds.playFlamethrowerIgnite();
+        } else if (wid === WeaponID.ARC_CANNON) {
+            audioEngine.playSound(SoundID.ARC_CHAIN_ZAP, 0.72);
+        } else if (wid === WeaponID.GRENADE) {
+            WeaponSounds.playThrow();
+            audioEngine.playSound(SoundID.EXPLOSION, 0.82);
+        } else if (wid === WeaponID.MOLOTOV) {
+            WeaponSounds.playThrow();
+            audioEngine.playSound(SoundID.MOLOTOV_IMPACT, 0.85);
+        } else if (wid === WeaponID.FLASHBANG) {
+            WeaponSounds.playThrow();
+            audioEngine.playSound(SoundID.FLASHBANG_IMPACT, 0.85);
+        } else {
+            WeaponSounds.playShot(wid as WeaponID);
+        }
 
         const muzzleWorld = new THREE.Vector3();
         const dirWorld = new THREE.Vector3(0, 0, 1);
@@ -534,17 +600,19 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
             }
         }
 
-        fx.fireWeapon(wid, muzzleWorld, dirWorld);
+        WeaponFX.triggerWeaponPreview(fx.scene, wid, muzzleWorld, dirWorld, fx);
     }, []);
 
     const triggerWeaponReload = useCallback(() => {
-        UISounds.playClick();
+        WeaponSounds.playMagOut();
         weaponReloadTimerRef.current = 1.1;
         weaponHeatLevelRef.current = Math.max(0, weaponHeatLevelRef.current - 0.5);
+        setTimeout(() => WeaponSounds.playMagIn(), 420);
     }, []);
 
     const handleCategoryChange = useCallback((next: ModelCategory) => {
         UISounds.playClick();
+        audioEngine.stopAllGameplayLoops(0.1);
         setCategory(next);
         setSelectedIndex(0);
         setDeathMode('alive');
@@ -552,25 +620,27 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         activeAttackRef.current = null;
         setWeaponAutoFire(false);
         setWeaponOverheat(false);
-        studioFXRef.current?.clear();
+        studioFxCtxRef.current?.clear();
     }, []);
 
     const handlePrev = useCallback(() => {
         UISounds.playClick();
+        audioEngine.stopAllGameplayLoops(0.1);
         setSelectedIndex((prev) => (prev - 1 + items.length) % items.length);
         setDeathMode('alive');
         deathModeRef.current = 'alive';
         activeAttackRef.current = null;
-        studioFXRef.current?.clear();
+        studioFxCtxRef.current?.clear();
     }, [items.length]);
 
     const handleNext = useCallback(() => {
         UISounds.playClick();
+        audioEngine.stopAllGameplayLoops(0.1);
         setSelectedIndex((prev) => (prev + 1) % items.length);
         setDeathMode('alive');
         deathModeRef.current = 'alive';
         activeAttackRef.current = null;
-        studioFXRef.current?.clear();
+        studioFxCtxRef.current?.clear();
     }, [items.length]);
 
     const handleResetCamera = useCallback(() => {
@@ -584,6 +654,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
 
     const handleClose = useCallback(() => {
         UISounds.playClick();
+        audioEngine.stopAllGameplayLoops(0.1);
         onClose();
     }, [onClose]);
 
@@ -709,11 +780,82 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         const stageGroup = new THREE.Group();
         scene.add(stageGroup);
         stageGroupRef.current = stageGroup;
+        studioSceneRef.current = scene;
 
-        const studioFX = new StudioFX(scene);
-        studioFXRef.current = studioFX;
+        // Ground target ring (same GEOMETRY.enemyRingFill / enemyRingBorder as live gameplay!)
+        const targetRingGroup = new THREE.Group();
+        targetRingGroup.visible = false;
+        const targetRingFillMat = new THREE.MeshBasicMaterial({
+            color: 0x44ccff, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false
+        });
+        const targetRingFill = new THREE.Mesh(GEOMETRY.enemyRingFill, targetRingFillMat);
+        targetRingFill.rotation.x = -Math.PI * 0.5;
+        targetRingFill.position.y = 0.03;
+        const targetRingBorderMat = new THREE.MeshBasicMaterial({
+            color: 0xaaf4ff, transparent: true, opacity: 0.85, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false
+        });
+        const targetRingBorder = new THREE.Mesh(GEOMETRY.enemyRingBorder, targetRingBorderMat);
+        targetRingBorder.rotation.x = -Math.PI * 0.5;
+        targetRingBorder.position.y = 0.04;
+        targetRingGroup.add(targetRingFill, targetRingBorder);
+        scene.add(targetRingGroup);
 
-        // Scratch AnimState for PlayerAnimator (Zero-GC)
+        // --- 1:1 SHARED GAMEPLAY FX SYSTEMS (FXSystem + WeaponFX + ParticleSystem + ProjectileRenderer) ---
+        const studioParticles: ParticleState[] = [];
+        const studioDecals: THREE.Mesh[] = [];
+        const particleSystem = new ParticleSystem();
+        const particleRenderer = new ParticleRenderer(scene);
+        const projectileRenderer = new ProjectileRenderer(scene);
+
+        FXSystem.clearActive(studioParticles, studioDecals);
+        FXSystem.preload(scene);
+        WeaponFX.reAttach(scene);
+        WeaponFX.clear();
+        clearParticles();
+        ProjectileSystem.clear();
+        EnemyAttackHandler.clearWorldFX();
+
+        const spawnStudioParticle = (
+            x: number, y: number, z: number,
+            type: FXParticleType, count: number,
+            mesh?: any, vel?: THREE.Vector3, color?: number,
+            scale?: number, life?: number, weight?: number
+        ) => {
+            FXSystem.spawnParticle(scene, studioParticles, x, y, z, type, count, mesh, vel, color, scale, life, weight);
+        };
+        const spawnStudioDecal = (x: number, z: number, scale: number, mat?: any, type?: FXDecalType) => {
+            FXSystem.spawnDecal(scene, studioDecals, x, z, scale, mat, type);
+        };
+        const setTargetRing = (visible: boolean, radius = 3.8, colorHex = 0x55ddff, pulse = 0.5) => {
+            targetRingGroup.visible = visible;
+            if (!visible) return;
+            targetRingGroup.scale.setScalar(radius);
+            targetRingFillMat.color.setHex(colorHex);
+            targetRingFillMat.opacity = 0.16 + pulse * 0.16;
+            targetRingBorderMat.color.setHex(pulse > 0.5 ? 0xffffff : colorHex);
+            targetRingBorderMat.opacity = 0.65 + pulse * 0.35;
+        };
+        const clearStudioFX = () => {
+            FXSystem.clearActive(studioParticles, studioDecals);
+            clearParticles();
+            ProjectileSystem.clear();
+            projectileRenderer.clear();
+            WeaponFX.clear();
+            EnemyAttackHandler.clearWorldFX();
+            targetRingGroup.visible = false;
+        };
+
+        const studioFxCtx = {
+            scene,
+            spawnParticle: spawnStudioParticle,
+            spawnDecal: spawnStudioDecal,
+            clear: clearStudioFX,
+            setTargetRing,
+            systems: { wind: null },
+        };
+        studioFxCtxRef.current = studioFxCtx;
+
+        // Zero-GC scratch structs for shared gameplay animators
         const animScratch: AnimState = {
             isMoving: false,
             isRushing: false,
@@ -735,10 +877,55 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
             simTime: 0,
             seed: 0,
             activeWeapon: WeaponID.NONE,
+            isFiring: false,
+            isReloading: false,
+            reloadProgress: 0,
             lastShotTime: 0,
             baseScale: 1,
             baseY: 0,
             nodes: undefined,
+        };
+
+        const bossAnimScratch: BossAnimState = {
+            mode: 'idle',
+            attackType: EnemyAttackType.HIT,
+            attackProgress: 0,
+            walkPhase: 0,
+            seed: 0,
+            baseY: 0,
+            driveRootTransform: true,
+        };
+
+        const deathPoseScratch: EnemyDeathPoseParams = {
+            mesh: null as any,
+            deathState: EnemyDeathState.ALIVE,
+            ageMs: 0,
+            deathStartMs: 0,
+            renderTimeMs: 0,
+            delta: 0.016,
+            seed: 0,
+            baseY: 0,
+            floorY: 0,
+            waterLevelY: 0.48,
+            scale: 1,
+            isBoss: false,
+            fallForward: true,
+            headingYaw: 0,
+            rig: null,
+            scene,
+            spawnParticle: spawnStudioParticle,
+            externalBallistics: false,
+            anchorX: 0,
+            anchorZ: 0,
+        };
+
+        const mapStudioDeathToEnemyState = (m: StudioDeathMode): EnemyDeathState => {
+            if (m === 'burned') return EnemyDeathState.BURNED;
+            if (m === 'electrocuted') return EnemyDeathState.ELECTROCUTED;
+            if (m === 'drowned') return EnemyDeathState.DROWNED;
+            if (m === 'gibbed') return EnemyDeathState.GIBBED;
+            if (m === 'exploded') return EnemyDeathState.EXPLODED;
+            return EnemyDeathState.SHOT;
         };
 
         let rafId = 0;
@@ -749,6 +936,11 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         const _rShPos = new THREE.Vector3();
         const _lHandPos = new THREE.Vector3();
         const _rHandPos = new THREE.Vector3();
+        const _boltStart = new THREE.Vector3();
+        const _boltEnd = new THREE.Vector3();
+        const _fxBox = new THREE.Box3();
+        const _muzzleWorld = new THREE.Vector3();
+        const _dirWorld = new THREE.Vector3();
 
         const tick = (now: number) => {
             rafId = requestAnimationFrame(tick);
@@ -761,58 +953,68 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
 
             if (model && entry && animateRef.current) {
                 const tSec = now * 0.001;
-                const dElapsed = (now - deathStartTimeRef.current) * 0.001;
+                const dElapsedMs = Math.max(0, now - deathStartTimeRef.current);
+                const dElapsed = dElapsedMs * 0.001;
                 const studioMotion = entry.category === 'characters'
                     ? (charAnimModeRef.current === 'run' ? 1.6 : (charAnimModeRef.current === 'walk' || charAnimModeRef.current === 'strafe' ? 0.85 : 0.0))
                     : (enemyMoveModeRef.current === 'chase' ? 1.4 : (enemyMoveModeRef.current === 'wander' ? 0.7 : 0.0));
                 HairShader.update(tSec, dMode === 'alive' ? studioMotion : 0.0);
 
-                // Continuous death FX ticks distributed across the ENTIRE 3D model bounding box (head, torso, arms, legs!)
-                if (dMode !== 'alive') {
+                // Smooth charring toward dark charcoal/soot (0.25s..2.5s) across Characters, Zombies & Bosses
+                if (dMode === 'burned') {
+                    const charProg = Math.min(1, Math.max(0, (dElapsed - 0.25) / 2.25));
+                    const origMap = origMatColorsRef.current;
+                    const targetChar = charColorRef.current;
+                    model.traverse((obj) => {
+                        if (obj instanceof THREE.Mesh && obj.material) {
+                            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+                            for (let mi = 0; mi < mats.length; mi++) {
+                                const m = mats[mi] as any;
+                                if (m && m.color instanceof THREE.Color) {
+                                    let orig = origMap.get(m);
+                                    if (!orig) {
+                                        orig = m.color.clone();
+                                        origMap.set(m, orig);
+                                    }
+                                    m.color.copy(orig).lerp(targetChar, charProg * 0.92);
+                                }
+                            }
+                        }
+                    });
+                }
+
+                // Character death FX using real FXSystem + WeaponFX (matches DeathSystem.ts 1:1!)
+                if (entry.category === 'characters' && dMode !== 'alive') {
                     deathFxTimerRef.current += delta;
                     const fxInterval = dMode === 'electrocuted' ? 0.07 : 0.12;
                     if (deathFxTimerRef.current >= fxInterval) {
                         deathFxTimerRef.current = 0;
-                        const fxBox = new THREE.Box3().setFromObject(model);
+                        _fxBox.setFromObject(model);
+                        const sx = Math.max(0.3, _fxBox.max.x - _fxBox.min.x);
+                        const sy = Math.max(0.3, _fxBox.max.y - _fxBox.min.y);
+                        const sz = Math.max(0.3, _fxBox.max.z - _fxBox.min.z);
                         if (dMode === 'burned') {
                             if (dElapsed < 2.65) {
-                                const flameIntensity = dElapsed < 1.85 ? 1.0 : Math.max(0, 1.0 - (dElapsed - 1.85) / 0.80);
-                                studioFX.spawnBurnBox(fxBox, flameIntensity);
-                            }
-                            if (dElapsed >= 1.5 && dElapsed < 7.8) {
-                                const smokeChance = dElapsed < 5.8 ? 0.85 : Math.max(0.15, 1.0 - (dElapsed - 5.8) / 2.0);
-                                if (Math.random() < smokeChance) {
-                                    studioFX.spawnSmokeBox(fxBox);
+                                const fi = dElapsed < 1.85 ? 1.0 : Math.max(0, 1.0 - (dElapsed - 1.85) / 0.80);
+                                if (Math.random() < fi) {
+                                    spawnStudioParticle(_fxBox.min.x + Math.random() * sx, _fxBox.min.y + Math.random() * sy * 0.85, _fxBox.min.z + Math.random() * sz, FXParticleType.ENEMY_EFFECT_FLAME, 1);
                                 }
+                                if (Math.random() < 0.45 * fi) {
+                                    spawnStudioParticle(_fxBox.min.x + Math.random() * sx, _fxBox.min.y + Math.random() * sy, _fxBox.min.z + Math.random() * sz, FXParticleType.SPARK, 1);
+                                }
+                            }
+                            if (dElapsed >= 1.5 && dElapsed < 7.8 && Math.random() < 0.65) {
+                                spawnStudioParticle(_fxBox.min.x + Math.random() * sx, _fxBox.min.y + 0.25, _fxBox.min.z + Math.random() * sz, FXParticleType.CAMPFIRE_SMOKE, 1);
                             }
                         } else if (dMode === 'electrocuted' && dElapsed < 2.45) {
-                            studioFX.spawnElectricBox(fxBox);
+                            _boltStart.set(_fxBox.min.x + Math.random() * sx, _fxBox.min.y + Math.random() * sy, _fxBox.min.z + Math.random() * sz);
+                            _boltEnd.set(_fxBox.min.x + Math.random() * sx, _fxBox.min.y + Math.random() * sy, _fxBox.min.z + Math.random() * sz);
+                            WeaponFX.drawArcLightning(scene, _boltStart, _boltEnd, false);
+                            spawnStudioParticle(_boltStart.x, _boltStart.y, _boltStart.z, FXParticleType.SPARK, 2, undefined, undefined, 0x55eeff, 0.9);
+                            spawnStudioParticle(_boltEnd.x, _boltEnd.y, _boltEnd.z, FXParticleType.ELECTRIC_FLASH, 1, undefined, undefined, 0x77ffff, 0.85);
                         } else if (dMode === 'drowned' && dElapsed < 3.5) {
-                            studioFX.spawnSplashTick(0, 0.15, 0, 5);
+                            spawnStudioParticle(0, 0.2, 0, FXParticleType.SPLASH, 3);
                         }
-                    }
-
-                    // Smooth charring toward dark charcoal/soot (0.25s..2.5s) across Characters, Zombies & Bosses
-                    if (dMode === 'burned') {
-                        const charProg = Math.min(1, Math.max(0, (dElapsed - 0.25) / 2.25));
-                        const origMap = origMatColorsRef.current;
-                        const targetChar = charColorRef.current;
-                        model.traverse((obj) => {
-                            if (obj instanceof THREE.Mesh && obj.material) {
-                                const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-                                for (let mi = 0; mi < mats.length; mi++) {
-                                    const m = mats[mi] as any;
-                                    if (m && m.color instanceof THREE.Color) {
-                                        let orig = origMap.get(m);
-                                        if (!orig) {
-                                            orig = m.color.clone();
-                                            origMap.set(m, orig);
-                                        }
-                                        m.color.copy(orig).lerp(targetChar, charProg * 0.92);
-                                    }
-                                }
-                            }
-                        });
                     }
                 }
 
@@ -840,6 +1042,15 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                     animScratch.moveRight = mode === 'strafe' ? animScratch.strafeDirection : 0;
                     animScratch.currentSpeedRatio = mode === 'run' ? 1.85 : 1.0;
 
+                    if (weaponReloadTimerRef.current > 0) {
+                        weaponReloadTimerRef.current = Math.max(0, weaponReloadTimerRef.current - delta);
+                        animScratch.isReloading = true;
+                        animScratch.reloadProgress = 1.0 - (weaponReloadTimerRef.current / 1.1);
+                    } else {
+                        animScratch.isReloading = false;
+                        animScratch.reloadProgress = 0;
+                    }
+
                     const baseY = model.userData.viewerBaseY ?? 0;
                     const targetSwimY = (!isDead && mode === 'swim') ? baseY + 0.12 : baseY;
                     model.position.y += (targetSwimY - model.position.y) * Math.min(1, delta * 10);
@@ -849,6 +1060,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                     animScratch.baseScale = model.userData.baseScale || 1.0;
                     animScratch.baseY = baseY;
                     animScratch.activeWeapon = entry.isPlayerCharacter ? equippedWeaponRef.current : WeaponID.NONE;
+                    animScratch.isFiring = false;
                     animScratch.lastShotTime = charLastShotTimeRef.current;
                     animScratch.nodes = { rig: model.userData.rig, mesh: model } as any;
 
@@ -871,7 +1083,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                         if (tail) tail.rotation.z = Math.sin(tSec * 4.0) * 0.35;
                     }
                 } else if (entry.category === 'zombies') {
-                    // Drive the EXACT SAME ZombieRenderer GPU shader!
+                    // Drive the EXACT SAME ZombieRenderer GPU shader + shared EnemyDeathAnimator!
                     const mat = model.userData.zombieMat as THREE.MeshStandardMaterial | undefined;
                     const animAttr = model.userData.animAttr as THREE.InstancedBufferAttribute | undefined;
                     const extraAttr = model.userData.extraAttr as THREE.InstancedBufferAttribute | undefined;
@@ -889,77 +1101,35 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                     if (dMode !== 'alive') {
                         if (dMode === 'gibbed' || dMode === 'exploded') {
                             model.visible = false;
-                        } else if (dMode === 'burned') {
-                            // Stop, Drop & Roll: roll shoulder-to-shoulder around local spine (+Y) in XYZ Euler order!
-                            const collapse = Math.min(1, dElapsed / 0.48);
-                            const rollOn = Math.min(1, Math.max(0, (dElapsed - 0.30) / 0.35));
-                            const writhe = Math.max(0, 1.0 - Math.max(0, dElapsed - 0.45) / 2.35);
+                        } else {
+                            // 1:1 shared SSoT EnemyDeathAnimator!
                             const bs = model.userData.baseScaleVec as THREE.Vector3 | undefined;
                             if (bs) model.scale.copy(bs);
-                            const rollPhase = dElapsed * 4.4;
-                            model.rotation.x = -collapse * Math.PI * 0.5;
-                            model.rotation.y = Math.sin(rollPhase) * 2.15 * writhe * rollOn;
-                            model.rotation.z = 0;
-                            model.position.y = Math.max(0.24, THREE.MathUtils.lerp(baseY, 0.26, collapse));
-                            model.position.x = Math.sin(rollPhase) * 0.42 * writhe * rollOn;
-                            if (writhe > 0.01) {
-                                atkId = 6;
-                                atkProg = writhe * 0.65;
-                            } else {
-                                atkId = 7;
-                                atkProg = 1.2;
-                            }
-                        } else if (dMode === 'electrocuted') {
-                            // Sharp upright electric lockup & bursts of spasms -> stiff collapse -> ground spasms -> limp!
-                            const fallP = Math.min(1, Math.max(0, (dElapsed - 0.48) / 0.52));
-                            const convulse = Math.max(0, 1.0 - Math.max(0, dElapsed - 0.20) / 2.25);
-                            const joltBurst = 0.35 + 0.65 * Math.pow(Math.max(0, Math.sin(tSec * 17.0)), 0.45);
-                            const sp = convulse * joltBurst;
-                            model.rotation.x = -fallP * Math.PI * 0.5 + (1 - fallP) * -0.16 * sp + (Math.random() - 0.5) * 0.26 * sp;
-                            model.rotation.y = 0;
-                            model.rotation.z = Math.sin(tSec * 82.0) * 0.22 * sp + (Math.random() - 0.5) * 0.20 * sp;
-                            model.position.y = THREE.MathUtils.lerp(baseY, 0.22, fallP) + Math.abs(Math.sin(tSec * 95.0)) * 0.05 * sp;
-                            model.position.x = (Math.random() - 0.5) * 0.14 * sp;
-                            if (convulse > 0.01) {
-                                atkId = 6;
-                                atkProg = sp;
-                            } else {
-                                atkId = 7;
-                                atkProg = 1.2;
-                            }
-                        } else if (dMode === 'drowned') {
-                            // Floating drowned zombie: ALWAYS face-down (+PI/2) bobbing at water surface, limbs hang straight down!
-                            const p = Math.min(1, dElapsed / 0.85);
-                            model.rotation.x = (Math.PI * 0.5) * p;
-                            model.rotation.y = 0;
-                            model.rotation.z = Math.sin(tSec * 1.6) * 0.10;
-                            model.position.x = 0;
-                            model.position.y = THREE.MathUtils.lerp(baseY, 0.36, p) + Math.sin(tSec * 2.2) * 0.045;
-                            atkId = 8;
-                            atkProg = 1.0;
-                            moveWeight = 1.0;
-                        } else {
-                            // Shot / 360° gravity ragdoll: falls forward, backward, sideways or diagonally with bounce!
-                            const fallT = Math.min(1, dElapsed / 0.42);
-                            const easedFall = fallT * fallT;
-                            const bounce = dElapsed > 0.42
-                                ? Math.exp(-(dElapsed - 0.42) * 5.8) * Math.abs(Math.sin((dElapsed - 0.42) * 14.0)) * 0.16
-                                : 0;
-                            const az = ((deathStartTimeRef.current * 0.0137) % 1.0) * Math.PI * 2.0;
-                            const dirF = Math.cos(az);
-                            const dirS = Math.sin(az);
-                            const tilt = Math.max(0, easedFall - bounce) * (Math.PI * 0.5);
-                            model.rotation.x = -dirF * tilt;
-                            model.rotation.y = 0;
-                            model.rotation.z = dirS * tilt;
-                            const floorY = 0.22;
-                            const yBounce = dElapsed > 0.42
-                                ? Math.exp(-(dElapsed - 0.42) * 6.5) * Math.abs(Math.sin((dElapsed - 0.42) * 14.0)) * 0.14
-                                : 0;
-                            model.position.y = THREE.MathUtils.lerp(baseY, floorY, easedFall) + yBounce;
-                            atkId = 7;
-                            atkProg = Math.min(1.5, dElapsed);
-                            moveWeight = dirF >= 0 ? 1.0 : -1.0;
+                            deathPoseScratch.mesh = model;
+                            deathPoseScratch.deathState = mapStudioDeathToEnemyState(dMode);
+                            deathPoseScratch.ageMs = dElapsedMs;
+                            deathPoseScratch.deathStartMs = deathStartTimeRef.current;
+                            deathPoseScratch.renderTimeMs = now;
+                            deathPoseScratch.delta = delta;
+                            deathPoseScratch.seed = deathStartTimeRef.current * 0.0013;
+                            deathPoseScratch.baseY = baseY;
+                            deathPoseScratch.floorY = 0;
+                            deathPoseScratch.waterLevelY = 0.48;
+                            deathPoseScratch.scale = bs ? bs.y : 1.0;
+                            deathPoseScratch.isBoss = false;
+                            deathPoseScratch.fallForward = true;
+                            deathPoseScratch.headingYaw = 0;
+                            deathPoseScratch.rig = null;
+                            deathPoseScratch.scene = scene;
+                            deathPoseScratch.spawnParticle = spawnStudioParticle;
+                            deathPoseScratch.externalBallistics = false;
+                            deathPoseScratch.anchorX = 0;
+                            deathPoseScratch.anchorZ = 0;
+
+                            const out = EnemyDeathAnimator.update(deathPoseScratch);
+                            atkId = out.atkId;
+                            atkProg = out.atkProg;
+                            moveWeight = out.ragDir;
                         }
                     } else if (activeAttackRef.current) {
                         const a = activeAttackRef.current;
@@ -980,7 +1150,14 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                             if (a.timer <= 0) {
                                 a.phase = 'strike';
                                 a.timer = a.strikeDur;
-                                studioFX.spawnAttackImpactFX(attType, 0, 0.2, 0, _tmpFwd);
+                                EnemyAttackHandler.spawnAttackImpactFX(scene, attType, 0, 0.0, 0, _tmpFwd, a.attack.radius || 3.5, spawnStudioParticle);
+                                if (attType === EnemyAttackType.HIT) audioEngine.playSound(SoundID.ZOMBIE_ATTACK_HIT, 0.72);
+                                else if (attType === EnemyAttackType.BITE) audioEngine.playSound(SoundID.ZOMBIE_ATTACK_BITE, 0.75);
+                                else if (attType === EnemyAttackType.JUMP || attType === EnemyAttackType.SMASH) audioEngine.playSound(SoundID.ZOMBIE_ATTACK_SMASH, 0.80);
+                                else if (attType === EnemyAttackType.EXPLODE) {
+                                    audioEngine.playSound(SoundID.ZOMBIE_DEATH_EXPLODE, 0.85);
+                                    EnemyManager.spawnGoreBurst(0, 0, 0, entry.bodyWeightKg || 140, 1.25, true, true, false, DamageID.EXPLOSION, studioFxCtx);
+                                }
                             }
                         } else {
                             const p = 1.0 - Math.max(0, a.timer / a.strikeDur);
@@ -1004,7 +1181,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                         deathFxTimerRef.current += delta;
                         if (deathFxTimerRef.current >= 0.22) {
                             deathFxTimerRef.current = 0;
-                            studioFX.spawnSplashTick(0, 0.15, 0, 5);
+                            spawnStudioParticle(0, 0.15, 0, FXParticleType.SPLASH, 5);
                         }
                     } else {
                         model.rotation.x += (0 - model.rotation.x) * Math.min(1, delta * 10);
@@ -1038,92 +1215,34 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                     if (dMode !== 'alive') {
                         if (dMode === 'gibbed' || dMode === 'exploded') {
                             model.visible = false;
-                        } else if (dMode === 'burned') {
-                            // Full 1:1 scale — boss drops & rolls shoulder-to-shoulder around local spine (+Y)!
-                            const collapse = Math.min(1, dElapsed / 0.58);
-                            const rollOn = Math.min(1, Math.max(0, (dElapsed - 0.38) / 0.38));
-                            const writhe = Math.max(0, 1.0 - Math.max(0, dElapsed - 0.50) / 2.35);
+                        } else {
+                            // 1:1 shared SSoT EnemyDeathAnimator (BossRig + RagdollPhysics + FXSystem + WeaponFX)!
                             const bs = model.userData.baseScaleVec as THREE.Vector3 | undefined;
                             if (bs) model.scale.copy(bs);
-                            const rollPhase = dElapsed * 3.8;
-                            model.rotation.x = -collapse * Math.PI * 0.5;
-                            model.rotation.y = Math.sin(rollPhase) * 1.95 * writhe * rollOn;
-                            model.rotation.z = 0;
-                            model.position.y = Math.max(0.50, THREE.MathUtils.lerp(baseY, 0.52, collapse));
-                            model.position.x = Math.sin(rollPhase) * 0.52 * writhe * rollOn;
-                            if (rig) {
-                                const w1 = Math.sin(dElapsed * 6.5);
-                                const w2 = Math.cos(dElapsed * 8.2);
-                                rig.leftShoulder.rotation.x = -1.1 + w1 * 0.45 * writhe;
-                                rig.rightShoulder.rotation.x = -1.05 - w2 * 0.45 * writhe;
-                                rig.leftShoulder.rotation.z = 0.28 + w2 * 0.25 * writhe;
-                                rig.rightShoulder.rotation.z = -0.28 - w1 * 0.25 * writhe;
-                                rig.leftHip.rotation.x = -0.55 + w1 * 0.35 * writhe;
-                                rig.rightHip.rotation.x = -0.45 - w1 * 0.35 * writhe;
-                                if (rig.jaw) rig.jaw.rotation.x = 0.25 + Math.abs(w1) * 0.45 * writhe;
-                            }
-                        } else if (dMode === 'electrocuted') {
-                            // Boss sharp electric tetany & spasm bursts!
-                            const fallP = Math.min(1, Math.max(0, (dElapsed - 0.52) / 0.58));
-                            const convulse = Math.max(0, 1.0 - Math.max(0, dElapsed - 0.20) / 2.25);
-                            const joltBurst = 0.35 + 0.65 * Math.pow(Math.max(0, Math.sin(tSec * 16.0)), 0.45);
-                            const sp = convulse * joltBurst;
-                            model.rotation.x = -fallP * Math.PI * 0.5 + (1 - fallP) * -0.15 * sp + (Math.random() - 0.5) * 0.22 * sp;
-                            model.rotation.y = 0;
-                            model.rotation.z = Math.sin(tSec * 75.0) * 0.20 * sp + (Math.random() - 0.5) * 0.18 * sp;
-                            model.position.x = (Math.random() - 0.5) * 0.16 * sp;
-                            model.position.y = THREE.MathUtils.lerp(baseY, 0.52, fallP) + Math.abs(Math.sin(tSec * 36)) * 0.08 * convulse;
-                            if (rig && convulse > 0.01) {
-                                const s1 = Math.sin(tSec * 42);
-                                const s2 = Math.cos(tSec * 55);
-                                rig.leftShoulder.rotation.x = -0.8 * convulse + s1 * 0.75 * convulse;
-                                rig.rightShoulder.rotation.x = -0.8 * convulse - s2 * 0.75 * convulse;
-                                rig.leftShoulder.rotation.z = 0.55 + Math.abs(s2) * 0.55 * convulse;
-                                rig.rightShoulder.rotation.z = -0.55 - Math.abs(s1) * 0.55 * convulse;
-                                if (rig.jaw) rig.jaw.rotation.x = 0.45 + Math.abs(s1) * 0.55 * convulse;
-                            }
-                        } else if (dMode === 'drowned' && rig) {
-                            // Floating drowned boss: ALWAYS face-down (+PI/2) bobbing at water surface, limbs hang straight down!
-                            const p = Math.min(1, dElapsed / 0.9);
-                            const sway = Math.sin(tSec * 1.7) * 0.14;
-                            model.rotation.x = (Math.PI * 0.5) * p;
-                            model.rotation.y = 0;
-                            model.rotation.z = Math.sin(tSec * 1.4) * 0.08;
-                            model.position.x = 0;
-                            model.position.y = THREE.MathUtils.lerp(baseY, 0.65, p) + Math.sin(tSec * 2.0) * 0.06;
-                            rig.leftShoulder.rotation.set(-1.45 + sway, 0, 0.2);
-                            rig.rightShoulder.rotation.set(-1.42 - sway, 0, -0.2);
-                            rig.leftHip.rotation.set(-1.25 - sway, 0, 0.12);
-                            rig.rightHip.rotation.set(-1.22 + sway, 0, -0.12);
-                            if (rig.leftKnee) rig.leftKnee.rotation.x = 0.35;
-                            if (rig.rightKnee) rig.rightKnee.rotation.x = 0.35;
-                            rig.head.rotation.set(-0.38, Math.sin(tSec * 1.1) * 0.3, 0);
-                            if (rig.jaw) rig.jaw.rotation.x = 0.55;
-                        } else if (rig) {
-                            // Boss shot: true gravity ragdoll on root + all BossRig limbs & jaw!
-                            RagdollPhysics.updateBoss(
-                                model,
-                                rig,
-                                deathStartTimeRef.current,
-                                deathStartTimeRef.current * 0.0013,
-                                baseY,
-                                delta,
-                                true
-                            );
-                        } else {
-                            const p = Math.min(1, dElapsed / 0.6);
-                            model.rotation.x = -p * Math.PI * 0.5;
-                            model.position.y = Math.max(0.5, baseY * (1 - p * 0.72));
+                            deathPoseScratch.mesh = model;
+                            deathPoseScratch.deathState = mapStudioDeathToEnemyState(dMode);
+                            deathPoseScratch.ageMs = dElapsedMs;
+                            deathPoseScratch.deathStartMs = deathStartTimeRef.current;
+                            deathPoseScratch.renderTimeMs = now;
+                            deathPoseScratch.delta = delta;
+                            deathPoseScratch.seed = deathStartTimeRef.current * 0.0013;
+                            deathPoseScratch.baseY = baseY;
+                            deathPoseScratch.floorY = 0;
+                            deathPoseScratch.waterLevelY = 0.37;
+                            deathPoseScratch.scale = bs ? bs.y : 1.8;
+                            deathPoseScratch.isBoss = true;
+                            deathPoseScratch.fallForward = true;
+                            deathPoseScratch.headingYaw = 0;
+                            deathPoseScratch.rig = rig || null;
+                            deathPoseScratch.scene = scene;
+                            deathPoseScratch.spawnParticle = spawnStudioParticle;
+                            deathPoseScratch.externalBallistics = false;
+                            deathPoseScratch.anchorX = 0;
+                            deathPoseScratch.anchorZ = 0;
+                            EnemyDeathAnimator.update(deathPoseScratch);
                         }
                     } else if (rig) {
-                        const smooth = Math.min(1, 14 * delta);
-                        let lHipX = 0, rHipX = 0;
-                        let lKneeX = 0, rKneeX = 0;
-                        let lShX = -0.22, rShX = -0.22, lShZ = 0.12, rShZ = -0.12;
-                        let torsoX = 0.06, torsoY = 0, headX = 0, jawX = 0.10;
-                        let chainMode: 'mounted' | 'grab' | 'whip' | 'reattach' = 'mounted';
-                        let chainPhase = 0;
-
+                        // 1:1 shared SSoT BossAnimator + shared EnemyAttackHandler / WeaponFX!
                         if (activeAttackRef.current) {
                             const a = activeAttackRef.current;
                             a.timer -= delta;
@@ -1131,45 +1250,17 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
 
                             if (a.phase === 'charge') {
                                 const p = 1.0 - Math.max(0, a.timer / a.chargeDur);
+                                bossAnimScratch.mode = 'attack_charge';
+                                bossAnimScratch.attackType = attType;
+                                bossAnimScratch.attackProgress = p;
+
                                 if (attType === EnemyAttackType.FREEZE_JUMP) {
-                                    // True deep knee-bend squat (knees bend deeply, torso stays upright!) + persistent target circle!
-                                    lHipX = -0.82 * p; rHipX = -0.82 * p;
-                                    lKneeX = 1.52 * p; rKneeX = 1.52 * p;
-                                    torsoX = 0.14 * p;
-                                    lShX = 0.38 * p; rShX = 0.38 * p;
-                                    lShZ = 0.32 * p; rShZ = -0.32 * p;
-                                    headX = -0.18 * p; jawX = 0.45 * p;
-                                    model.position.y = baseY - 0.36 * p;
-                                    studioFX.setTargetRing(true, 3.8, 0x55ddff, Math.sin(now * 0.02) * 0.5 + 0.5);
-                                } else if (attType === EnemyAttackType.SCREECH) {
-                                    lShZ = 1.05 * p; rShZ = -1.05 * p; lShX = -0.85 * p; rShX = -0.85 * p; torsoX = -0.32 * p; headX = -0.35 * p; jawX = 0.95 * p;
-                                } else if (attType === EnemyAttackType.ELECTRIC_BEAM) {
-                                    lShX = -1.35 * p; rShX = -1.45 * p; lShZ = 0.35 * p; rShZ = -0.35 * p; torsoX = 0.18 * p; jawX = 0.72 * p;
-                                    a.fxTickTimer = (a.fxTickTimer || 0) + delta;
-                                    if (a.fxTickTimer >= 0.07) {
-                                        a.fxTickTimer = 0;
-                                        rig.leftShoulder.getWorldPosition(_lShPos);
-                                        rig.rightShoulder.getWorldPosition(_rShPos);
-                                        _lHandPos.copy(_lShPos).add(new THREE.Vector3(0.15, -0.35, 0.85));
-                                        _rHandPos.copy(_rShPos).add(new THREE.Vector3(-0.15, -0.35, 0.85));
-                                        studioFX.spawnArmCrackles(_lShPos, _lHandPos, _rShPos, _rHandPos);
-                                    }
-                                } else if (attType === EnemyAttackType.MAGNETIC_CHAIN) {
-                                    // Reach BOTH hands to chest shackles, grab & detach BOTH chains from body!
-                                    lShX = -0.75 * p; rShX = -0.75 * p;
-                                    lShZ = -0.32 * p; rShZ = 0.32 * p;
-                                    torsoX = 0.12 * p; jawX = 0.55 * p;
-                                    chainMode = 'grab';
-                                    chainPhase = p;
-                                    a.fxTickTimer = (a.fxTickTimer || 0) + delta;
-                                    if (a.fxTickTimer >= 0.10 && rig.chains) {
-                                        a.fxTickTimer = 0;
-                                        rig.chains[0].root.getWorldPosition(_lHandPos);
-                                        rig.chains[1].root.getWorldPosition(_rHandPos);
-                                        studioFX.spawnElectricBolt(_lHandPos, _rHandPos, 0xff9933, 0.09);
-                                    }
-                                } else {
-                                    rShX = -2.05 * p; rShZ = -0.42 * p; torsoY = -0.52 * p; jawX = 0.45 * p;
+                                    setTargetRing(true, 3.8, 0x55ddff, Math.sin(now * 0.02) * 0.5 + 0.5);
+                                }
+                                a.fxTickTimer = (a.fxTickTimer || 0) + delta;
+                                if (a.fxTickTimer >= 0.075) {
+                                    a.fxTickTimer = 0;
+                                    EnemyAttackHandler.updateBossChargeFX(scene, attType, rig, spawnStudioParticle);
                                 }
                                 if (a.timer <= 0) {
                                     a.phase = 'strike';
@@ -1178,160 +1269,84 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                                     a.fxTickTimer = 0;
                                     a.screechCount = 0;
                                     if (attType === EnemyAttackType.SCREECH) {
-                                        studioFX.spawnScreechGroundRing(0, 0, 6.2, 0);
+                                        audioEngine.playSound(SoundID.BOSS_ATTACK_SCREECH, 0.85);
+                                        spawnStudioParticle(0, 0.08, 0, FXParticleType.SCREECH_WAVE, 1, undefined, undefined, 0xff22aa, 6.2, 0.72);
                                         a.screechCount = 1;
-                                    } else if (attType !== EnemyAttackType.FREEZE_JUMP && attType !== EnemyAttackType.ELECTRIC_BEAM && attType !== EnemyAttackType.MAGNETIC_CHAIN) {
-                                        studioFX.spawnAttackImpactFX(attType, 0, 0.4, 0, _tmpFwd);
+                                    } else if (attType === EnemyAttackType.ELECTRIC_BEAM) {
+                                        audioEngine.playSound(SoundID.BOSS_ATTACK_ELECTRIC_BEAM, 0.85);
+                                    } else if (attType === EnemyAttackType.MAGNETIC_CHAIN) {
+                                        audioEngine.playSound(SoundID.BOSS_ATTACK_MAGNETIC_CHAIN, 0.85);
+                                    } else if (attType !== EnemyAttackType.FREEZE_JUMP) {
+                                        audioEngine.playSound(attType === EnemyAttackType.HIT ? SoundID.ZOMBIE_ATTACK_HIT : SoundID.ZOMBIE_ATTACK_SMASH, 0.82);
+                                        EnemyAttackHandler.spawnAttackImpactFX(scene, attType, 0, 0.0, 0, _tmpFwd, a.attack.radius || 4.0, spawnStudioParticle);
                                     }
                                 }
                             } else {
                                 const p = 1.0 - Math.max(0, a.timer / a.strikeDur);
-                                const slam = Math.sin(p * Math.PI);
+                                bossAnimScratch.mode = 'attack_strike';
+                                bossAnimScratch.attackType = attType;
+                                bossAnimScratch.attackProgress = p;
+
                                 if (attType === EnemyAttackType.FREEZE_JUMP) {
                                     if (p < 0.78) {
-                                        const airP = p / 0.78;
-                                        const slamDown = Math.max(0, (airP - 0.55) / 0.45);
-                                        lShX = -2.65 + slamDown * 2.95; rShX = -2.65 + slamDown * 2.95;
-                                        lShZ = 0.32; rShZ = -0.32;
-                                        lHipX = 0.25 * Math.sin(airP * Math.PI); rHipX = -0.15 * Math.sin(airP * Math.PI);
-                                        lKneeX = 0.35 * Math.sin(airP * Math.PI); rKneeX = 0.45 * Math.sin(airP * Math.PI);
-                                        torsoX = -0.16 + slamDown * 0.55; jawX = 0.85;
-                                        model.position.y = baseY + Math.sin(airP * Math.PI) * 3.6;
-                                        studioFX.setTargetRing(true, 3.8, 0x55ddff, Math.sin(now * 0.028) * 0.5 + 0.5);
-                                    } else {
-                                        if (!a.landed) {
-                                            a.landed = true;
-                                            studioFX.setTargetRing(false);
-                                            studioFX.spawnFrostBurst(0, 0.2, 0, 3.8);
-                                        }
-                                        const landP = (p - 0.78) / 0.22;
-                                        const sq = 1 - landP;
-                                        model.position.y = baseY - 0.28 * Math.sin(landP * Math.PI);
-                                        lShX = 0.35 * sq; rShX = 0.35 * sq;
-                                        lHipX = -0.68 * sq; rHipX = -0.68 * sq;
-                                        lKneeX = 1.25 * sq; rKneeX = 1.25 * sq;
-                                        torsoX = 0.28 * sq; jawX = 0.5 * sq;
+                                        setTargetRing(true, 3.8, 0x55ddff, Math.sin(now * 0.028) * 0.5 + 0.5);
+                                    } else if (!a.landed) {
+                                        a.landed = true;
+                                        setTargetRing(false);
+                                        audioEngine.playSound(SoundID.BOSS_ATTACK_FREEZE_JUMP, 0.90);
+                                        EnemyAttackHandler.spawnFreezeJumpLanding(scene, 0, 0, 0, 3.8, spawnStudioParticle);
                                     }
                                 } else if (attType === EnemyAttackType.SCREECH) {
-                                    const sh = Math.sin(now * 0.05) * 0.16;
-                                    lShZ = 1.1 + sh; rShZ = -1.1 - sh; headX = -0.32; jawX = 1.05 + sh;
                                     a.fxTickTimer = (a.fxTickTimer || 0) + delta;
                                     const interval = Math.max(0.12, a.strikeDur / 15.0);
                                     if (a.fxTickTimer >= interval && (a.screechCount || 0) < 15) {
                                         a.fxTickTimer = 0;
                                         const idx = a.screechCount || 0;
                                         a.screechCount = idx + 1;
-                                        studioFX.spawnScreechGroundRing(0, 0, 6.2, idx);
+                                        const col = idx % 3 === 0 ? 0xff22aa : (idx % 3 === 1 ? 0xff66dd : 0xcc44ff);
+                                        spawnStudioParticle(0, 0.08, 0, FXParticleType.SCREECH_WAVE, 1, undefined, undefined, col, 6.2, 0.72);
                                     }
                                 } else if (attType === EnemyAttackType.ELECTRIC_BEAM) {
-                                    const jit = Math.sin(now * 0.06) * 0.14;
-                                    lShX = -1.55 + jit; rShX = -1.55 - jit; lShZ = 0.22; rShZ = -0.22; torsoX = 0.22; jawX = 0.85;
                                     a.fxTickTimer = (a.fxTickTimer || 0) + delta;
                                     if (a.fxTickTimer >= 0.065) {
                                         a.fxTickTimer = 0;
                                         rig.leftShoulder.getWorldPosition(_lShPos);
                                         rig.rightShoulder.getWorldPosition(_rShPos);
-                                        _lHandPos.copy(_lShPos).add(new THREE.Vector3(0.08, -0.05, 1.35));
-                                        _rHandPos.copy(_rShPos).add(new THREE.Vector3(-0.08, -0.05, 1.35));
-                                        studioFX.spawnArmCrackles(_lShPos, _lHandPos, _rShPos, _rHandPos);
-                                        studioFX.spawnCompositeElectricBeam(_lHandPos, _rHandPos, _tmpFwd, 7.5);
+                                        _lHandPos.set(_lShPos.x + 0.08, _lShPos.y - 0.05, _lShPos.z + 1.35);
+                                        _rHandPos.set(_rShPos.x - 0.08, _rShPos.y - 0.05, _rShPos.z + 1.35);
+                                        WeaponFX.drawArmCrackles(scene, _lShPos, _lHandPos, _rShPos, _rHandPos, spawnStudioParticle);
+                                        WeaponFX.drawCompositeElectricBeam(scene, _lHandPos, _rHandPos, _tmpFwd, 7.5, spawnStudioParticle);
                                     }
-                                } else if (attType === EnemyAttackType.MAGNETIC_CHAIN) {
-                                    if (p < 0.78) {
-                                        // Full 360° whirlwind spin sweeping BOTH expanded 20-link electrified chains!
-                                        const whipP = p / 0.78;
-                                        const spinWave = Math.sin(whipP * Math.PI * 4.0);
-                                        model.rotation.y = whipP * Math.PI * 4.0; // Two powerful 360° rotations!
-                                        // Natural flexible sweeping arms flung outward to whip the heavy chains
-                                        lShX = -0.65 + spinWave * 0.35; rShX = -0.65 - spinWave * 0.35;
-                                        lShZ = 1.05 + Math.cos(whipP * Math.PI * 4.0) * 0.22;
-                                        rShZ = -1.05 - Math.cos(whipP * Math.PI * 4.0) * 0.22;
-                                        torsoX = 0.12 + Math.abs(spinWave) * 0.08;
-                                        torsoY = spinWave * 0.25;
-                                        jawX = 0.78;
-                                        chainMode = 'whip';
-                                        chainPhase = whipP;
-                                        a.fxTickTimer = (a.fxTickTimer || 0) + delta;
-                                        if (a.fxTickTimer >= 0.075 && rig.chains) {
-                                            a.fxTickTimer = 0;
-                                            for (let ci = 0; ci < 2; ci++) {
-                                                const ch = rig.chains[ci];
-                                                ch.root.getWorldPosition(_lShPos);
-                                                ch.hook.getWorldPosition(_lHandPos);
-                                                studioFX.spawnElectricBolt(_lShPos, _lHandPos, ci === 0 ? 0x55eeff : 0xffaa33, 0.10);
-                                                studioFX.spawnParticle('spark', _lHandPos.x, _lHandPos.y, _lHandPos.z, (Math.random() - 0.5) * 3.5, 1.2 + Math.random() * 2.0, (Math.random() - 0.5) * 3.5, 0x66f2ff, 0.06, 0.28);
-                                            }
-                                            studioFX.triggerFlashLight(0, 1.6, 0, 0x55eeff, 8.0, 0.10);
-                                        }
-                                    } else {
-                                        // Decelerate spin smoothly back to 0°, retract links (20 -> 7) & re-attach chains onto chest shackles!
-                                        const reP = (p - 0.78) / 0.22;
-                                        model.rotation.y = Math.PI * 4.0 * (1 - reP * 0.0); // Settle cleanly at 0° mod 2π
-                                        lShX = THREE.MathUtils.lerp(-0.65, -0.45, reP);
-                                        rShX = THREE.MathUtils.lerp(-0.65, -0.45, reP);
-                                        lShZ = THREE.MathUtils.lerp(1.05, -0.25, reP);
-                                        rShZ = THREE.MathUtils.lerp(-1.05, 0.25, reP);
-                                        jawX = 0.4 * (1 - reP);
-                                        chainMode = 'reattach';
-                                        chainPhase = reP;
+                                } else if (attType === EnemyAttackType.MAGNETIC_CHAIN && p < 0.78) {
+                                    a.fxTickTimer = (a.fxTickTimer || 0) + delta;
+                                    if (a.fxTickTimer >= 0.075) {
+                                        a.fxTickTimer = 0;
+                                        WeaponFX.drawChainLightning(scene, rig, spawnStudioParticle);
                                     }
-                                } else {
-                                    rShX = -1.8 + slam * 2.75; rShZ = -0.4 + slam * 0.95; torsoY = -0.45 + slam * 1.05; jawX = 0.65 * slam;
                                 }
+
                                 if (a.timer <= 0) {
                                     model.position.y = baseY;
                                     model.rotation.y = 0;
-                                    studioFX.setTargetRing(false);
+                                    setTargetRing(false);
                                     activeAttackRef.current = null;
                                 }
                             }
                         } else if (enemyMoveModeRef.current === 'wander' || enemyMoveModeRef.current === 'chase') {
-                            model.rotation.x += (0 - model.rotation.x) * smooth;
-                            model.rotation.y += (0 - model.rotation.y) * smooth;
-                            model.rotation.z += (0 - model.rotation.z) * smooth;
-                            model.position.x += (0 - model.position.x) * smooth;
-                            model.position.y += (baseY - model.position.y) * smooth;
                             const isChase = enemyMoveModeRef.current === 'chase';
                             zombieWalkPhase += delta * (isChase ? 5.8 : 3.8);
-                            const stride = Math.sin(zombieWalkPhase);
-                            lHipX = stride * 0.68; rHipX = -stride * 0.68;
-                            lKneeX = Math.max(0, Math.sin(zombieWalkPhase - 0.9)) * 0.85;
-                            rKneeX = Math.max(0, Math.sin(zombieWalkPhase + Math.PI - 0.9)) * 0.85;
-                            const baseArm = isChase ? -0.78 : -0.30;
-                            lShX = baseArm - stride * 0.48; rShX = baseArm + stride * 0.48;
-                            torsoX = isChase ? 0.18 : 0.06; torsoY = -stride * 0.18;
+                            bossAnimScratch.mode = isChase ? 'chase' : 'wander';
+                            bossAnimScratch.attackProgress = 0;
                         } else {
-                            model.rotation.x += (0 - model.rotation.x) * smooth;
-                            model.rotation.y += (0 - model.rotation.y) * smooth;
-                            model.rotation.z += (0 - model.rotation.z) * smooth;
-                            model.position.x += (0 - model.position.x) * smooth;
-                            model.position.y += (baseY - model.position.y) * smooth;
-                            const breath = Math.sin(tSec * 2.2);
-                            lShX = -0.22 + breath * 0.08; rShX = -0.22 - breath * 0.08;
-                            jawX = 0.10 + Math.max(0, Math.sin(tSec * 2.8)) * 0.20;
+                            bossAnimScratch.mode = 'idle';
+                            bossAnimScratch.attackProgress = 0;
                         }
 
-                        rig.leftHip.rotation.x += (lHipX - rig.leftHip.rotation.x) * smooth;
-                        rig.rightHip.rotation.x += (rHipX - rig.rightHip.rotation.x) * smooth;
-                        if (rig.leftKnee) rig.leftKnee.rotation.x += (lKneeX - rig.leftKnee.rotation.x) * smooth;
-                        if (rig.rightKnee) rig.rightKnee.rotation.x += (rKneeX - rig.rightKnee.rotation.x) * smooth;
-                        rig.leftShoulder.rotation.x += (lShX - rig.leftShoulder.rotation.x) * smooth;
-                        rig.rightShoulder.rotation.x += (rShX - rig.rightShoulder.rotation.x) * smooth;
-                        rig.leftShoulder.rotation.z += (lShZ - rig.leftShoulder.rotation.z) * smooth;
-                        rig.rightShoulder.rotation.z += (rShZ - rig.rightShoulder.rotation.z) * smooth;
-                        rig.torso.rotation.x += (torsoX - rig.torso.rotation.x) * smooth;
-                        rig.torso.rotation.y += (torsoY - rig.torso.rotation.y) * smooth;
-                        rig.head.rotation.x += (headX - rig.head.rotation.x) * smooth;
-                        if (rig.jaw) rig.jaw.rotation.x += (jawX - rig.jaw.rotation.x) * smooth;
-                        if (rig.core && rig.coreBaseScale) {
-                            const s = 1.0 + Math.sin(tSec * 5.0) * 0.08;
-                            rig.core.scale.set(rig.coreBaseScale.x * s, rig.coreBaseScale.y * s, rig.coreBaseScale.z * s);
-                        }
-                        // Update Metallkrossaren's physics-driven detachable chains!
-                        if (rig.chains) {
-                            const mv = (enemyMoveModeRef.current === 'wander' || enemyMoveModeRef.current === 'chase') ? 1.0 : 0.0;
-                            BossModels.updateChains(rig, chainMode, chainPhase, mv, tSec, delta);
-                        }
+                        bossAnimScratch.walkPhase = zombieWalkPhase;
+                        bossAnimScratch.seed = 0;
+                        bossAnimScratch.baseY = baseY;
+                        bossAnimScratch.driveRootTransform = true;
+                        BossAnimator.update(model, rig, bossAnimScratch, now, delta);
                     }
                 } else if (entry.category === 'weapons') {
                     const baseY = model.userData.viewerBaseY ?? 1.25;
@@ -1339,22 +1354,22 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                     const stats = (WEAPONS as any)[wid];
                     const fireInterval = stats?.fireRate ? Math.max(0.06, stats.fireRate * 0.001) : 0.45;
 
-                    // Auto-fire loop
+                    // Auto-fire loop via 1:1 gameplay WeaponFX!
                     if (weaponAutoFireRef.current && weaponReloadTimerRef.current <= 0 && !weaponOverheatRef.current) {
                         weaponFireCooldownRef.current -= delta;
                         if (weaponFireCooldownRef.current <= 0) {
                             weaponFireCooldownRef.current = fireInterval;
                             const offset = (model.userData.muzzleOffset as THREE.Vector3) || new THREE.Vector3(0, 0.08, 0.65);
-                            const muzzleWorld = offset.clone().applyMatrix4(model.matrixWorld);
-                            const dirWorld = new THREE.Vector3(0, 0, 1).transformDirection(model.matrixWorld).normalize();
-                            studioFX.fireWeapon(wid, muzzleWorld, dirWorld);
+                            _muzzleWorld.copy(offset).applyMatrix4(model.matrixWorld);
+                            _dirWorld.set(0, 0, 1).transformDirection(model.matrixWorld).normalize();
+                            WeaponFX.triggerWeaponPreview(scene, wid, _muzzleWorld, _dirWorld, studioFxCtx);
                             weaponRecoilRef.current = 1.0;
-                            weaponSpinSpeedRef.current = Math.min(28, weaponSpinSpeedRef.current + 12);
+                            charLastShotTimeRef.current = now;
                             weaponHeatLevelRef.current = Math.min(1.0, weaponHeatLevelRef.current + 0.08);
                         }
                     }
 
-                    // Overheat / Cooldown visual steam + red-hot barrel glow
+                    // Overheat / Cooldown visual smoke via real FXSystem!
                     if (weaponOverheatRef.current) {
                         weaponHeatLevelRef.current = Math.min(1.0, weaponHeatLevelRef.current + delta * 0.8);
                     } else {
@@ -1363,8 +1378,8 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
 
                     if (weaponHeatLevelRef.current > 0.35 && Math.random() > 0.72) {
                         const offset = (model.userData.muzzleOffset as THREE.Vector3) || new THREE.Vector3(0, 0.08, 0.65);
-                        const mp = offset.clone().applyMatrix4(model.matrixWorld);
-                        studioFX.spawnParticle('smoke', mp.x, mp.y, mp.z, (Math.random() - 0.5) * 0.4, 0.9 + Math.random() * 0.8, (Math.random() - 0.5) * 0.4, 0xdce4ee, 0.12, 0.65);
+                        _muzzleWorld.copy(offset).applyMatrix4(model.matrixWorld);
+                        spawnStudioParticle(_muzzleWorld.x, _muzzleWorld.y, _muzzleWorld.z, FXParticleType.SMOKE, 1, undefined, undefined, 0xdce4ee, 0.25, 0.75);
                     }
 
                     // Recoil kickback + reload tilt + gentle hover
@@ -1384,19 +1399,44 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                     model.rotation.x = reloadPitch - kick * 0.22 + (Math.random() - 0.5) * shake;
                     model.rotation.z = reloadRoll + (Math.random() - 0.5) * shake;
 
-                    // Minigun barrel spin
-                    if (wid === WeaponID.MINIGUN && weaponSpinSpeedRef.current > 0.1) {
-                        weaponSpinSpeedRef.current *= Math.pow(0.94, delta * 60);
-                        model.children.forEach((ch) => {
-                            if (ch instanceof THREE.Mesh && ch.geometry instanceof THREE.CylinderGeometry) {
-                                ch.rotation.y += weaponSpinSpeedRef.current * delta;
-                            }
-                        });
-                    }
+                    // Shared Minigun barrel spin (1:1 PlayerAnimator.animateHeldWeapon!)
+                    PlayerAnimator.animateHeldWeapon(model, wid as number, weaponAutoFireRef.current, charLastShotTimeRef.current, now, delta);
                 }
             }
 
-            studioFX.update(delta);
+            // Step 1:1 gameplay FX engines inside Studio scene!
+            // 1) Ballistic projectile preview tracers
+            const pPool = ProjectilePoolState;
+            for (let pi = pPool.activeCount - 1; pi >= 0; pi--) {
+                pPool.posX[pi] += pPool.velX[pi] * delta;
+                pPool.posY[pi] += pPool.velY[pi] * delta;
+                pPool.posZ[pi] += pPool.velZ[pi] * delta;
+                pPool.life[pi] -= delta;
+                if (pPool.life[pi] <= 0) {
+                    const last = pPool.activeCount - 1;
+                    if (pi < last) {
+                        pPool.posX[pi] = pPool.posX[last]; pPool.posY[pi] = pPool.posY[last]; pPool.posZ[pi] = pPool.posZ[last];
+                        pPool.velX[pi] = pPool.velX[last]; pPool.velY[pi] = pPool.velY[last]; pPool.velZ[pi] = pPool.velZ[last];
+                        pPool.life[pi] = pPool.life[last]; pPool.type[pi] = pPool.type[last]; pPool.weaponId[pi] = pPool.weaponId[last];
+                    }
+                    pPool.activeCount--;
+                }
+            }
+            projectileRenderer.syncTransforms();
+
+            // 2) Flamethrower / muzzle / spark SoA ParticlePool
+            particleSystem.update(null, delta);
+            particleRenderer.render();
+
+            // 3) Main FXSystem (gore, blood splatters, fire, smoke, pulsating screech rings, frost nova, decals)
+            FXSystem.updateFX(scene, studioParticles, studioDecals, studioFxCtx, delta, now, now, null, camera.quaternion);
+
+            // 4) WeaponFX lightning bolts & composite 3D plasma beams
+            WeaponFX.updateFX(null, delta);
+
+            // 5) EnemyAttackHandler world FX (Gårdsherren erupting 3D icicle ring)
+            EnemyAttackHandler.updateWorldFX(delta);
+
             controls.update();
             camFillLight.position.copy(camera.position).addScaledVector(camera.up, 1.5);
             camFillLight.target.position.copy(controls.target);
@@ -1418,12 +1458,16 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
             restoreModelColors();
             cancelAnimationFrame(rafId);
             ro.disconnect();
-            studioFX.dispose(scene);
+            clearStudioFX();
+            studioFxCtxRef.current = null;
+            studioSceneRef.current = null;
             controls.dispose();
             pedestalGeo.dispose();
             pedestalMat.dispose();
             ringGeo.dispose();
             ringMat.dispose();
+            targetRingFillMat.dispose();
+            targetRingBorderMat.dispose();
             renderer.dispose();
             if (renderer.domElement.parentNode === container) {
                 container.removeChild(renderer.domElement);
@@ -1881,7 +1925,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                                     setDeathMode('alive');
                                     deathModeRef.current = 'alive';
                                     activeAttackRef.current = null;
-                                    studioFXRef.current?.clear();
+                                    studioFxCtxRef.current?.clear();
                                 }}
                                 className={`shrink-0 px-3 sm:px-3.5 py-1.5 sm:py-2 border text-left transition-all cursor-pointer flex items-center gap-2 ${
                                     isSelected

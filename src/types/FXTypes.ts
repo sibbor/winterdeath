@@ -78,6 +78,8 @@ export interface ParticleState {
     color?: number;
     _poolIdx: number;
     weight?: number;
+    bounces?: number;
+    skidding?: boolean;
 }
 
 /**
