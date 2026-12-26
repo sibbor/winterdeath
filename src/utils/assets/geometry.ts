@@ -119,32 +119,22 @@ const createSplatterGeo = () => {
 };
 
 const createBloodSplatterGeo = () => {
-    // High-fidelity blood droplet (crossed planes)
-    // Larger and more elongated than standard splash to feel heavier/visceral
-    const w = 0.35;
-    const h = 0.6;
-
-    const plane1 = new THREE.PlaneGeometry(w, h);
-    plane1.translate(0, h / 2, 0);
-
-    const plane2 = plane1.clone();
-    plane2.rotateY(Math.PI / 2);
-
-    const geo = BufferGeometryUtils.mergeGeometries([plane1, plane2]);
+    // Compact 3D teardrop-shaped blood droplet (reads as real droplets from every camera angle, never flat discs!)
+    const geo = new THREE.IcosahedronGeometry(0.068, 0);
+    geo.scale(0.78, 1.35, 0.78);
     geo.computeVertexNormals();
 
     const count = geo.attributes.position.count;
     const colors = new Float32Array(count * 3);
     const pos = geo.attributes.position;
 
-    // Blood Red Gradient
-    const topColor = new THREE.Color(0x880000);
-    const bottomColor = new THREE.Color(0x330000);
+    const topColor = new THREE.Color(0xaa080c);
+    const bottomColor = new THREE.Color(0x420204);
 
     for (let i = 0; i < count; i++) {
         const y = pos.getY(i);
-        const t = (y / h);
-        const c = topColor.clone().lerp(bottomColor, 1.0 - t);
+        const t = THREE.MathUtils.clamp((y + 0.09) / 0.18, 0, 1);
+        const c = bottomColor.clone().lerp(topColor, t);
         colors[i * 3] = c.r;
         colors[i * 3 + 1] = c.g;
         colors[i * 3 + 2] = c.b;
@@ -268,7 +258,7 @@ export const GEOMETRY = {
     splash: createSplashGeo(),
     bloodSplatter: createBloodSplatterGeo(),
     buff_shield_bubble: new THREE.SphereGeometry(1.2, 32, 32),
-    perkShield: new THREE.CylinderGeometry(1.1, 1.1, 1.8, 16, 1, true, -Math.PI / 3, Math.PI * 0.6),
+    perkShield: new THREE.CylinderGeometry(0.46, 0.86, 1.85, 24, 1, true, -Math.PI / 3, Math.PI * 0.66),
 
     // Zombie:
     zombieRing: new THREE.RingGeometry(0.05, 1, 32),

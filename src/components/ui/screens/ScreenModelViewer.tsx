@@ -1375,18 +1375,22 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                     if (dMode === 'gibbed') {
                         model.visible = false;
                     } else if (dMode === 'frozen') {
-                        // Frozen solid pose — stop updating limbs so character freezes in place
+                        // 1:1 SSoT glossy light-blue ice material + circulating frost particles (identical to FREEZING debuff & gameplay DeathSystem!)
+                        _studioPerkPos.set(model.position.x, 0, model.position.z);
+                        PerkFX.applyFrozenDeathFX(scene, studioParticles, _studioPerkPos, delta, now);
                     } else {
                         PlayerAnimator.update(model, animScratch, now, delta);
                     }
 
                     // 1:1 SSoT PerkFX — exact same visuals & ongoing status audio as live gameplay!
-                    _studioPerkPos.set(model.position.x, 0, model.position.z);
-                    _studioPerkCtx.playerRotY = model.rotation.y;
-                    _studioPerkCtx.flags = cFlags;
-                    _studioPerkCtx.isMoving = animScratch.isMoving;
-                    _studioPerkCtx.isWading = animScratch.isSwimming;
-                    PerkFX.stepStatusFX(_studioPerkCtx, delta, now);
+                    if (dMode !== 'frozen') {
+                        _studioPerkPos.set(model.position.x, 0, model.position.z);
+                        _studioPerkCtx.playerRotY = model.rotation.y;
+                        _studioPerkCtx.flags = cFlags;
+                        _studioPerkCtx.isMoving = animScratch.isMoving;
+                        _studioPerkCtx.isWading = animScratch.isSwimming;
+                        PerkFX.stepStatusFX(_studioPerkCtx, delta, now);
+                    }
                 } else if (entry.category === 'characters' && !entry.isHumanCharacter) {
                     const baseY = model.userData.viewerBaseY ?? 0;
                     if (dMode !== 'alive' && dMode !== 'gibbed') {

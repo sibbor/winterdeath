@@ -7,8 +7,10 @@ import { FXSystem } from './FXSystem';
 import { FXParticleType, FXDecalType, ParticleState } from '../types/FXTypes';
 import { WeaponFX, WeaponLightType } from './WeaponFX';
 import { PERKS, PerkCategory, StatusEffectID } from '../content/perks';
+import { PlayerDeathState } from '../entities/player/CombatTypes';
 import { audioEngine } from '../utils/audio/AudioEngine';
 import { SoundID } from '../utils/audio/AudioTypes';
+import { createSlowStarGeometry } from '../core/renderers/ZombieRenderer';
 
 /**
  * PerkFX
@@ -19,7 +21,8 @@ import { SoundID } from '../utils/audio/AudioTypes';
  * tweak immediately applies identically everywhere.
  *
  * Zero-GC: uses single mesh visibility toggles, pooled particles, dynamic lights,
- * arc lightning, cached body material tinting, and pre-allocated scratchpads.
+ * arc lightning, cached body material tinting (incl. glossy ice shader state),
+ * 3D orbiting stun stars, and pre-allocated scratchpads.
  */
 
 export interface PerkFXContext {
@@ -37,6 +40,11 @@ export interface PerkFXContext {
 let _shieldMesh: THREE.Mesh | null = null;
 let _shieldMaterial: THREE.MeshBasicMaterial | null = null;
 
+// Shared 3D golden-yellow orbiting stars above the player's crown when STUNNED (Zero-GC)
+let _stunStarGeo: THREE.BufferGeometry | null = null;
+let _stunStarMat: THREE.MeshBasicMaterial | null = null;
+let _stunStarsMesh: THREE.InstancedMesh | null = null;
+
 // ZERO-GC Activation Transition State
 let _prevShield = false;
 let _prevAdrenaline = false;
@@ -52,11 +60,14 @@ let _nextDrownSplashMs = 0;
 let _nextDrownCoughMs = 0;
 let _nextAdrenalineAudioMs = 0;
 
-// Cached dedicated player body materials for live status emissive feedback (Zero-GC)
+// Cached dedicated player body materials for live status emissive / glossy-ice feedback (Zero-GC)
 interface CachedMatEntry {
     mat: THREE.MeshStandardMaterial;
-    baseHex: number;
+    baseColorHex: number;
+    baseEmissiveHex: number;
     baseIntensity: number;
+    baseRoughness: number;
+    baseMetalness: number;
 }
 const _cachedBodyMats: CachedMatEntry[] = [];
 const _traverseStack: THREE.Object3D[] = [];
@@ -68,7 +79,14 @@ const _arcStart = new THREE.Vector3();
 const _arcEnd = new THREE.Vector3();
 const _lightPos = new THREE.Vector3();
 const _tintColor = new THREE.Color();
+const _iceAlbedo = new THREE.Color(0x9be8ff);
+const _baseColorTmp = new THREE.Color();
 const _fallbackPos = new THREE.Vector3();
+const _starMatrix = new THREE.Matrix4();
+const _starPos = new THREE.Vector3();
+const _starQuat = new THREE.Quaternion();
+const _starEuler = new THREE.Euler();
+const _starScale = new THREE.Vector3();
 
 const _sessionCtx: PerkFXContext = {
     scene: null as any,
@@ -102,7 +120,7 @@ function cachePlayerBodyMaterials(playerGroup: THREE.Group) {
 
     while (_traverseStack.length > 0) {
         const node = _traverseStack.pop()!;
-        if (node === _shieldMesh) continue;
+        if (node === _shieldMesh || node === _stunStarsMesh) continue;
         if (node.name === 'laserSight' || node.name === 'weaponMount' || node.userData?.isWeapon) continue;
 
         if ((node as THREE.Mesh).isMesh) {
@@ -113,8 +131,11 @@ function cachePlayerBodyMaterials(playerGroup: THREE.Group) {
                     seen.add(std);
                     _cachedBodyMats.push({
                         mat: std,
-                        baseHex: std.emissive.getHex(),
-                        baseIntensity: std.emissiveIntensity
+                        baseColorHex: std.color ? std.color.getHex() : 0xffffff,
+                        baseEmissiveHex: std.emissive.getHex(),
+                        baseIntensity: std.emissiveIntensity,
+                        baseRoughness: std.roughness,
+                        baseMetalness: std.metalness
                     });
                 }
             }
@@ -131,8 +152,31 @@ function applyBodyTint(hex: number, intensity: number) {
     _tintColor.setHex(hex);
     for (let i = 0; i < _cachedBodyMats.length; i++) {
         const entry = _cachedBodyMats[i];
+        if (entry.mat.color) entry.mat.color.setHex(entry.baseColorHex);
+        entry.mat.roughness = entry.baseRoughness;
+        entry.mat.metalness = entry.baseMetalness;
         entry.mat.emissive.copy(_tintColor);
         entry.mat.emissiveIntensity = intensity;
+    }
+    _bodyTintActive = true;
+}
+
+/**
+ * Shared glossy translucent-looking light-blue ice material finish used 1:1 by BOTH
+ * the FREEZING debuff and FROZEN death (gameplay + Model Viewer).
+ */
+function applyIceBodyStyle(emissiveIntensity: number, iceBlend: number) {
+    _tintColor.setHex(0x38bdf8);
+    for (let i = 0; i < _cachedBodyMats.length; i++) {
+        const entry = _cachedBodyMats[i];
+        if (entry.mat.color) {
+            _baseColorTmp.setHex(entry.baseColorHex).lerp(_iceAlbedo, iceBlend);
+            entry.mat.color.copy(_baseColorTmp);
+        }
+        entry.mat.emissive.copy(_tintColor);
+        entry.mat.emissiveIntensity = emissiveIntensity;
+        entry.mat.roughness = 0.10;
+        entry.mat.metalness = 0.28;
     }
     _bodyTintActive = true;
 }
@@ -141,16 +185,70 @@ function clearBodyTint() {
     if (!_bodyTintActive) return;
     for (let i = 0; i < _cachedBodyMats.length; i++) {
         const entry = _cachedBodyMats[i];
-        entry.mat.emissive.setHex(entry.baseHex);
+        if (entry.mat.color) entry.mat.color.setHex(entry.baseColorHex);
+        entry.mat.emissive.setHex(entry.baseEmissiveHex);
         entry.mat.emissiveIntensity = entry.baseIntensity;
+        entry.mat.roughness = entry.baseRoughness;
+        entry.mat.metalness = entry.baseMetalness;
     }
     _bodyTintActive = false;
+}
+
+function ensureStunStars(): THREE.InstancedMesh {
+    if (!_stunStarGeo) {
+        _stunStarGeo = createSlowStarGeometry();
+        _stunStarGeo.userData.isSharedAsset = true;
+    }
+    if (!_stunStarMat) {
+        _stunStarMat = new THREE.MeshBasicMaterial({ color: 0xffdd22, side: THREE.DoubleSide });
+        _stunStarMat.userData.isSharedAsset = true;
+    }
+    const mesh = new THREE.InstancedMesh(_stunStarGeo, _stunStarMat, 3);
+    mesh.frustumCulled = false;
+    mesh.visible = false;
+    mesh.count = 3;
+    return mesh;
+}
+
+/**
+ * Shared Zero-GC orbiting light frost particles in the air around a character.
+ * Used 1:1 by BOTH FREEZING debuff and FROZEN death (gameplay + Model Viewer).
+ */
+function emitOrbitingFrostParticles(
+    scene: THREE.Scene,
+    particlesList: ParticleState[],
+    x: number,
+    baseY: number,
+    z: number,
+    delta: number,
+    renderTime: number
+) {
+    // Gentle circulating icy frost mist around the full height of the character
+    if (Math.random() < Math.min(0.92, delta * 26.0)) {
+        const angle = renderTime * 0.0038 + Math.random() * Math.PI * 2;
+        const rad = 0.42 + Math.random() * 0.48;
+        const px = x + Math.cos(angle) * rad;
+        const py = baseY + 0.22 + Math.random() * 1.65;
+        const pz = z + Math.sin(angle) * rad;
+        _velScratch.set(-Math.sin(angle) * 1.15, 0.18 + Math.sin(renderTime * 0.004 + angle) * 0.22, Math.cos(angle) * 1.15);
+        FXSystem.spawnParticle(scene, particlesList, px, py, pz, FXParticleType.SNOW_PUFF, 1, null, _velScratch, 0xcff5ff, 0.72 + Math.random() * 0.38, 0.82);
+    }
+    // Shimmering orbiting ice crystal flecks
+    if (Math.random() < Math.min(0.82, delta * 18.0)) {
+        const angle = -renderTime * 0.0052 + Math.random() * Math.PI * 2;
+        const rad = 0.38 + Math.random() * 0.55;
+        const px = x + Math.cos(angle) * rad;
+        const py = baseY + 0.30 + Math.random() * 1.60;
+        const pz = z + Math.sin(angle) * rad;
+        _velScratch.set(-Math.sin(angle) * 1.35, 0.25 + Math.random() * 0.45, Math.cos(angle) * 1.35);
+        FXSystem.spawnParticle(scene, particlesList, px, py, pz, FXParticleType.GLASS, 1, null, _velScratch, 0xb8f4ff, 0.85 + Math.random() * 0.35, 0.60);
+    }
 }
 
 export const PerkFX = {
 
     init: (playerGroup: THREE.Group) => {
-        // Detach any prior shield mesh cleanly (safe across re-init / Model Viewer swaps)
+        // Detach any prior shield / stun-star meshes cleanly (safe across re-init / Model Viewer swaps)
         if (_shieldMesh && _shieldMesh.parent) {
             _shieldMesh.parent.remove(_shieldMesh);
         }
@@ -158,20 +256,25 @@ export const PerkFX = {
             _shieldMaterial.dispose();
             _shieldMaterial = null;
         }
+        if (_stunStarsMesh) {
+            if (_stunStarsMesh.parent) _stunStarsMesh.parent.remove(_stunStarsMesh);
+            _stunStarsMesh.dispose();
+            _stunStarsMesh = null;
+        }
 
-        // --- ARC GEOMETRY ---
+        // --- TAPERED FULL-HEIGHT SHIELD GEOMETRY (height 1.85m, bottom at y=0, fades out cleanly at crown y=1.85) ---
         _shieldMaterial = MATERIALS.perkShield.clone();
         _shieldMesh = new THREE.Mesh(GEOMETRY.perkShield, _shieldMaterial);
-
-        // Position it decisively in front of the player and rotate to face forward (+Z)
-        // [VINTERDÖD FIX] Muzzle flashes are at Z=0.8, we place the shield slightly closer at Z=0.65
-        _shieldMesh.position.set(0, 0.85, 0.65);
+        _shieldMesh.position.set(0, 0.925, 0.46);
         _shieldMesh.rotation.set(0, 0, 0);
-
         _shieldMesh.visible = false;
         playerGroup.add(_shieldMesh);
 
-        // Cache dedicated player materials once for Zero-GC debuff emissive glow
+        // --- 3D ORBITING GOLDEN-YELLOW STUN STARS (local to playerGroup at crown height) ---
+        _stunStarsMesh = ensureStunStars();
+        playerGroup.add(_stunStarsMesh);
+
+        // Cache dedicated player materials once for Zero-GC debuff/buff/ice glow
         cachePlayerBodyMaterials(playerGroup);
 
         // Reset transition & audio tracking
@@ -196,6 +299,9 @@ export const PerkFX = {
         if (_shieldMaterial) {
             _shieldMaterial.opacity = 0;
         }
+        if (_stunStarsMesh) {
+            _stunStarsMesh.visible = false;
+        }
     },
 
     /** Releases cached player material & mesh references on sector dispose/exit or Model Viewer teardown. */
@@ -208,13 +314,38 @@ export const PerkFX = {
         if (_shieldMaterial) {
             _shieldMaterial.dispose();
         }
+        if (_stunStarsMesh) {
+            if (_stunStarsMesh.parent) _stunStarsMesh.parent.remove(_stunStarsMesh);
+            _stunStarsMesh.dispose();
+        }
         _shieldMesh = null;
         _shieldMaterial = null;
+        _stunStarsMesh = null;
         _prevShield = false;
         _prevAdrenaline = false;
         _prevGibMaster = false;
         _prevQuickFinger = false;
         resetAudioTimers();
+    },
+
+    /**
+     * 1:1 SSoT Frozen Death visual overlay (same glossy light-blue ice material + circulating frost
+     * particles as FREEZING debuff). Called by BOTH DeathSystem.ts (gameplay) and ScreenModelViewer.tsx!
+     */
+    applyFrozenDeathFX: (
+        scene: THREE.Scene,
+        particlesList: ParticleState[],
+        pos: THREE.Vector3,
+        delta: number,
+        renderTime: number
+    ) => {
+        const pulse = Math.sin(renderTime * 0.004) * 0.5 + 0.5;
+        applyIceBodyStyle(0.48 + pulse * 0.26, 0.72);
+        if (scene && particlesList && pos) {
+            emitOrbitingFrostParticles(scene, particlesList, pos.x, pos.y, pos.z, delta, renderTime);
+        }
+        if (_shieldMesh) _shieldMesh.visible = false;
+        if (_stunStarsMesh) _stunStarsMesh.visible = false;
     },
 
     /**
@@ -321,6 +452,7 @@ export const PerkFX = {
         const hasAdrenaline = (flags & PlayerStatusFlags.ADRENALINE_PATCH) !== 0;
         const hasGibMaster = (flags & PlayerStatusFlags.GIB_MASTER) !== 0;
         const hasQuickFinger = (flags & PlayerStatusFlags.QUICK_FINGER) !== 0;
+        const hasAnyBuff = hasShield || hasAdrenaline || hasGibMaster || hasQuickFinger;
 
         const hasBleeding = (flags & PlayerStatusFlags.BLEEDING) !== 0;
         const hasBurning = (flags & PlayerStatusFlags.BURNING) !== 0;
@@ -337,7 +469,12 @@ export const PerkFX = {
         const decalList = ctx.decalList;
         const baseY = playerPos ? playerPos.y : 0;
 
-        // --- BODY MATERIAL STATUS TINT (Priority: Electrified > Burning > Freezing > Bleeding > QuickFinger) ---
+        // Active shield/buff color (shared between shield mesh, body tint & side-flank glowing particles!)
+        const activeShieldColor = hasShield
+            ? COLORS.YELLOW.num
+            : (hasGibMaster ? COLORS.PURPLE.num : (hasAdrenaline ? COLORS.GREEN.num : 0x38bdf8));
+
+        // --- BODY MATERIAL STATUS TINT (Priority: Electrified > Burning > Freezing (glossy ice!) > Bleeding > Any Buff Shield) ---
         if (!isDead) {
             if (hasElectrified) {
                 const pulse = Math.sin(renderTime * 0.045) * 0.5 + 0.5;
@@ -347,13 +484,14 @@ export const PerkFX = {
                 applyBodyTint(0xff5500, 0.40 + pulse * 0.65);
             } else if (hasFreezing) {
                 const pulse = Math.sin(renderTime * 0.008) * 0.5 + 0.5;
-                applyBodyTint(0x44ccff, 0.42 + pulse * 0.35);
+                applyIceBodyStyle(0.42 + pulse * 0.34, 0.64);
             } else if (hasBleeding) {
                 const pulse = Math.sin(renderTime * 0.012) * 0.5 + 0.5;
                 applyBodyTint(0xaa0014, 0.22 + pulse * 0.32);
-            } else if (hasQuickFinger) {
+            } else if (hasAnyBuff) {
+                // Every active buff shield tints the player model with its shield color (just like Quick Finger!)
                 const pulse = Math.sin(renderTime * 0.018) * 0.5 + 0.5;
-                applyBodyTint(0x38bdf8, 0.16 + pulse * 0.22);
+                applyBodyTint(activeShieldColor, 0.22 + pulse * 0.26);
             } else {
                 clearBodyTint();
             }
@@ -361,7 +499,36 @@ export const PerkFX = {
             clearBodyTint();
         }
 
+        // --- 3D ORBITING YELLOW STARS AT CROWN HEIGHT FOR STUNNED DEBUFF ---
+        if (_stunStarsMesh) {
+            if (!isDead && hasStunned) {
+                _stunStarsMesh.visible = true;
+                const tSec = renderTime * 0.001;
+                const orbitR = 0.36;
+                const crownY = 2.14;
+                _starScale.set(0.62, 0.62, 0.62);
+                for (let k = 0; k < 3; k++) {
+                    const angle = tSec * 4.6 + (k * 2.0943951);
+                    _starPos.set(
+                        Math.cos(angle) * orbitR,
+                        crownY + Math.sin(tSec * 6.5 + k * 2.1) * 0.045,
+                        Math.sin(angle) * orbitR
+                    );
+                    _starEuler.set(0.55, angle + tSec * 3.0, Math.sin(tSec * 5.0 + k) * 0.22);
+                    _starQuat.setFromEuler(_starEuler);
+                    _starMatrix.compose(_starPos, _starQuat, _starScale);
+                    _stunStarsMesh.setMatrixAt(k, _starMatrix);
+                }
+                _stunStarsMesh.instanceMatrix.needsUpdate = true;
+            } else {
+                _stunStarsMesh.visible = false;
+            }
+        }
+
         if (playerPos && scene && particlesList && !isDead) {
+            const rightX = Math.cos(ctx.playerRotY);
+            const rightZ = -Math.sin(ctx.playerRotY);
+
             // --- 1. BURNING (Volumetric flames across whole body + rising smoke + embers + warm orange light + crackle SFX) ---
             if (hasBurning) {
                 if (Math.random() < Math.min(0.95, delta * 38.0)) {
@@ -394,16 +561,16 @@ export const PerkFX = {
                 _nextBurnAudioMs = 0;
             }
 
-            // --- 2. BLEEDING (Arterial outward blood droplets + crimson ground drops + rhythmic heartbeat) ---
+            // --- 2. BLEEDING (Fine realistic 3D blood droplets + crimson ground drops + rhythmic heartbeat) ---
             if (hasBleeding) {
-                if (Math.random() < Math.min(0.85, delta * 22.0)) {
+                if (Math.random() < Math.min(0.85, delta * 24.0)) {
                     const px = playerPos.x + (Math.random() - 0.5) * 0.35;
-                    const py = baseY + 0.85 + Math.random() * 0.75;
+                    const py = baseY + 0.85 + Math.random() * 0.70;
                     const pz = playerPos.z + (Math.random() - 0.5) * 0.35;
-                    const speed = 2.0 + Math.random() * 3.2;
+                    const speed = 1.6 + Math.random() * 2.6;
                     const angle = Math.random() * Math.PI * 2;
-                    _velScratch.set(Math.cos(angle) * speed, 1.4 + Math.random() * 3.0, Math.sin(angle) * speed);
-                    FXSystem.spawnParticle(scene, particlesList, px, py, pz, FXParticleType.BLOOD_SPLATTER, 2, null, _velScratch, undefined, 1.4 + Math.random() * 0.6, 0.9);
+                    _velScratch.set(Math.cos(angle) * speed, 1.2 + Math.random() * 2.4, Math.sin(angle) * speed);
+                    FXSystem.spawnParticle(scene, particlesList, px, py, pz, FXParticleType.BLOOD_SPLATTER, 2, null, _velScratch, undefined, 0.60 + Math.random() * 0.45, 0.78);
                 }
                 if (decalList && Math.random() < Math.min(0.25, delta * 3.8)) {
                     FXSystem.spawnDecal(
@@ -426,24 +593,9 @@ export const PerkFX = {
                 _nextBleedAudioMs = 0;
             }
 
-            // --- 3. FREEZING (Swirling icy frost vapor + shimmering ice crystal shards + cold blue aura + crystalline audio) ---
+            // --- 3. FREEZING (Shared circulating light frost particles + glossy ice body + cold blue light + crystalline audio) ---
             if (hasFreezing) {
-                if (Math.random() < Math.min(0.9, delta * 28.0)) {
-                    const angle = renderTime * 0.005 + Math.random() * Math.PI * 2;
-                    const rad = 0.25 + Math.random() * 0.55;
-                    const px = playerPos.x + Math.cos(angle) * rad;
-                    const py = baseY + 0.25 + Math.random() * 1.55;
-                    const pz = playerPos.z + Math.sin(angle) * rad;
-                    _velScratch.set(-Math.sin(angle) * 0.8, 0.35 + Math.random() * 0.55, Math.cos(angle) * 0.8);
-                    FXSystem.spawnParticle(scene, particlesList, px, py, pz, FXParticleType.SNOW_PUFF, 1, null, _velScratch, 0xbfefff, 0.95 + Math.random() * 0.55, 0.75);
-                }
-                if (Math.random() < Math.min(0.8, delta * 20.0)) {
-                    const px = playerPos.x + (Math.random() - 0.5) * 0.85;
-                    const py = baseY + 0.4 + Math.random() * 1.45;
-                    const pz = playerPos.z + (Math.random() - 0.5) * 0.85;
-                    _velScratch.set((Math.random() - 0.5) * 1.6, 0.6 + Math.random() * 1.4, (Math.random() - 0.5) * 1.6);
-                    FXSystem.spawnParticle(scene, particlesList, px, py, pz, FXParticleType.GLASS, 1, null, _velScratch, 0xaaf4ff, 1.3 + Math.random() * 0.5, 0.55);
-                }
+                emitOrbitingFrostParticles(scene, particlesList, playerPos.x, baseY, playerPos.z, delta, renderTime);
                 if (ctx.allowDynamicLights && Math.random() < Math.min(0.25, delta * 8.0)) {
                     _lightPos.set(playerPos.x, baseY + 1.3, playerPos.z);
                     WeaponFX.spawnDynamicLight(scene, _lightPos, 0x38bdf8, 5.5, 7.5, 0.18, WeaponLightType.ELECTRIC);
@@ -499,34 +651,48 @@ export const PerkFX = {
                 _nextElecAudioMs = 0;
             }
 
-            // --- 5. STUNNED (Orbiting golden dizzy stars / sparks around head) ---
-            if (hasStunned && Math.random() < Math.min(0.85, delta * 26.0)) {
-                const angle = renderTime * 0.011 + Math.random() * 0.8;
-                const px = playerPos.x + Math.cos(angle) * 0.55;
-                const py = baseY + 2.02 + Math.sin(renderTime * 0.014) * 0.08;
-                const pz = playerPos.z + Math.sin(angle) * 0.55;
-                _velScratch.set(-Math.sin(angle) * 1.4, 0.25, Math.cos(angle) * 1.4);
-                FXSystem.spawnParticle(scene, particlesList, px, py, pz, FXParticleType.SPARK, 1, null, _velScratch, 0xffdd22, 1.2, 0.35);
+            // --- 5. STUNNED (3D golden stars handled by _stunStarsMesh above + subtle shimmer sparks at crown) ---
+            if (hasStunned && Math.random() < Math.min(0.45, delta * 10.0)) {
+                const angle = renderTime * 0.011 + Math.random() * Math.PI * 2;
+                const px = playerPos.x + Math.cos(angle) * 0.38;
+                const py = baseY + 2.14 + (Math.random() - 0.5) * 0.08;
+                const pz = playerPos.z + Math.sin(angle) * 0.38;
+                _velScratch.set(-Math.sin(angle) * 0.9, 0.15, Math.cos(angle) * 0.9);
+                FXSystem.spawnParticle(scene, particlesList, px, py, pz, FXParticleType.SPARK, 1, null, _velScratch, 0xffee66, 0.65, 0.26);
             }
 
-            // --- 6. SLOWED (Heavy dark-grey drag wisps curling around feet) ---
-            if (hasSlowed && Math.random() < Math.min(0.65, delta * 15.0)) {
-                const angle = Math.random() * Math.PI * 2;
-                const px = playerPos.x + Math.cos(angle) * 0.48;
-                const pz = playerPos.z + Math.sin(angle) * 0.48;
-                _velScratch.set((Math.random() - 0.5) * 0.4, 0.35 + Math.random() * 0.35, (Math.random() - 0.5) * 0.4);
-                FXSystem.spawnParticle(scene, particlesList, px, baseY + 0.18, pz, FXParticleType.SMOKE, 1, null, _velScratch, 0x556070, 0.9, 0.65);
+            // --- 6. SLOWED (Two separate orbiting particle rings around LEFT & RIGHT ankles — same style as Disoriented!) ---
+            if (hasSlowed && Math.random() < Math.min(0.95, delta * 36.0)) {
+                const ankleSep = 0.20;
+                const ringRad = 0.21;
+                for (let side = -1; side <= 1; side += 2) {
+                    const cx = playerPos.x + rightX * (side * ankleSep);
+                    const cz = playerPos.z + rightZ * (side * ankleSep);
+                    const angle = (renderTime * 0.011 * side) + (side > 0 ? 0 : Math.PI) + Math.random() * 1.4;
+                    const px = cx + Math.cos(angle) * ringRad;
+                    const py = baseY + 0.16 + Math.sin(renderTime * 0.014 + angle) * 0.06;
+                    const pz = cz + Math.sin(angle) * ringRad;
+                    _velScratch.set(-Math.sin(angle) * 1.35 * side, 0.18, Math.cos(angle) * 1.35 * side);
+                    const col = Math.random() > 0.4 ? 0x94a3b8 : 0xcbd5e1;
+                    FXSystem.spawnParticle(scene, particlesList, px, py, pz, FXParticleType.SPARK, 1, null, _velScratch, col, 0.95, 0.36);
+                }
             }
 
-            // --- 7. DISORIENTED (Swirling violet-magenta dizzy vortex around head) ---
-            if (hasDisoriented && Math.random() < Math.min(0.85, delta * 24.0)) {
-                const angle = -renderTime * 0.01 + Math.random() * 1.0;
+            // --- 7. DISORIENTED (Dense multi-orbit violet-magenta particles circling head AND bobbing up & down!) ---
+            if (hasDisoriented && Math.random() < Math.min(0.98, delta * 46.0)) {
                 const rad = 0.52;
-                const px = playerPos.x + Math.cos(angle) * rad;
-                const py = baseY + 1.9 + Math.sin(renderTime * 0.012) * 0.15;
-                const pz = playerPos.z + Math.sin(angle) * rad;
-                _velScratch.set(-Math.sin(angle) * 1.8, 0.45, Math.cos(angle) * 1.8);
-                FXSystem.spawnParticle(scene, particlesList, px, py, pz, FXParticleType.SPARK, 1, null, _velScratch, 0xdd44ff, 1.15, 0.42);
+                for (let k = 0; k < 3; k++) {
+                    const phaseOffset = k * 2.0943951;
+                    const angle = -renderTime * 0.011 + phaseOffset + Math.random() * 0.45;
+                    const bobY = Math.sin(renderTime * 0.015 + phaseOffset * 1.5) * 0.28;
+                    const px = playerPos.x + Math.cos(angle) * rad;
+                    const py = baseY + 1.84 + bobY;
+                    const pz = playerPos.z + Math.sin(angle) * rad;
+                    const velY = Math.cos(renderTime * 0.015 + phaseOffset * 1.5) * 1.25;
+                    _velScratch.set(-Math.sin(angle) * 1.9, velY, Math.cos(angle) * 1.9);
+                    const col = k === 1 ? 0xff66ff : 0xdd44ff;
+                    FXSystem.spawnParticle(scene, particlesList, px, py, pz, FXParticleType.SPARK, 1, null, _velScratch, col, 1.05, 0.40);
+                }
             }
 
             // --- 8. WADING & DROWNING SPLASHES (Water splatters, air bubbles & frantic audio) ---
@@ -559,21 +725,45 @@ export const PerkFX = {
                 _nextDrownCoughMs = 0;
             }
 
-            // --- 9. ENHANCED BUFFS: SWIRLING INSTANCED ENERGY VORTEX & DUST TRAIL ---
-            const hasAnyBuff = hasShield || hasAdrenaline || hasGibMaster || hasQuickFinger;
+            // --- 9. ENHANCED BUFFS: GLOWING LEFT & RIGHT FLANK PARTICLES IN SHIELD COLOR + VORTEX ---
             if (hasAnyBuff) {
-                const vortexColor = hasShield
-                    ? COLORS.YELLOW.num
-                    : (hasGibMaster ? COLORS.PURPLE.num : (hasQuickFinger && !hasAdrenaline ? 0x38bdf8 : COLORS.GREEN.num));
-                const spawnCount = 3;
+                // Symmetrical glowing particles emitted from LEFT & RIGHT flanks in the active shield's exact color!
+                if (Math.random() < Math.min(0.95, delta * 34.0)) {
+                    for (let side = -1; side <= 1; side += 2) {
+                        const flankDist = 0.56 + Math.random() * 0.22;
+                        const px = playerPos.x + rightX * (side * flankDist) + (Math.random() - 0.5) * 0.16;
+                        const py = baseY + 0.20 + Math.random() * 1.45;
+                        const pz = playerPos.z + rightZ * (side * flankDist) + (Math.random() - 0.5) * 0.16;
+                        _velScratch.set(
+                            rightX * (side * (0.65 + Math.random() * 0.85)),
+                            1.15 + Math.random() * 1.45,
+                            rightZ * (side * (0.65 + Math.random() * 0.85))
+                        );
+                        FXSystem.spawnParticle(
+                            scene,
+                            particlesList,
+                            px, py, pz,
+                            FXParticleType.SPARK,
+                            1,
+                            null,
+                            _velScratch,
+                            activeShieldColor,
+                            1.15 + Math.random() * 0.45,
+                            0.55
+                        );
+                    }
+                }
+
+                // Swirling energy wisps in the same shield color
+                const spawnCount = 2;
                 for (let k = 0; k < spawnCount; k++) {
-                    const t = renderTime * 0.008 + (k * Math.PI * 2 / spawnCount);
-                    const radius = 0.75;
+                    const t = renderTime * 0.008 + (k * Math.PI);
+                    const radius = 0.72;
                     const px = playerPos.x + Math.cos(t) * radius;
-                    const py = baseY + 0.3 + (Math.sin(renderTime * 0.004 + k) * 0.5 + 0.5) * 1.7;
+                    const py = baseY + 0.25 + (Math.sin(renderTime * 0.004 + k) * 0.5 + 0.5) * 1.55;
                     const pz = playerPos.z + Math.sin(t) * radius;
 
-                    _velScratch.set(-Math.sin(t) * 3.2, 1.2, Math.cos(t) * 3.2);
+                    _velScratch.set(-Math.sin(t) * 3.0, 1.1, Math.cos(t) * 3.0);
 
                     FXSystem.spawnParticle(
                         scene,
@@ -583,9 +773,9 @@ export const PerkFX = {
                         1,
                         null,
                         _velScratch,
-                        vortexColor,
-                        1.8,
-                        1.2
+                        activeShieldColor,
+                        1.5,
+                        1.0
                     );
                 }
 
@@ -646,28 +836,19 @@ export const PerkFX = {
         _prevGibMaster = hasGibMaster && !isDead;
         _prevQuickFinger = hasQuickFinger && !isDead;
 
-        if (!isDead && (hasShield || hasAdrenaline || hasGibMaster || hasQuickFinger)) {
+        if (!isDead && hasAnyBuff) {
             if (!_shieldMesh.visible) {
                 _shieldMesh.visible = true;
                 _shieldMaterial.opacity = 0; // Fade in
             }
 
-            // Priority Color
-            if (hasShield) {
-                _shieldMaterial.color.setHex(COLORS.YELLOW.num);
-                _shieldMaterial.opacity = THREE.MathUtils.lerp(_shieldMaterial.opacity, 0.42 + Math.sin(renderTime * 0.01) * 0.1, Math.min(1.0, 10 * delta));
-            } else if (hasGibMaster) {
-                _shieldMaterial.color.setHex(COLORS.PURPLE.num);
-                _shieldMaterial.opacity = THREE.MathUtils.lerp(_shieldMaterial.opacity, 0.50 + Math.sin(renderTime * 0.02) * 0.15, Math.min(1.0, 10 * delta));
-            } else if (hasAdrenaline) {
-                _shieldMaterial.color.setHex(COLORS.GREEN.num);
-                _shieldMaterial.opacity = THREE.MathUtils.lerp(_shieldMaterial.opacity, 0.34 + Math.sin(renderTime * 0.008) * 0.08, Math.min(1.0, 10 * delta));
-            } else if (hasQuickFinger) {
-                _shieldMaterial.color.setHex(0x38bdf8);
-                _shieldMaterial.opacity = THREE.MathUtils.lerp(_shieldMaterial.opacity, 0.36 + Math.sin(renderTime * 0.022) * 0.12, Math.min(1.0, 12 * delta));
-            }
+            _shieldMaterial.color.setHex(activeShieldColor);
+            const targetOpacity = hasShield
+                ? 0.56 + Math.sin(renderTime * 0.01) * 0.12
+                : (hasGibMaster ? 0.62 + Math.sin(renderTime * 0.02) * 0.14 : 0.48 + Math.sin(renderTime * 0.014) * 0.10);
+            _shieldMaterial.opacity = THREE.MathUtils.lerp(_shieldMaterial.opacity, targetOpacity, Math.min(1.0, 10 * delta));
 
-            // Subtle scale pulse
+            // Subtle radial scale pulse (keeps height locked flush with player crown!)
             const pulse = 1.0 + Math.sin(renderTime * 0.015) * 0.025;
             _shieldMesh.scale.set(pulse, 1.0, pulse);
         } else {
@@ -683,6 +864,12 @@ export const PerkFX = {
     updateFX: (session: GameSessionLogic, delta: number, _simTime: number, renderTime: number) => {
         const state = session.state;
         if (!state || !_shieldMesh || !_shieldMaterial) return;
+
+        // Preserve glossy frozen ice body & circulating frost particles when dead by freezing
+        if ((state.combat.statusFlags & PlayerStatusFlags.DEAD) !== 0 && state.player.deathState === PlayerDeathState.FREEZED) {
+            PerkFX.applyFrozenDeathFX(session.engine.scene, state.combat.particles, state.player.position || _fallbackPos, delta, renderTime);
+            return;
+        }
 
         _sessionCtx.scene = session.engine.scene;
         _sessionCtx.playerPos = state.player.position || _fallbackPos;

@@ -251,6 +251,44 @@ export const getSharedGlowTexture = (): THREE.CanvasTexture => {
     return _sharedGlowTexture;
 };
 
+let _sharedShieldAlphaTexture: THREE.CanvasTexture | null = null;
+export const getSharedShieldAlphaTexture = (): THREE.CanvasTexture => {
+    if (!_sharedShieldAlphaTexture) {
+        const w = 128;
+        const h = 128;
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d')!;
+
+        // Vertical gradient: crisp glowing base fading smoothly to 0% alpha at the top of the tapered shield
+        const vGrad = ctx.createLinearGradient(0, h, 0, 0);
+        vGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.35)');
+        vGrad.addColorStop(0.14, 'rgba(255, 255, 255, 1.0)');
+        vGrad.addColorStop(0.55, 'rgba(255, 255, 255, 0.72)');
+        vGrad.addColorStop(0.84, 'rgba(255, 255, 255, 0.22)');
+        vGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+        ctx.fillStyle = vGrad;
+        ctx.fillRect(0, 0, w, h);
+
+        // Soft horizontal edge feathering so the arc fades cleanly at left & right edges
+        ctx.globalCompositeOperation = 'destination-in';
+        const hGrad = ctx.createLinearGradient(0, 0, w, 0);
+        hGrad.addColorStop(0.0, 'rgba(0, 0, 0, 0.0)');
+        hGrad.addColorStop(0.16, 'rgba(255, 255, 255, 1.0)');
+        hGrad.addColorStop(0.84, 'rgba(255, 255, 255, 1.0)');
+        hGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+        ctx.fillStyle = hGrad;
+        ctx.fillRect(0, 0, w, h);
+
+        _sharedShieldAlphaTexture = new THREE.CanvasTexture(canvas);
+        _sharedShieldAlphaTexture.generateMipmaps = false;
+        _sharedShieldAlphaTexture.minFilter = THREE.LinearFilter;
+        _sharedShieldAlphaTexture.userData.isSharedAsset = true;
+    }
+    return _sharedShieldAlphaTexture;
+};
+
 export const MATERIALS = {
     // ---- WEATHER PARTICLES (not patched - the CPU handle these) ----
     particle_snow: new THREE.MeshBasicMaterial({
@@ -647,8 +685,9 @@ export const MATERIALS = {
     }),
     perkShield: new THREE.MeshBasicMaterial({
         color: 0xffff00,
+        alphaMap: getSharedShieldAlphaTexture(),
         transparent: true,
-        opacity: 0.4,
+        opacity: 0.55,
         side: THREE.DoubleSide,
         depthWrite: false,
         blending: THREE.AdditiveBlending

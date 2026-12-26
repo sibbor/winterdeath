@@ -9,6 +9,7 @@ import { VoiceSounds } from '../utils/audio/AudioLib';
 import { audioEngine } from '../utils/audio/AudioEngine';
 import { HudSystem } from './HudSystem';
 import { PlayerAnimator } from '../entities/player/PlayerAnimator';
+import { PerkFX } from './PerkFX';
 import { HudStore } from '../store/HudStore';
 import { EnemyManager } from '../entities/enemies/EnemyManager';
 import { FXParticleType, FXDecalType } from '../types/FXTypes';
@@ -121,6 +122,7 @@ export class DeathSystem implements System {
 
         const isExploded = state.player.deathState === PlayerDeathState.GIBBED;
         const isBurning = state.player.deathState === PlayerDeathState.BURNED;
+        const isFrozen = state.player.deathState === PlayerDeathState.FREEZED;
         const isDrowning = state.player.deathState === PlayerDeathState.DROWNED;
         const isElectrocuted = state.player.deathState === PlayerDeathState.ELECTROCUTED;
         const isBiting = state.player.killerSource === DamageID.BITE;
@@ -187,8 +189,8 @@ export class DeathSystem implements System {
                         state.player.hasLastTrailPos = true;
                     }
 
-                    // Strict no-blood rule: neither fire, arc/electric, nor drowning may produce blood trails/puddles
-                    if (!isExploded && !isBurning && !isDrowning && !isElectrocuted && pgPos.distanceToSquared(state.player.lastTrailPos) > 2.25) {
+                    // Strict no-blood rule: neither fire, frost, arc/electric, nor drowning may produce blood trails/puddles
+                    if (!isExploded && !isBurning && !isFrozen && !isDrowning && !isElectrocuted && pgPos.distanceToSquared(state.player.lastTrailPos) > 2.25) {
                         const baseScale = PLAYER.BASE_BODY_MASS;
                         this.fxCallbacks.spawnDecal(pgPos.x, pgPos.z, (0.8 + Math.random() * 0.4) * baseScale, MATERIALS.bloodDecal);
                         state.player.lastTrailPos.copy(pgPos);
@@ -201,7 +203,7 @@ export class DeathSystem implements System {
                 _v2.set(state.player.deathVel.x, 0, state.player.deathVel.z);
                 _v1.copy(pgPos).sub(_v2);
                 playerGroup.lookAt(_v1);
-            } else if (!isExploded && !isBurning && !isDrowning && !isElectrocuted && !state.player.playerBloodSpawned && renderTime - state.player.deathStartTime > 350) {
+            } else if (!isExploded && !isBurning && !isFrozen && !isDrowning && !isElectrocuted && !state.player.playerBloodSpawned && renderTime - state.player.deathStartTime > 350) {
                 state.player.playerBloodSpawned = true;
                 const baseScale = PLAYER.BASE_BODY_MASS;
                 this.fxCallbacks.spawnDecal(pgPos.x, pgPos.z, 2.5 * baseScale, MATERIALS.bloodDecal);
@@ -231,6 +233,11 @@ export class DeathSystem implements System {
 
             // --- 2.5 Specialized Death Visuals (Zero-GC Refactor) ---
             switch (state.player.deathState) {
+                case PlayerDeathState.FREEZED:
+                    // 1:1 SSoT glossy light-blue ice material + circulating frost particles (identical to FREEZING debuff & Model Viewer!)
+                    PerkFX.applyFrozenDeathFX(session.engine.scene, state.combat.particles, pgPos, delta, renderTime);
+                    break;
+
                 case PlayerDeathState.DROWNED:
                     if (this.deathPhaseRef.current === DeathPhase.ANIMATION) {
                         if (renderTime % 500 < 50) {
@@ -298,15 +305,17 @@ export class DeathSystem implements System {
                 );
             }
         } else if (playerMesh) {
-            _deathAnimState.deathStartTime = state.player.deathStartTime;
-            _deathAnimState.renderTime = renderTime || state.renderTime;
-            _deathAnimState.simTime = simTime || state.simTime;
-            (_deathAnimState as any).isBurningDead = isBurning;
-            (_deathAnimState as any).isElectrocuted = isElectrocuted;
-            (_deathAnimState as any).isBiting = isBiting;
-            (_deathAnimState as any).isDrowned = isDrowning;
-            (_deathAnimState as any).nodes = state.player.nodes;
-            PlayerAnimator.update(playerMesh as any, _deathAnimState, renderTime, delta);
+            if (!isFrozen) {
+                _deathAnimState.deathStartTime = state.player.deathStartTime;
+                _deathAnimState.renderTime = renderTime || state.renderTime;
+                _deathAnimState.simTime = simTime || state.simTime;
+                (_deathAnimState as any).isBurningDead = isBurning;
+                (_deathAnimState as any).isElectrocuted = isElectrocuted;
+                (_deathAnimState as any).isBiting = isBiting;
+                (_deathAnimState as any).isDrowned = isDrowning;
+                (_deathAnimState as any).nodes = state.player.nodes;
+                PlayerAnimator.update(playerMesh as any, _deathAnimState, renderTime, delta);
+            }
         }
 
         // --- 4. Family Grief ---
