@@ -1008,7 +1008,13 @@ export const EnemyManager = {
 
         // --- 3. STATE & INTERRUPTION ---
         enemy.stunDuration = stunDuration;
-        enemy.slowDuration = Math.max(3.5, stunDuration + 1.5);
+        if (damageSource === DamageID.DODGE || damageSource === DamageID.RUSH) {
+            // Dodge/Rush slow debuff (50% speed for 5s + orbiting stars) triggers once the enemy gets back up!
+            enemy.slowDuration = 0;
+            enemy.statusFlags &= ~EnemyFlags.SLOWED;
+        } else {
+            enemy.slowDuration = Math.max(3.5, stunDuration + 1.5);
+        }
 
         // Interrupt attacks
         if (enemy.state === AIState.ATTACK_CHARGE || enemy.state === AIState.ATTACKING) {
@@ -1091,11 +1097,12 @@ export const EnemyManager = {
                 }
 
                 // --- PHYSICS (Using Unified Pipeline) ---
-                // RUSH lift is higher than DODGE lift
-                const liftRatio = isDodge ? 0.05 : (isRush ? 1.6 : 0.45);
-                const spinScale = isRush ? 2.5 : 0.8;
+                // Dodge pops enemies cleanly upward; Rush launches them high!
+                const liftRatio = isDodge ? 0.55 : (isRush ? 1.6 : 0.45);
+                const spinScale = isRush ? 2.5 : 1.1;
                 const force = maxForce * falloff;
-                const stunDur = (isRush ? 2.0 : 1.2) * falloff;
+                // Dodge/Rush knockdown lasts 2–3s on the ground after landing
+                const stunDur = (isRush || isDodge) ? (2.0 + Math.random() * 1.0) : Math.max(0.8, 1.2 * falloff);
 
                 // Add slight horizontal "Spread" variance
                 _v1.x += (Math.random() - 0.7) * (force * 0.2);

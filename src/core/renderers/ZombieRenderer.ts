@@ -17,6 +17,38 @@ const ZOMBIE_TINT_PALETTE = [
     0xd2ccc8,
 ];
 
+// Crisp 5-pointed golden-yellow 3D star geometry for SLOWED / dizzy head-orbit debuff (Zero-GC shared)
+function createSlowStarGeometry(): THREE.BufferGeometry {
+    const outerR = 0.12;
+    const innerR = 0.052;
+    const depth = 0.028;
+    const pts = 5;
+    const positions: number[] = [];
+
+    const ringX: number[] = [];
+    const ringY: number[] = [];
+    for (let i = 0; i < pts * 2; i++) {
+        const r = (i & 1) === 0 ? outerR : innerR;
+        const a = (i / (pts * 2)) * Math.PI * 2 - Math.PI * 0.5;
+        ringX.push(Math.cos(a) * r);
+        ringY.push(Math.sin(a) * r);
+    }
+
+    const total = pts * 2;
+    for (let i = 0; i < total; i++) {
+        const next = (i + 1) % total;
+        // Front face triangle
+        positions.push(0, 0, depth, ringX[i], ringY[i], 0, ringX[next], ringY[next], 0);
+        // Back face triangle
+        positions.push(0, 0, -depth, ringX[next], ringY[next], 0, ringX[i], ringY[i], 0);
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.computeVertexNormals();
+    return geo;
+}
+
 export class ZombieRenderer {
     private meshes: Record<string, THREE.InstancedMesh> = {};
     private _animAttrs: Record<string, THREE.InstancedBufferAttribute> = {};
@@ -26,6 +58,15 @@ export class ZombieRenderer {
     private _animExtraAttrList: THREE.InstancedBufferAttribute[] = [];
     private scene: THREE.Scene;
     private maxInstances: number;
+
+    // Single InstancedMesh for orbiting yellow stars around SLOWED enemies' heads (Zero-GC, 1 draw call!)
+    private _slowStarsMesh: THREE.InstancedMesh;
+    private _maxStarInstances: number;
+    private _starMatrix = new THREE.Matrix4();
+    private _starPos = new THREE.Vector3();
+    private _starQuat = new THREE.Quaternion();
+    private _starEuler = new THREE.Euler();
+    private _starScale = new THREE.Vector3();
 
     // --- PERFORMANCE SCRATCHPADS ---
     private _tempColor = new THREE.Color();
@@ -45,6 +86,16 @@ export class ZombieRenderer {
         this.createInstances(`${EnemyType.RUNNER}_female`, EnemyType.RUNNER, 'female', ZombieRenderer.createZombieMaterial(1, 0));
         this.createInstances(`${EnemyType.TANK}_male`, EnemyType.TANK, 'male', ZombieRenderer.createZombieMaterial(2, 1));
         this.createInstances(`${EnemyType.BLOATER}_male`, EnemyType.BLOATER, 'male', ZombieRenderer.createZombieMaterial(3, 3));
+
+        // Orbiting yellow dizzy stars for SLOWED debuff (3 stars per enemy, unlit golden-yellow so visible at night!)
+        this._maxStarInstances = Math.min(600, maxInstances * 3);
+        const starGeo = createSlowStarGeometry();
+        const starMat = new THREE.MeshBasicMaterial({ color: 0xffdd22, side: THREE.DoubleSide });
+        this._slowStarsMesh = new THREE.InstancedMesh(starGeo, starMat, this._maxStarInstances);
+        this._slowStarsMesh.frustumCulled = false;
+        this._slowStarsMesh.count = 0;
+        this._slowStarsMesh.boundingSphere = this._sharedBoundingSphere;
+        this.scene.add(this._slowStarsMesh);
 
         this._updateMeshList();
     }
@@ -380,6 +431,9 @@ export class ZombieRenderer {
             const m = this._meshList[i];
             if (m.parent !== scene) scene.add(m);
         }
+        if (this._slowStarsMesh && this._slowStarsMesh.parent !== scene) {
+            scene.add(this._slowStarsMesh);
+        }
     }
 
     private createInstances(meshKey: string, type: EnemyType, gender: ZombieGender, material: THREE.Material) {
@@ -425,6 +479,7 @@ export class ZombieRenderer {
     public sync(enemies: Enemy[], time: number) {
         // Update GPU shambling time uniform (Zero-GC)
         const sec = time * 0.001;
+        this._slowStarsMesh.count = 0;
         for (let i = 0; i < this._meshList.length; i++) {
             const m = this._meshList[i];
             m.count = 0;
@@ -464,6 +519,32 @@ export class ZombieRenderer {
 
             // Only render enemies in render-ready states (migration to CorpseRenderer handles death)
             if (e.deathState === EnemyDeathState.DEAD) continue;
+
+            // --- ORBITING YELLOW STARS AROUND HEAD FOR SLOWED DEBUFF (Zombies & Bosses, Zero-GC) ---
+            if (
+                e.deathState === EnemyDeathState.ALIVE &&
+                (e.statusFlags & EnemyFlags.SLOWED) !== 0 &&
+                this._slowStarsMesh.count + 3 <= this._maxStarInstances
+            ) {
+                const s = e.originalScale || 1.0;
+                const headY = e.mesh.position.y + (e.type === EnemyType.BOSS ? 2.15 : 1.62) * s;
+                const orbitR = 0.44 * s;
+                const starScale = 0.85 * Math.max(0.8, Math.min(1.8, s));
+                this._starScale.set(starScale, starScale, starScale);
+
+                for (let k = 0; k < 3; k++) {
+                    const angle = sec * 4.4 + (k * 2.0943951) + e.poolId * 0.7;
+                    this._starPos.set(
+                        e.mesh.position.x + Math.cos(angle) * orbitR,
+                        headY + Math.sin(sec * 6.5 + k * 2.1) * 0.06 * s,
+                        e.mesh.position.z + Math.sin(angle) * orbitR
+                    );
+                    this._starEuler.set(0.55, angle + sec * 3.0, Math.sin(sec * 5.0 + k) * 0.25);
+                    this._starQuat.setFromEuler(this._starEuler);
+                    this._starMatrix.compose(this._starPos, this._starQuat, this._starScale);
+                    this._slowStarsMesh.setMatrixAt(this._slowStarsMesh.count++, this._starMatrix);
+                }
+            }
 
             const idHash = e.id ? e.id.charCodeAt(e.id.length - 1) : i;
             const isFemale = (idHash & 1) === 1;
@@ -624,6 +705,9 @@ export class ZombieRenderer {
                 if (extraAttr) extraAttr.needsUpdate = true;
             }
         }
+        if (this._slowStarsMesh) {
+            this._slowStarsMesh.instanceMatrix.needsUpdate = true;
+        }
     }
 
     public destroy() {
@@ -633,6 +717,12 @@ export class ZombieRenderer {
             m.geometry.dispose();
             m.dispose();
             if (m.material instanceof THREE.Material) m.material.dispose();
+        }
+        if (this._slowStarsMesh) {
+            this.scene.remove(this._slowStarsMesh);
+            this._slowStarsMesh.geometry.dispose();
+            this._slowStarsMesh.dispose();
+            if (this._slowStarsMesh.material instanceof THREE.Material) this._slowStarsMesh.material.dispose();
         }
         this.meshes = {};
         this._animAttrs = {};

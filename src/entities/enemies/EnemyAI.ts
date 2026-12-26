@@ -356,6 +356,20 @@ export const EnemyAI = {
                     }
                 }
 
+                // Dodge / Rush knockup landing: lie flat on the ground for 2–3 seconds before getting back up!
+                if (
+                    enemy.deathState === EnemyDeathState.ALIVE &&
+                    (enemy.lastKnockback === DamageID.DODGE || enemy.lastKnockback === DamageID.RUSH)
+                ) {
+                    enemy.stunDuration = 2.0 + Math.random() * 1.0;
+                    enemy.statusFlags |= (EnemyFlags.STUNNED | EnemyFlags.RAGDOLLING);
+                    enemy.spinVel.set(0, 0, 0);
+                    enemy.mesh.position.y = floorY + 0.18 * enemy.originalScale;
+                    enemy.mesh.rotation.x = -Math.PI * 0.5;
+                    enemy.mesh.rotation.z = 0;
+                    enemy.mesh.quaternion.setFromEuler(enemy.mesh.rotation);
+                }
+
                 enemy.knockbackVel.set(0, 0, 0);
             }
         } else {
@@ -450,7 +464,16 @@ export const EnemyAI = {
         }
 
         // --- 6.5 STATUS TIMERS & COOLDOWNS ---
-        if (enemy.slowDuration > 0) enemy.slowDuration -= delta;
+        if (enemy.slowDuration > 0) {
+            enemy.slowDuration -= delta;
+            enemy.statusFlags |= EnemyFlags.SLOWED;
+            if (enemy.slowDuration <= 0) {
+                enemy.slowDuration = 0;
+                enemy.statusFlags &= ~EnemyFlags.SLOWED;
+            }
+        } else {
+            enemy.statusFlags &= ~EnemyFlags.SLOWED;
+        }
         if (enemy.blindDuration > 0) enemy.blindDuration -= delta;
         if (enemy.burnDuration > 0) {
             enemy.burnDuration -= delta;
@@ -509,25 +532,37 @@ export const EnemyAI = {
                     }
                 }
             }
-            enemy.stunDuration -= delta;
+
+            const isAirborne = (enemy.statusFlags & EnemyFlags.AIRBORNE) !== 0;
+            // Only count down ground-knockdown timer after landing (so full 2–3s is spent lying on the ground!)
+            if (!isAirborne) {
+                enemy.stunDuration -= delta;
+            }
 
             if ((enemy.statusFlags & EnemyFlags.RAGDOLLING)) {
-                const sVel = enemy.spinVel;
-                enemy.mesh.rotation.x += sVel.x * delta;
-                enemy.mesh.rotation.y += sVel.y * delta;
-                enemy.mesh.rotation.z += sVel.z * delta;
-                enemy.mesh.quaternion.setFromEuler(enemy.mesh.rotation);
+                if (isAirborne) {
+                    const sVel = enemy.spinVel;
+                    enemy.mesh.rotation.x += sVel.x * delta;
+                    enemy.mesh.rotation.y += sVel.y * delta;
+                    enemy.mesh.rotation.z += sVel.z * delta;
+                    enemy.mesh.quaternion.setFromEuler(enemy.mesh.rotation);
+                } else {
+                    const floorY = ground.getGroundHeight(enemy.mesh.position.x, enemy.mesh.position.z, session);
+                    const sVel = enemy.spinVel;
+                    sVel.multiplyScalar(Math.max(0, 1 - 10.0 * delta));
 
-                if (enemy.mesh.position.y <= 0.1) {
-                    sVel.x *= Math.max(0, 1 - 6.0 * delta);
-                    sVel.y *= Math.max(0, 1 - 6.0 * delta);
-                    sVel.z *= Math.max(0, 1 - 6.0 * delta);
-                }
-
-                if (enemy.stunDuration < 0.6) {
-                    const recoveryProgress = 1.0 - (enemy.stunDuration / 0.6);
-                    enemy.mesh.rotation.x = THREE.MathUtils.lerp(enemy.mesh.rotation.x, 0, recoveryProgress);
-                    enemy.mesh.rotation.z = THREE.MathUtils.lerp(enemy.mesh.rotation.z, 0, recoveryProgress);
+                    if (enemy.stunDuration > 0.55) {
+                        // Lie flat on the ground for the full knockdown duration
+                        enemy.mesh.rotation.x = THREE.MathUtils.lerp(enemy.mesh.rotation.x, -Math.PI * 0.5, Math.min(1.0, 12 * delta));
+                        enemy.mesh.rotation.z = THREE.MathUtils.lerp(enemy.mesh.rotation.z, 0, Math.min(1.0, 12 * delta));
+                        enemy.mesh.position.y = THREE.MathUtils.lerp(enemy.mesh.position.y, floorY + 0.18 * enemy.originalScale, Math.min(1.0, 12 * delta));
+                    } else {
+                        // Smoothly stand back up during final 0.55s
+                        const recoveryProgress = 1.0 - Math.max(0, enemy.stunDuration) / 0.55;
+                        enemy.mesh.rotation.x = THREE.MathUtils.lerp(-Math.PI * 0.5, 0, recoveryProgress);
+                        enemy.mesh.rotation.z = THREE.MathUtils.lerp(enemy.mesh.rotation.z, 0, recoveryProgress);
+                        enemy.mesh.position.y = THREE.MathUtils.lerp(floorY + 0.18 * enemy.originalScale, floorY, recoveryProgress);
+                    }
                     enemy.mesh.quaternion.setFromEuler(enemy.mesh.rotation);
                 }
             } else {
@@ -546,6 +581,13 @@ export const EnemyAI = {
                 enemy.mesh.rotation.x = 0;
                 enemy.mesh.rotation.z = 0;
                 enemy.mesh.quaternion.setFromEuler(enemy.mesh.rotation);
+
+                // After getting back up from Dodge/Rush knockup -> 50% speed SLOWED debuff for 5s + orbiting yellow stars!
+                if (enemy.lastKnockback === DamageID.DODGE || enemy.lastKnockback === DamageID.RUSH) {
+                    enemy.slowDuration = 5.0;
+                    enemy.statusFlags |= EnemyFlags.SLOWED;
+                    enemy.lastKnockback = DamageID.NONE;
+                }
             }
             return;
         } else {

@@ -248,11 +248,11 @@ export class ProjectileSystem implements System {
                 this.triggerExplosion(i, false);
             }
 
-            // 2. Environment Collision (O(1) Obstacle Check)
+            // 2. Environment Collision (O(1) Obstacle Check along traveled segment [prevPos -> currentPos])
             const streamer = session.systems.worldStreamer;
             if (!despawn && streamer) {
-                _v1.set(pool.posX[i], pool.posY[i], pool.posZ[i]);
-                _v2.set(pool.velX[i], pool.velY[i], pool.velZ[i]).multiplyScalar(delta);
+                _v2.set(pool.velX[i] * delta, pool.velY[i] * delta, pool.velZ[i] * delta);
+                _v1.set(pool.posX[i] - _v2.x, pool.posY[i] - _v2.y, pool.posZ[i] - _v2.z);
 
                 const poolIdx = streamer.getObstaclePool().nextIndex();
                 streamer.getNearbyObstacles(pool.posX[i], pool.posZ[i], 2.0, poolIdx);
@@ -370,7 +370,7 @@ export class ProjectileSystem implements System {
 
                     for (let n = 0; n < nearCount; n++) {
                         const enemy = nearby[n];
-                        if (!enemy || EnemyPoolState.hp[enemy.poolId] <= 0) continue;
+                        if (!enemy || enemy.deathState !== EnemyDeathState.ALIVE || enemy.hp <= 0) continue;
 
                         const enemyIdx = enemy.poolId | 0;
                         if (state.handleEnemyHit) {
@@ -379,6 +379,7 @@ export class ProjectileSystem implements System {
                             const ex = enemy.mesh.position.x;
                             const ez = enemy.mesh.position.z;
 
+                            // Pure 2D top-down XZ segment-to-circle hit detection (ignores Y height completely!)
                             const vLenSq = vx * vx + vz * vz;
                             const dot = (ex - px) * vx + (ez - pz) * vz;
                             const tProj = vLenSq > 0.0001 ? Math.max(0, Math.min(1, dot / vLenSq)) : 0;
@@ -390,7 +391,8 @@ export class ProjectileSystem implements System {
                             const dz = closestZ - ez;
                             const distSq = dx * dx + dz * dz;
 
-                            const hitRad = enemy.hitRadius || 0.8;
+                            // Responsive top-down 2D hit radius so shots aimed toward an enemy reliably connect
+                            const hitRad = Math.max(0.95, (enemy.hitRadius || 0.8) + 0.35);
                             if (distSq <= hitRad * hitRad) {
                                 const wepStats = WEAPONS[pool.weaponId[i]];
 
@@ -699,9 +701,14 @@ export class ProjectileSystem implements System {
 
     static launchBullet(origin: THREE.Vector3, dir: THREE.Vector3, weaponId: WeaponID, damage?: number, life: number = 1.5) {
         const speed = (WEAPONS as any)[weaponId]?.bulletSpeed || 70;
-        const vx = dir.x * speed; const vy = dir.y * speed; const vz = dir.z * speed;
+        // Strict 2D horizontal XZ flight for top-down bullets (vy = 0)
+        const lenXZ = Math.hypot(dir.x, dir.z);
+        const nx = lenXZ > 0.0001 ? dir.x / lenXZ : 0;
+        const nz = lenXZ > 0.0001 ? dir.z / lenXZ : 1;
+        const vx = nx * speed;
+        const vz = nz * speed;
 
-        this.spawnProjectile(origin.x, origin.y, origin.z, vx, vy, vz, life, damage || 10, weaponId, true, false, 0);
+        this.spawnProjectile(origin.x, origin.y, origin.z, vx, 0, vz, life, damage || 10, weaponId, true, false, 0);
     }
 
     static launchThrowable(origin: THREE.Vector3, target: THREE.Vector3, weaponId: WeaponID, time: number, damage: number) {

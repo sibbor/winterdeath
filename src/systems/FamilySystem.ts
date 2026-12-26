@@ -246,14 +246,17 @@ export class FamilySystem implements System {
                     const moveDist = Math.min(step, dist);
 
                     fm.position.addScaledVector(_v3, moveDist);
-                    fm.lookAt(this.playerGroup.position);
+                    // Face movement direction horizontally (pure Y yaw — never tilt on elevation)
+                    const targetYaw = Math.atan2(_v3.x, _v3.z);
+                    let diff = targetYaw - fm.rotation.y;
+                    while (diff > Math.PI) diff -= Math.PI * 2;
+                    while (diff < -Math.PI) diff += Math.PI * 2;
+                    fm.rotation.set(0, fm.rotation.y + diff * Math.min(1.0, 12.0 * delta), 0);
 
                     familyMember.lastMoveTime = simTime;
                     fmIsRushing = state.player.isRushing || state.player.isDodging || dist > 3.0;
                 }
-            }
-
-            if (!isCinematicActive && !inVehicle && !isDead && familyMember.spawnPos && !fm.userData.overrideFollowing) {
+            } else if (!familyMember.following && !isCinematicActive && !inVehicle && !isDead && familyMember.spawnPos && !fm.userData.overrideFollowing) {
                 const distSq = fm.position.distanceToSquared(familyMember.spawnPos);
                 if (distSq > 1.0) {
                     fmIsMoving = true;
@@ -264,7 +267,7 @@ export class FamilySystem implements System {
                     const moveDist = Math.min(step, dist);
 
                     fm.position.addScaledVector(_v3, moveDist);
-                    fm.lookAt(familyMember.spawnPos);
+                    fm.rotation.set(0, Math.atan2(_v3.x, _v3.z), 0);
                     familyMember.lastMoveTime = simTime;
                 }
             }

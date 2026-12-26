@@ -377,6 +377,7 @@ export const WeaponHandler = {
 
                         CareerStatsSystem.recordShot(session, wepId);
 
+                        // Visual muzzle flash at barrel tip
                         const tip = state.player.nodes.barrelTip;
                         if (tip) {
                             tip.getWorldPosition(_v2);
@@ -393,27 +394,44 @@ export const WeaponHandler = {
                         }
 
                         const pellets = weapon.id === WeaponID.SHOTGUN ? 8 : 1;
-                        const spread = weapon.id === WeaponID.SHOTGUN ? 0.15 : 0;
+                        const spread = weapon.id === WeaponID.SHOTGUN ? 0.16 : 0;
                         const totalDamage = WeaponHandler.getScaledDamage(wepId, state.gameState.weaponLevels[wepId]);
                         const damagePerPellet = totalDamage / pellets;
 
+                        // Pure 2D XZ aim direction & centered bullet origin (zero right-hand parallax & never skips point-blank enemies!)
+                        _v4.set(0, 0, 1).applyQuaternion(playerGroup.quaternion);
+                        _v4.y = 0;
+                        if (_v4.lengthSq() > 0.0001) _v4.normalize();
+                        else _v4.set(0, 0, 1);
+
+                        _v1.set(
+                            playerGroup.position.x + _v4.x * 0.25,
+                            playerGroup.position.y + 1.25,
+                            playerGroup.position.z + _v4.z * 0.25
+                        );
+
                         for (let i = 0; i < pellets; i++) {
-                            _v3.set(0, 0, 1).applyQuaternion(playerGroup.quaternion);
+                            _v3.copy(_v4);
 
                             if (spread > 0) {
-                                _v3.x += (Math.random() - 0.5) * spread;
-                                _v3.y += (Math.random() - 0.5) * spread;
-                                _v3.z += (Math.random() - 0.5) * spread;
+                                // Pure 2D horizontal XZ fan spread (no 3D Y tilt into sky/ground)
+                                const angleOffset = (Math.random() - 0.5) * spread * 2.0;
+                                const ca = Math.cos(angleOffset);
+                                const sa = Math.sin(angleOffset);
+                                const nx = _v3.x * ca - _v3.z * sa;
+                                const nz = _v3.x * sa + _v3.z * ca;
+                                _v3.set(nx, 0, nz);
                             }
+                            _v3.y = 0;
                             _v3.normalize();
 
                             const rangeMult = state.player.statsBuffer[StatID.MULTIPLIER_RANGE] || 1.0;
                             const bulletLife = ((weapon.range || 15) / (weapon.bulletSpeed || 70)) * rangeMult;
 
-                            ProjectileSystem.launchBullet(_v2, _v3, weapon.id, damagePerPellet, bulletLife);
+                            ProjectileSystem.launchBullet(_v1, _v3, weapon.id, damagePerPellet, bulletLife);
                         }
 
-                        WeaponFX.createMuzzleEffect(scene, wepId, _v2, _v3);
+                        WeaponFX.createMuzzleEffect(scene, wepId, _v2, _v4);
                     } else if (input.actions[InputAction.FIRE] && (state.combat.weaponAmmo[wepId] || 0) <= 0 && simTime > state.combat.lastShotTime + (weapon.fireRate || 0)) {
                         state.combat.lastShotTime = simTime;
                         if (state.sectorState?.noReload) {
