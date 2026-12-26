@@ -55,6 +55,7 @@ export const EnemySpawner = {
         // Visual Transformation Data
         e.originalScale = typeData.scale || 1.0;
         e.widthScale = typeData.widthScale || 1.0;
+        e.baseY = e.originalScale;
         e.bodyMass = ENEMY_BODY_MASS[typeKey];
         e.bodyWeight = ENEMY_BODY_WEIGHT[typeKey];
         // Normalize hitbox to prevent extremely thin hitboxes on high-widthScale variants
@@ -130,8 +131,9 @@ export const EnemySpawner = {
             }
         }
 
+        const spawnScale = typeData.scale || 1.0;
         const g = ModelFactory.createZombie(typeKey, typeData);
-        g.position.set(x, 0, z);
+        g.position.set(x, spawnScale, z);
         g.visible = true;
 
         const ashPile = g.getObjectByName('AshPile');
@@ -208,7 +210,7 @@ export const EnemySpawner = {
             swingVelZ: 0,
             animRotX: 0,
             animRotZ: 0,
-            baseY: 0,
+            baseY: spawnScale,
             originalColor: typeData.color.num,
             lastAIState: AIState.IDLE,
             lastGrappleDmg: 0,
@@ -276,7 +278,7 @@ export const EnemySpawner = {
         const baseScale = scale * widthMod;
 
         boss.scale.set(scale * widthMod, scale, scale * widthMod);
-        boss.position.set(pos.x, 0, pos.z);
+        boss.position.set(pos.x, scale, pos.z);
         scene.add(boss);
 
         const currentPoolId = _nextPoolId++;

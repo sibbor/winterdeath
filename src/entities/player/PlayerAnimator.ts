@@ -272,7 +272,8 @@ function updateArticulatedLimbs(
 
         // Compute twin-stick lower-body heading relative to upper-body aim
         const fwd = animState.moveForward ?? (animState.isBacking ? -1 : 1);
-        const right = animState.moveRight ?? (animState.isStrafing ? (animState.strafeDirection || 1) : 0);
+        // Negate strafe direction so left/right strafe animations push off in the actual travel direction (no moonwalking!)
+        const right = -(animState.moveRight ?? (animState.isStrafing ? (animState.strafeDirection || 1) : 0));
         const hasDir = (fwd * fwd + right * right) > 0.01;
         let dirSign = animState.isBacking ? -1 : 1;
 
@@ -290,7 +291,7 @@ function updateArticulatedLimbs(
             // Clamp hip yaw so torso counter-twist stays anatomically natural (±0.85 rad ≈ ±49°)
             hipYawTarget = Math.max(-0.85, Math.min(0.85, moveAngle * 0.78));
         } else if (animState.isStrafing) {
-            hipYawTarget = -(animState.strafeDirection || 1) * 0.45;
+            hipYawTarget = (animState.strafeDirection || 1) * 0.45;
         }
 
         // Biomechanical gait amplitudes (tuned for clear top-down & close-up readability)
@@ -321,7 +322,7 @@ function updateArticulatedLimbs(
 
         // Spine counter-twist, athletic forward lean & genuine lateral side-step when strafing left/right
         if (animState.isStrafing) {
-            const sDir = animState.strafeDirection || 1;
+            const sDir = -(animState.strafeDirection || 1);
             const latStep = stride * 0.34;
             lHipZ = 0.12 + latStep * sDir;
             rHipZ = -0.12 + latStep * sDir;

@@ -582,9 +582,9 @@ export const Sector3: SectorDef = {
             timeScale: 0.05,
             atmosphereColor: 0x071b0c,
             celestial: {
-                radius: 20,
+                radius: 24,
                 color: 0xffffff,
-                position: { x: 50, y: 35, z: 50 }
+                position: { x: 160, y: 220, z: -260 }
             },
             light: {
                 visible: true,

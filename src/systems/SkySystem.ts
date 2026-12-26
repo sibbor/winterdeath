@@ -34,6 +34,7 @@ export class SkySystem implements System {
     public persistent = true;
 
     // --- ENGINE STATE ---
+    private _initialized: boolean = false;
     public currentTime: number = 0;
     public timeScale: number = 0;
     private activeConfig: SkyConfig | null = null;
@@ -135,6 +136,8 @@ export class SkySystem implements System {
     }
 
     public init(): void {
+        if (this._initialized) return;
+        this._initialized = true;
         const cache = SkySystem.STATIC_SKY_CACHE;
 
         // 1. STAR SYSTEM (Seeded static buffers allocated exactly once globally)
@@ -804,7 +807,11 @@ export class SkySystem implements System {
                 this.skyLight.color.lerp(k1.lightColorObj, 0.6);
             }
             this.skyLight.intensity = rawLitIntensity * horizonFade;
+            // Keep DirectionalLight along exact celestial direction at 260m (always safely inside shadow frustum near=10..far=700!)
             this.skyLight.position.copy(dominantGroup.position);
+            if (this.skyLight.position.lengthSq() > 0.001) {
+                this.skyLight.position.normalize().multiplyScalar(260);
+            }
         }
 
         // 6. STAR FIELD TELEMETRY

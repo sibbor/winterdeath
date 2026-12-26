@@ -264,7 +264,7 @@ export class GameSessionLogic {
         for (const key in sys) {
             if (Object.prototype.hasOwnProperty.call(sys, key)) {
                 const s = (sys as any)[key];
-                if (s && typeof s.init === 'function') {
+                if (s && !s.persistent && typeof s.init === 'function') {
                     s.init(this);
                 }
             }

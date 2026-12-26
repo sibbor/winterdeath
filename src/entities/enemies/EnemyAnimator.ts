@@ -277,7 +277,7 @@ export const EnemyAnimator = {
         const targetPos = e.targetPos || _v2.set(mesh.position.x, mesh.position.y, mesh.position.z);
 
         // Initialize state struct for this frame
-        _animState.baseY = e.baseY || 0;
+        _animState.baseY = e.baseY || (e.originalScale || 1.0);
         _animState.baseScale = e.originalScale || 1.0;
         _animState.widthScale = e.widthScale || 1.0;
         _animState.renderTime = renderTime;

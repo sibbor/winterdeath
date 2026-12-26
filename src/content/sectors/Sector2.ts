@@ -506,9 +506,9 @@ export const Sector2: SectorDef = {
                 intensity: 0.6
             },
             celestial: {
-                radius: 10,
+                radius: 22,
                 color: 0xffffff,
-                position: { x: 50, y: 35, z: 50 }
+                position: { x: 160, y: 220, z: -260 }
             },
             light: {
                 visible: true,

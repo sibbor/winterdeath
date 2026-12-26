@@ -307,9 +307,11 @@ export const EnemyAI = {
             // 4. Floor Collision & Landing Logic
             const isRagdolling = (enemy.statusFlags & EnemyFlags.RAGDOLLING) !== 0 || enemy.deathState !== EnemyDeathState.ALIVE;
             const floorY = ground.getGroundHeight(enemy.mesh.position.x, enemy.mesh.position.z, session);
-            if (enemy.mesh.position.y <= floorY) {
-                const peakY = enemy.fallStartY || floorY;
-                enemy.mesh.position.y = floorY;
+            const standingFloorY = floorY + (enemy.originalScale || 1.0);
+            if (enemy.mesh.position.y <= standingFloorY) {
+                const peakY = enemy.fallStartY || standingFloorY;
+                enemy.mesh.position.y = standingFloorY;
+                enemy.baseY = standingFloorY;
                 enemy.statusFlags &= ~EnemyFlags.AIRBORNE;
                 enemy.fallStartY = 0;
 
@@ -427,7 +429,8 @@ export const EnemyAI = {
                 enemy.statusFlags &= ~(EnemyFlags.IN_WATER | EnemyFlags.WADING | EnemyFlags.DROWNING);
                 enemy.swimDistance = 0;
                 enemy.statusFlags &= ~EnemyFlags.DROWNING;
-                const groundY = ground.getGroundHeight(enemy.mesh.position.x, enemy.mesh.position.z, session);
+                const groundY = ground.getGroundHeight(enemy.mesh.position.x, enemy.mesh.position.z, session) + (enemy.originalScale || 1.0);
+                enemy.baseY = groundY;
                 if (enemy.mesh.position.y < groundY) {
                     enemy.mesh.position.y = THREE.MathUtils.lerp(enemy.mesh.position.y, groundY, 8 * delta);
                     if (enemy.mesh.position.y > groundY - 0.01) enemy.mesh.position.y = groundY;
@@ -1128,7 +1131,9 @@ function moveEntity(e: Enemy, target: THREE.Vector3, delta: number, speed: numbe
     const hijackY = e.state === AIState.ATTACK_CHARGE || e.state === AIState.ATTACKING;
     if ((e.statusFlags & EnemyFlags.AIRBORNE) === 0 && !hijackY) {
         const groundHeight = ground.getGroundHeight(_mv3.x, _mv3.z, session);
-        _mv3.y = groundHeight + bounceOffset;
+        const standingY = groundHeight + (e.originalScale || 1.0);
+        e.baseY = standingY;
+        _mv3.y = standingY + bounceOffset;
     }
 
     e.mesh.position.copy(_mv3);
