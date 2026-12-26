@@ -42,6 +42,7 @@ import { checkIsMobileDevice } from './utils/device';
 import { AssetPreloader } from './systems/AssetPreloader';
 import { WinterEngine, GameSettings } from './core/engine/WinterEngine';
 import { HudStore } from './store/HudStore';
+import { LoadingProgressStore } from './store/LoadingProgressStore';
 import { useHudStore } from './hooks/useHudStore';
 import { SectorSystem } from './systems/SectorSystem';
 import { OverlayType, DiscoveryType } from './components/ui/hud/game/HudTypes';
@@ -319,6 +320,7 @@ const App: React.FC = () => {
     // --- LOADING & WARMUP LOGIC ---
     const tryDismissLoading = useCallback(() => {
         if (!transitionTaskRef.current && sceneReadyRef.current) {
+            LoadingProgressStore.set(100);
             setIsLoadingCamp(false);
             setIsLoadingSector(false);
 
@@ -348,6 +350,7 @@ const App: React.FC = () => {
         task: () => Promise<void> | void,
         targetSector?: number
     ) => {
+        LoadingProgressStore.reset();
         transitionTaskRef.current = true;
         sceneReadyRef.current = false;
 
@@ -802,9 +805,9 @@ const App: React.FC = () => {
         }, nextSector);
     }, [triggerLoadingTransition, aggregatePendingStats]);
 
-    const handleStartSector = useCallback(async () => {
+    const handleStartSector = useCallback(async (forcedSectorIndex?: number) => {
         const { gameState: currentGameState } = latestStateRef.current;
-        const sectorIndex = currentGameState.currentSector;
+        const sectorIndex = forcedSectorIndex !== undefined ? forcedSectorIndex : currentGameState.currentSector;
 
         const yieldToMain = createBudgetedYield(latestStateRef.current.isMobileDevice);
 
@@ -818,7 +821,8 @@ const App: React.FC = () => {
             setGameState(prev => ({
                 ...prev,
                 screen: GameScreen.SECTOR,
-                sectorState: prev.currentSector === SectorID.PLAYGROUND
+                currentSector: sectorIndex,
+                sectorState: sectorIndex === SectorID.PLAYGROUND
                     ? prev.sectorState : undefined
             }));
             HudStore.update({ ...HudStore.getState(), hudVisible: false });

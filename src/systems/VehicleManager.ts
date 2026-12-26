@@ -164,8 +164,10 @@ export const VehicleManager = {
 
         vehicle.userData.isInteractable = false;
 
-        const headlight = playerGroup.getObjectByName(FLASHLIGHT.name) as THREE.SpotLight;
+        const headlight = (playerGroup.userData.flashlightRef as THREE.SpotLight | undefined)
+            || (playerGroup.getObjectByName(FLASHLIGHT.name) as THREE.SpotLight);
         if (headlight) {
+            playerGroup.userData.flashlightRef = headlight;
             let frontZ = 0;
             let lightY = 0;
 
@@ -187,11 +189,10 @@ export const VehicleManager = {
             mountTarget.add(headlight);
             if (headlight.target) mountTarget.add(headlight.target);
 
-            if (state.flashlightOn) {
-                headlight.intensity = FLASHLIGHT.intensity * 2;
-                headlight.distance = FLASHLIGHT.distance * 2;
-                headlight.angle = Math.PI / 4;
-            }
+            const isFlashlightOn = !!(state?.ui?.flashlightOn);
+            headlight.intensity = isFlashlightOn ? FLASHLIGHT.intensity * 2.0 : 0;
+            headlight.distance = FLASHLIGHT.distance * 2.0;
+            headlight.angle = Math.PI / 4;
             if (headlight.userData.beamCone) {
                 headlight.userData.beamCone.visible = false;
             }
@@ -231,7 +232,8 @@ export const VehicleManager = {
 
         playerGroup.visible = true;
 
-        const headlight = vehicle.getObjectByName(FLASHLIGHT.name) as THREE.SpotLight;
+        const headlight = (playerGroup.userData.flashlightRef as THREE.SpotLight | undefined)
+            || (vehicle.getObjectByName(FLASHLIGHT.name) as THREE.SpotLight);
         if (headlight) {
             playerGroup.add(headlight);
             headlight.position.set(FLASHLIGHT.position.x, FLASHLIGHT.position.y, FLASHLIGHT.position.z);
@@ -246,13 +248,12 @@ export const VehicleManager = {
                 headlight.target.updateMatrix();
             }
 
-            if (state.flashlightOn) {
-                headlight.intensity = FLASHLIGHT.intensity;
-                headlight.distance = FLASHLIGHT.distance;
-                headlight.angle = FLASHLIGHT.angle;
-            }
+            const isFlashlightOn = !!(state?.ui?.flashlightOn);
+            headlight.intensity = isFlashlightOn ? FLASHLIGHT.intensity : 0;
+            headlight.distance = FLASHLIGHT.distance;
+            headlight.angle = FLASHLIGHT.angle;
             if (headlight.userData.beamCone) {
-                headlight.userData.beamCone.visible = !!state.flashlightOn;
+                headlight.userData.beamCone.visible = isFlashlightOn;
             }
 
             playerGroup.updateMatrix();

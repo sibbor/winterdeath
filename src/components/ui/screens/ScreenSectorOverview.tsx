@@ -18,7 +18,7 @@ interface ScreenSectorOverviewProps {
     debugMode: boolean;
     stats: CareerStats;
     onSelectSector: (sectorIndex: number) => void;
-    onStartSector: () => void;
+    onStartSector: (sectorIndex?: number) => void;
     onClose: () => void;
     isMobileDevice?: boolean;
 }
@@ -124,7 +124,7 @@ const ScreenSectorOverview: React.FC<ScreenSectorOverviewProps> = ({ currentSect
 
     const handleDeploy = () => {
         onSelectSector(selectedSectorIndex);
-        onStartSector();
+        onStartSector(selectedSectorIndex);
     };
 
     const bossStatusKey = isCleared ? 'ui.boss_dead' : 'ui.boss_alive';

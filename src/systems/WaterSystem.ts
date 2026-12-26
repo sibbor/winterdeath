@@ -802,6 +802,29 @@ export class WaterSystem implements System {
         }
     }
 
+    /**
+     * Fast Zero-GC check whether world coordinate (x, z) lies inside any registered water body.
+     * Used by FXSystem to prevent ground decals (blood puddles, scorch marks, cracks, footprints) from spawning on water!
+     */
+    public isPointInWater(x: number, z: number, margin: number = 0): boolean {
+        const len = this.waterBodies.length;
+        for (let i = 0; i < len; i++) {
+            const body = this.waterBodies[i];
+            const b = body.surface.bounds;
+            if (body.def.shape === WaterShape.CIRCLE) {
+                const dx = x - b.x;
+                const dz = z - b.z;
+                const r = b.width * 0.5 + margin;
+                if (dx * dx + dz * dz <= r * r) return true;
+            } else {
+                const halfW = b.width * 0.5 + margin;
+                const halfD = b.depth * 0.5 + margin;
+                if (Math.abs(x - b.x) <= halfW && Math.abs(z - b.z) <= halfD) return true;
+            }
+        }
+        return false;
+    }
+
     public checkBuoyancy(x: number, y: number, z: number, now: number): void {
         _buoyancyResult.inWater = false;
         _buoyancyResult.depth = 0;

@@ -744,6 +744,12 @@ export const FXSystem = {
     },
 
     spawnDecal: (scene: THREE.Scene, decalList: THREE.Mesh[], x: number, z: number, scale: number, material?: THREE.Material, type: FXDecalType = FXDecalType.DECAL) => {
+        // Never spawn ground decals (blood puddles, splatters, scorch marks, cracks) on water!
+        const water = WinterEngine.getInstance()?.systems.water;
+        if (water && water.isPointInWater(x, z, Math.min(0.85, scale * 0.35))) {
+            return;
+        }
+
         const mergeRadiusSq = (scale * 0.4) * (scale * 0.4);
 
         for (let i = 0; i < decalList.length; i++) {

@@ -71,6 +71,118 @@ const createBrakeGlowTexture = () => {
 // Pre-define common colors
 const DIFFUSE = createProceduralDiffuse();
 
+/**
+ * AAA Top-Down GPU Dual-Scale Anti-Tiling + Macro Variation Ground Patch.
+ * Eliminates visible 10x10m grid repetition from 45m camera height by sampling both
+ * diffuse and bump maps in world-space across two non-harmonic scales (rotated 37°),
+ * blended with low-frequency 45–110m macro fBm variation (plus subtle snow micro-sparkle).
+ * Chains safely with patchCutoutMaterial so water cutouts continue working 1:1!
+ */
+const patchAntiTileGroundMaterial = <T extends THREE.MeshStandardMaterial>(
+    mat: T,
+    scaleA: number,
+    scaleB: number,
+    macroAmp: number,
+    isSnow: boolean = false
+): T => {
+    const prevCompile = mat.onBeforeCompile;
+    const prevKeyFn = mat.customProgramCacheKey;
+
+    mat.onBeforeCompile = (shader, renderer) => {
+        if (prevCompile) prevCompile(shader, renderer);
+
+        shader.vertexShader = shader.vertexShader
+            .replace(
+                '#include <common>',
+                `varying vec3 vAtWorldPos;\n#include <common>`
+            )
+            .replace(
+                '#include <worldpos_vertex>',
+                `#include <worldpos_vertex>
+                vec4 atWp = vec4( transformed, 1.0 );
+                #ifdef USE_INSTANCING
+                    atWp = instanceMatrix * atWp;
+                #endif
+                vAtWorldPos = ( modelMatrix * atWp ).xyz;`
+            );
+
+        shader.fragmentShader = shader.fragmentShader
+            .replace(
+                '#include <common>',
+                `varying vec3 vAtWorldPos;
+                float atHash21(vec2 p) {
+                    p = fract(p * vec2(127.1, 311.7));
+                    p += dot(p, p + 34.23);
+                    return fract(p.x * p.y);
+                }
+                float atNoise(vec2 p) {
+                    vec2 i = floor(p);
+                    vec2 f = fract(p);
+                    f = f * f * (3.0 - 2.0 * f);
+                    return mix(
+                        mix(atHash21(i), atHash21(i + vec2(1.0, 0.0)), f.x),
+                        mix(atHash21(i + vec2(0.0, 1.0)), atHash21(i + vec2(1.0, 1.0)), f.x),
+                        f.y
+                    );
+                }
+                float atMacroFbm(vec2 p) {
+                    return atNoise(p) * 0.62 + atNoise(p * 2.07 + vec2(9.2, 4.7)) * 0.38;
+                }
+                vec4 atSampleDual(sampler2D tex, vec2 wp, float blend) {
+                    vec2 uvA = wp * ${scaleA.toFixed(5)};
+                    vec2 uvB = mat2(0.80, -0.60, 0.60, 0.80) * (wp * ${scaleB.toFixed(5)}) + vec2(3.71, 1.93);
+                    return mix(texture2D(tex, uvA), texture2D(tex, uvB), blend);
+                }
+                #include <common>`
+            )
+            .replace(
+                '#include <map_fragment>',
+                `#ifdef USE_MAP
+                    float atBlend = smoothstep(0.24, 0.76, atMacroFbm(vAtWorldPos.xz * 0.042));
+                    vec4 sampledDiffuseColor = atSampleDual(map, vAtWorldPos.xz, atBlend);
+                    float atMacro = atMacroFbm(vAtWorldPos.xz * 0.019 + vec2(13.4, -7.8));
+                    ${isSnow
+                        ? `// Subtle cold-blue packed hollows vs bright wind-swept snow crests
+                           vec3 snowTint = mix(vec3(0.87, 0.92, 1.02), vec3(1.04, 1.05, 1.07), smoothstep(0.25, 0.80, atMacro));
+                           sampledDiffuseColor.rgb *= snowTint;
+                           // Subtle ice-crystal micro-glint (top-down winter crispness)
+                           float glint = step(0.992, atHash21(floor(vAtWorldPos.xz * 4.5)));
+                           sampledDiffuseColor.rgb += vec3(0.14, 0.16, 0.20) * glint;`
+                        : `sampledDiffuseColor.rgb *= mix(${(1.0 - macroAmp).toFixed(3)}, ${(1.0 + macroAmp).toFixed(3)}, atMacro);`
+                    }
+                    diffuseColor *= sampledDiffuseColor;
+                #endif`
+            )
+            .replace(
+                '#include <bumpmap_pars_fragment>',
+                `#ifdef USE_BUMPMAP
+                    uniform sampler2D bumpMap;
+                    uniform float bumpScale;
+                    vec2 dHdxy_fwd() {
+                        float atB = smoothstep(0.24, 0.76, atMacroFbm(vAtWorldPos.xz * 0.042));
+                        float H = bumpScale * atSampleDual(bumpMap, vAtWorldPos.xz, atB).x;
+                        return vec2(dFdx(H), dFdy(H));
+                    }
+                    vec3 perturbNormalArb( vec3 surf_pos, vec3 surf_norm, vec2 dHdxy, float faceDirection ) {
+                        vec3 vSigmaX = dFdx( surf_pos.xyz );
+                        vec3 vSigmaY = dFdy( surf_pos.xyz );
+                        vec3 vN = surf_norm;
+                        vec3 R1 = cross( vSigmaY, vN );
+                        vec3 R2 = cross( vN, vSigmaX );
+                        float fDet = dot( vSigmaX, R1 ) * faceDirection;
+                        vec3 vGrad = sign( fDet ) * ( dHdxy.x * R1 + dHdxy.y * R2 );
+                        return normalize( abs( fDet ) * surf_norm - vGrad );
+                    }
+                #endif`
+            );
+    };
+
+    const prevKey = prevKeyFn ? prevKeyFn.call(mat) : 'solid';
+    mat.customProgramCacheKey = () => `anti_tile_${isSnow ? 'snow' : 'ground'}_${scaleA}_${scaleB}_${prevKey}`;
+    mat.needsUpdate = true;
+    return mat;
+};
+
 // Global cache
 let _sharedGlowTexture: THREE.CanvasTexture | null = null;
 let _sharedFireTexture: THREE.CanvasTexture | null = null;
@@ -542,11 +654,12 @@ export const MATERIALS = {
 
     // ---- DECALS ----
     bloodDecal: new THREE.MeshStandardMaterial({
-        color: 0x880000,
-        roughness: 1.0,
-        metalness: 0.0,
+        color: 0xcc2228,
+        map: DIFFUSE.bloodPool,
+        roughness: 0.28,
+        metalness: 0.06,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.92,
         side: THREE.DoubleSide,
         depthWrite: false,
         depthTest: true,
@@ -554,11 +667,12 @@ export const MATERIALS = {
         polygonOffsetFactor: -4
     }),
     bloodStainDecal: new THREE.MeshStandardMaterial({
-        color: 0x550000,
-        roughness: 1.0,
-        metalness: 0.0,
+        color: 0x881418,
+        map: DIFFUSE.bloodPool,
+        roughness: 0.42,
+        metalness: 0.04,
         transparent: true,
-        opacity: 0.65,
+        opacity: 0.72,
         side: THREE.DoubleSide,
         depthWrite: false,
         depthTest: true,
@@ -590,22 +704,25 @@ export const MATERIALS = {
 
     // ---- DESIGN & BUILDINGS ----
     building: new THREE.MeshStandardMaterial({
-        color: 0x2a2a2a,
-        roughness: 0.8,
+        color: 0x454a50,
+        map: DIFFUSE.concrete,
+        roughness: 0.84,
         bumpMap: TEXTURES.concrete_bump,
-        bumpScale: 0.04
+        bumpScale: 0.08
     }),
     concrete: new THREE.MeshStandardMaterial({
-        color: 0x444444,
+        color: 0x70767d,
+        map: DIFFUSE.concrete,
         roughness: 0.9,
         bumpMap: TEXTURES.concrete_bump,
-        bumpScale: 0.1
+        bumpScale: 0.14
     }),
     concreteDoubleSided: new THREE.MeshStandardMaterial({
-        color: 0x444444,
+        color: 0x70767d,
+        map: DIFFUSE.concrete,
         roughness: 0.9,
         bumpMap: TEXTURES.concrete_bump,
-        bumpScale: 0.1,
+        bumpScale: 0.14,
         side: THREE.DoubleSide
     }),
     pipe: new THREE.MeshStandardMaterial({ color: 0x8b4513, roughness: 0.6, metalness: 0.4 }),
@@ -619,91 +736,91 @@ export const MATERIALS = {
         metalness: 0.42
     }),
 
-    // ---- GROUND (ROADS, PATHS, SNOW) ----
-    snow: new THREE.MeshStandardMaterial({
+    // ---- GROUND (ROADS, PATHS, SNOW — GPU Dual-Scale World-Space Anti-Tiling!) ----
+    snow: patchAntiTileGroundMaterial(new THREE.MeshStandardMaterial({
         color: 0xd8e2f0, // Natural cool winter snow (prevents blinding flat blowout)
         map: DIFFUSE.snow,
         roughness: 0.82,
         metalness: 0.04,
         bumpMap: TEXTURES.snow_bump,
-        bumpScale: 0.65,
+        bumpScale: 0.55,
         emissive: 0x0b1220, // Deep night-blue shadow fill for Dead Nation contrast
         emissiveIntensity: 0.14
-    }),
-    snowCutout: patchCutoutMaterial(new THREE.MeshStandardMaterial({
+    }), 1 / 11.0, 1 / 27.0, 0.12, true),
+    snowCutout: patchAntiTileGroundMaterial(patchCutoutMaterial(new THREE.MeshStandardMaterial({
         color: 0xd8e2f0,
         map: DIFFUSE.snow,
         roughness: 0.82,
         metalness: 0.04,
         bumpMap: TEXTURES.snow_bump,
-        bumpScale: 0.65,
+        bumpScale: 0.55,
         emissive: 0x0b1220,
         emissiveIntensity: 0.14
-    })),
-    asphalt: new THREE.MeshStandardMaterial({
-        color: 0x3b4048,
+    })), 1 / 11.0, 1 / 27.0, 0.12, true),
+    asphalt: patchAntiTileGroundMaterial(new THREE.MeshStandardMaterial({
+        color: 0x4a505a,
         map: DIFFUSE.asphalt,
         roughness: 0.52,
         metalness: 0.14,
         bumpMap: TEXTURES.asphalt_bump,
-        bumpScale: 0.55,
+        bumpScale: 0.50,
         polygonOffset: true,
         polygonOffsetFactor: -1 // Pull towards camera to prevent Z-fighting with ground
-    }),
-    gravel: new THREE.MeshStandardMaterial({
-        color: 0x888888,
+    }), 1 / 9.0, 1 / 23.0, 0.14, false),
+    gravel: patchAntiTileGroundMaterial(new THREE.MeshStandardMaterial({
+        color: 0x9aa0a6,
         map: DIFFUSE.gravel,
-        roughness: 1.0,
+        roughness: 0.96,
         bumpMap: TEXTURES.stone_bump,
-        bumpScale: 2.8,
+        bumpScale: 1.8,
         polygonOffset: true,
         polygonOffsetFactor: -1
-    }),
-    gravelCutout: patchCutoutMaterial(new THREE.MeshStandardMaterial({
-        color: 0x888888,
+    }), 1 / 8.0, 1 / 19.0, 0.14, false),
+    gravelCutout: patchAntiTileGroundMaterial(patchCutoutMaterial(new THREE.MeshStandardMaterial({
+        color: 0x9aa0a6,
         map: DIFFUSE.gravel,
-        roughness: 1.0,
+        roughness: 0.96,
         bumpMap: TEXTURES.stone_bump,
-        bumpScale: 2.8,
+        bumpScale: 1.8,
         polygonOffset: true,
         polygonOffsetFactor: -1
-    })),
-    dirt: new THREE.MeshStandardMaterial({
-        color: 0x4a3b32,
+    })), 1 / 8.0, 1 / 19.0, 0.14, false),
+    dirt: patchAntiTileGroundMaterial(new THREE.MeshStandardMaterial({
+        color: 0x6b5849,
         map: DIFFUSE.dirt,
-        roughness: 1.0,
+        roughness: 0.96,
         bumpMap: TEXTURES.stone_bump,
-        bumpScale: 2.8,
+        bumpScale: 1.6,
         polygonOffset: true,
         polygonOffsetFactor: -1
-    }),
-    dirtCutout: patchCutoutMaterial(new THREE.MeshStandardMaterial({
-        color: 0x4a3b32,
+    }), 1 / 8.5, 1 / 21.0, 0.15, false),
+    dirtCutout: patchAntiTileGroundMaterial(patchCutoutMaterial(new THREE.MeshStandardMaterial({
+        color: 0x6b5849,
         map: DIFFUSE.dirt,
-        roughness: 1.0,
+        roughness: 0.96,
         bumpMap: TEXTURES.stone_bump,
-        bumpScale: 2.8,
+        bumpScale: 1.6,
         polygonOffset: true,
         polygonOffsetFactor: -1
-    })),
-    sand: new THREE.MeshStandardMaterial({
+    })), 1 / 8.5, 1 / 21.0, 0.15, false),
+    sand: patchAntiTileGroundMaterial(new THREE.MeshStandardMaterial({
         color: 0xffffff,
         map: DIFFUSE.sand,
         roughness: 1.0,
         bumpMap: (DIFFUSE as any).sand_bump,
-        bumpScale: 1.5,
+        bumpScale: 1.2,
         polygonOffset: true,
         polygonOffsetFactor: -1
-    }),
-    sandCutout: patchCutoutMaterial(new THREE.MeshStandardMaterial({
+    }), 1 / 9.0, 1 / 23.0, 0.12, false),
+    sandCutout: patchAntiTileGroundMaterial(patchCutoutMaterial(new THREE.MeshStandardMaterial({
         color: 0xffffff,
         map: DIFFUSE.sand,
         roughness: 1.0,
         bumpMap: (DIFFUSE as any).sand_bump,
-        bumpScale: 1.5,
+        bumpScale: 1.2,
         polygonOffset: true,
         polygonOffsetFactor: -1
-    })),
+    })), 1 / 9.0, 1 / 23.0, 0.12, false),
     frost: new THREE.MeshStandardMaterial({
         color: 0xffffff,
         transparent: true,

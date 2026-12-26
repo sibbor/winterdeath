@@ -206,24 +206,26 @@ export class InputManager implements System {
         const flashlightPressed = this.state.actions[InputAction.FLASHLIGHT] === 1;
         if (flashlightPressed && this.prevActions[InputAction.FLASHLIGHT] === 0) {
             this.state.flashlightOn = !this.state.flashlightOn;
-            if (session.state) {
+            if (session?.state?.ui) {
                 session.state.ui.flashlightOn = this.state.flashlightOn;
                 const playerGroup = (session as any).playerGroup || (session as any)._playerGroup;
-                if (playerGroup) {
-                    let flashlight = playerGroup.userData.flashlightRef as THREE.SpotLight | undefined;
-                    if (!flashlight) {
-                        flashlight = playerGroup.getObjectByName('FLASHLIGHT') as THREE.SpotLight;
-                        if (flashlight) {
-                            playerGroup.userData.flashlightRef = flashlight;
-                        }
-                    }
-                    if (flashlight) {
-                        const isOn = !!session.state.ui.flashlightOn;
-                        const inVehicle = !!session.state.vehicle?.active;
-                        flashlight.intensity = isOn ? (FLASHLIGHT.intensity * (inVehicle ? 2.0 : 1.0)) : 0;
-                        if (flashlight.userData.beamCone) {
-                            flashlight.userData.beamCone.visible = isOn && !inVehicle;
-                        }
+                const vehicleMesh = session.state.vehicle?.mesh as THREE.Object3D | null | undefined;
+
+                // Resolve flashlight whether currently mounted on player OR transferred to active vehicle
+                let flashlight = (playerGroup?.userData?.flashlightRef as THREE.SpotLight | undefined)
+                    || (playerGroup?.getObjectByName(FLASHLIGHT.name) as THREE.SpotLight | undefined)
+                    || (vehicleMesh?.getObjectByName(FLASHLIGHT.name) as THREE.SpotLight | undefined);
+
+                if (flashlight && playerGroup) {
+                    playerGroup.userData.flashlightRef = flashlight;
+                }
+
+                if (flashlight) {
+                    const isOn = !!session.state.ui.flashlightOn;
+                    const inVehicle = !!session.state.vehicle?.active;
+                    flashlight.intensity = isOn ? (FLASHLIGHT.intensity * (inVehicle ? 2.0 : 1.0)) : 0;
+                    if (flashlight.userData.beamCone) {
+                        flashlight.userData.beamCone.visible = isOn && !inVehicle;
                     }
                 }
             }

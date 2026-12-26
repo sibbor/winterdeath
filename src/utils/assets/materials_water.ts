@@ -262,7 +262,7 @@ const fragmentShader = `
     varying vec3 vLocalPos;
     varying float vWaveHeight;
 
-    // AquaLibra GPU value noise & intersecting caustic web
+    // Organic wind-driven value noise (NO artificial line/circle caustic grids)
     float hash21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
     float vnoise(vec2 p) {
         vec2 i = floor(p); vec2 f = fract(p);
@@ -272,15 +272,9 @@ const fragmentShader = `
         return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
     }
 
-    float evalWaterCaustic(vec3 wp, vec2 flowVel, float t) {
-        vec2 q = wp.xz * 1.45 - flowVel * 0.18;
-        float w1 = 0.5 * (sin(q.x + sin(q.y * 0.9 - t * 1.25) * 0.9 + t * 1.15)
-                        + sin(q.x + cos(q.y * 1.1 + t * 1.10) * 0.9 - t * 1.15));
-        float w2 = 0.5 * (cos(q.y * 1.15 + cos(q.x * 0.85 + t * 1.20) * 0.9 - t * 1.10)
-                        + cos(q.y * 1.15 + sin(q.x * 0.95 - t * 1.35) * 0.9 + t * 1.10));
-        float net = pow(clamp(1.0 - abs(w1 + w2) * 0.62, 0.0, 1.0), 3.0);
-        float rib = pow(abs(w1 * w2), 1.85);
-        return net * 0.82 + rib * 0.70;
+    // 2-octave wind-aligned fBm for smooth, natural Nordic lake ripples
+    float waterFbm(vec2 p) {
+        return vnoise(p) * 0.65 + vnoise(p * 2.13 + vec2(11.7, 5.3)) * 0.35;
     }
 
     void main() {
@@ -295,52 +289,57 @@ const fragmentShader = `
 
         float depthFactor = smoothstep(0.0, uWaterDepth, distToEdge);
 
-        // Geometric surface normal from world derivatives
+        // Geometric surface normal from world derivatives (driven by WindSystem Gerstner waves)
         vec3 fdx = dFdx(vWorldPos);
         vec3 fdy = dFdy(vWorldPos);
         vec3 geoN = normalize(cross(fdx, fdy));
 
-        // AquaLibra Two-Phase Flow Map: continuous advection along wind/current without UV stretching
-        vec2 flowVel = (length(uWaterDirection) > 0.001 ? normalize(uWaterDirection) : vec2(1.0, 0.0)) * (0.45 + uWaveStrength * 0.55);
-        float ph1 = fract(uTime * 0.65);
-        float ph2 = fract(uTime * 0.65 + 0.5);
-        float bw = abs(2.0 * ph1 - 1.0);
-        float n1 = vnoise(vWorldPos.xz * 2.2 - flowVel * ph1 * 1.4);
-        float n2 = vnoise(vWorldPos.xz * 2.2 - flowVel * ph2 * 1.4 + 17.3);
-        float fl = mix(n1, n2, bw);
-        float n1b = vnoise(vWorldPos.xz * 2.2 + vec2(7.1, 3.7) - flowVel * ph1 * 1.4);
-        float n2b = vnoise(vWorldPos.xz * 2.2 + vec2(7.1, 3.7) - flowVel * ph2 * 1.4 + 17.3);
-        float flb = mix(n1b, n2b, bw);
+        // Two-Phase Wind-Aligned Flow Map: continuous fine wind ripples without UV stretching or rings
+        vec2 windDir = length(uWaterDirection) > 0.001 ? normalize(uWaterDirection) : vec2(1.0, 0.0);
+        vec2 perpDir = vec2(-windDir.y, windDir.x);
+        vec2 flowVel = windDir * (0.45 + uWaveStrength * 0.55);
 
-        // Standing micro-shimmer + flow-perturbed normal
-        float ax = sin(dot(vWorldPos.xz, vec2(2.3, 1.2)) + uTime * 1.05) * 0.025 + sin(dot(vWorldPos.xz, vec2(-1.8, 2.7)) - uTime * 1.15) * 0.02;
-        float az = cos(dot(vWorldPos.xz, vec2(1.3, -2.5)) + uTime * 1.10) * 0.025 + cos(dot(vWorldPos.xz, vec2(2.8, 1.7)) - uTime * 1.20) * 0.02;
-        vec3 normal = normalize(geoN + vec3(ax + (fl - 0.5) * 0.16, 0.0, az + (flb - 0.5) * 0.16));
+        // Anisotropic coordinates stretched gently across wind direction for authentic wind-blown chop
+        vec2 anisoUV = vec2(dot(vWorldPos.xz, windDir) * 1.35, dot(vWorldPos.xz, perpDir) * 0.68);
+        float ph1 = fract(uTime * 0.42);
+        float ph2 = fract(uTime * 0.42 + 0.5);
+        float bw = abs(2.0 * ph1 - 1.0);
+
+        float speedFlow = 0.75 + uWaveStrength * 0.65;
+        float r1 = waterFbm(anisoUV - vec2(ph1 * speedFlow * 2.2, 0.0));
+        float r2 = waterFbm(anisoUV - vec2(ph2 * speedFlow * 2.2, 0.0) + vec2(17.3, 9.1));
+        float fl = mix(r1, r2, bw);
+
+        float r1b = waterFbm(anisoUV * 1.45 + vec2(7.1, 3.7) - vec2(ph1 * speedFlow * 2.8, 0.0));
+        float r2b = waterFbm(anisoUV * 1.45 + vec2(7.1, 3.7) - vec2(ph2 * speedFlow * 2.8, 0.0) + vec2(13.9, 21.4));
+        float flb = mix(r1b, r2b, bw);
+
+        // Wind-perturbed surface normal
+        vec3 normal = normalize(geoN + vec3((fl - 0.5) * 0.24, 0.0, (flb - 0.5) * 0.24));
 
         vec3 viewDir = normalize(cameraPosition - vWorldPos);
         vec3 lightDir = normalize(uLightPosition);
         vec3 halfDir = normalize(lightDir + viewDir);
 
-        // AquaLibra Dual Specular + Fresnel + Wave-Slope Relief
-        float lightDot = max(dot(normal, lightDir), 0.0);
-        float specBroad = pow(max(dot(normal, halfDir), 0.0), 16.0);
-        float specSharp = pow(max(dot(normal, halfDir), 0.0), 58.0);
-        float fres = pow(1.0 - max(dot(normal, viewDir), 0.0), 3.2);
+        // Dual Specular + Fresnel + Wave-Slope Relief (crisp cold Nordic lake reflections)
+        float specBroad = pow(max(dot(normal, halfDir), 0.0), 22.0);
+        float specSharp = pow(max(dot(normal, halfDir), 0.0), 84.0);
+        float fres = pow(1.0 - max(dot(normal, viewDir), 0.0), 3.4);
         float waveRelief = dot(normal.xz, normalize(lightDir.xz + vec2(1e-5)));
 
-        // Beer-Lambert depth color + AquaLibra caustics
-        vec3 deepColor = uBaseColor * 0.55;
-        vec3 waterColor = mix(uShallowColor, deepColor, pow(depthFactor, 0.72));
-        float cPat = evalWaterCaustic(vWorldPos, flowVel, uTime);
-        waterColor += (uShallowColor * 0.55 + uSkyLightColor * 0.45) * cPat * (1.0 - depthFactor * 0.55) * (0.28 + uSkyLightIntensity * 0.30);
+        // Beer-Lambert depth absorption (clean dark cold water, lighter translucent shallows)
+        vec3 deepColor = uBaseColor * 0.48;
+        vec3 waterColor = mix(uShallowColor * 0.92, deepColor, pow(depthFactor, 0.68));
+        // Subtle organic ripple shading along wind chop
+        waterColor *= (0.90 + fl * 0.20);
 
-        // Slope relief + Fresnel sky reflection + dual specular
-        vec3 skyRefl = mix(vec3(0.45, 0.72, 0.95), uSkyLightColor, 0.65) * max(0.35, uSkyLightIntensity);
-        waterColor += vec3(0.18, 0.34, 0.46) * clamp(waveRelief * 1.2, -0.14, 0.36) * max(0.3, uSkyLightIntensity);
-        waterColor = mix(waterColor, skyRefl, clamp(fres * (0.52 + length(normal.xz) * 1.2), 0.0, 0.78));
-        waterColor += (uSkyLightColor * 0.6 + vec3(0.4)) * (specBroad * 0.24 + specSharp * 0.82) * max(0.35, uSkyLightIntensity);
+        // Slope relief + Fresnel sky reflection + moonlight/sunlight crest glints
+        vec3 skyRefl = mix(vec3(0.38, 0.62, 0.86), uSkyLightColor, 0.65) * max(0.32, uSkyLightIntensity);
+        waterColor += vec3(0.14, 0.26, 0.38) * clamp(waveRelief * 1.15, -0.14, 0.34) * max(0.3, uSkyLightIntensity);
+        waterColor = mix(waterColor, skyRefl, clamp(fres * (0.48 + length(normal.xz) * 1.15), 0.0, 0.76));
+        waterColor += (uSkyLightColor * 0.65 + vec3(0.35)) * (specBroad * 0.26 + specSharp * 0.95) * max(0.35, uSkyLightIntensity);
 
-        // AquaLibra Dynamic Cone Light Glow on Water (Player Flashlight casts shimmering caustics & crest glints!)
+        // Dynamic Player Flashlight specular shimmer & cold underwater scatter
         if (uFlashlightDir.w > 0.01) {
             vec3 Lvec = uFlashlightPos.xyz - vWorldPos;
             float lDist = length(Lvec);
@@ -349,9 +348,9 @@ const fragmentShader = `
             float cone = smoothstep(0.55, 0.92, dirH);
             float atten = (1.0 / (1.0 + 0.04 * lDist + 0.008 * lDist * lDist)) * (1.0 - smoothstep(2.0, uFlashlightPos.w, lDist));
             vec3 Hfl = normalize(L + viewDir);
-            float flSpec = pow(max(dot(normal, Hfl), 0.0), 24.0) * 0.95;
+            float flSpec = pow(max(dot(normal, Hfl), 0.0), 36.0) * 1.15;
             float flEnergy = cone * atten * uFlashlightDir.w;
-            waterColor += vec3(0.52, 0.88, 1.0) * flEnergy * (0.26 + cPat * 0.52 + flSpec * 0.90);
+            waterColor += vec3(0.58, 0.86, 1.0) * flEnergy * (0.18 + fl * 0.14 + flSpec * 0.95);
         }
 
         // --- AquaLibra Steepness Crest Foam + Floating Object Wake + Dual-Octave Shore Foam ---

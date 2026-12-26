@@ -236,12 +236,15 @@ export const ObjectGenerator = {
         bulb.position.set(0, 7.4, 1.5);
         group.add(bulb);
 
-        // Dead Nation warm sodium-vapor streetlight pool + soft volumetric cone
-        const light = new THREE.SpotLight(0xffb866, 38, 34, Math.PI / 3.4, 0.72, 1.4);
-        light.position.set(0, 7.4, 1.5);
-        light.target.position.set(0, 0, 1.5);
-        group.add(light);
-        group.add(light.target);
+        // Dead Nation warm sodium-vapor streetlight pool (pooled via LightSystem — keeps NUM_SPOT_LIGHTS locked to 1!)
+        if (!group.userData.logicalLights) group.userData.logicalLights = [];
+        group.userData.logicalLights.push({
+            offset: new THREE.Vector3(0, 7.2, 1.5),
+            color: 0xffb866,
+            intensity: 34,
+            distance: 30,
+            flickerRate: 0
+        });
 
         if (!streetLampConeGeo) {
             streetLampConeGeo = new THREE.ConeGeometry(4.2, 7.4, 14, 1, true);

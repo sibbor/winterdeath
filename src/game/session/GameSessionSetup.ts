@@ -45,6 +45,7 @@ import { DeathSystem } from '../../systems/DeathSystem';
 import { DataResolver } from '../../core/data/DataResolver';
 import { CombatEngine } from './CombatEngine';
 import { HudStore } from '../../store/HudStore';
+import { LoadingProgressStore } from '../../store/LoadingProgressStore';
 import { CareerStatsSystem } from '../../systems/CareerStatsSystem';
 import { EnemyWaveSystem } from '../../systems/EnemyWaveSystem';
 import { EnemyDetectionSystem } from '../../systems/EnemyDetectionSystem';
@@ -206,6 +207,7 @@ export class GameSessionSetup {
             PathGenerator.resetPathLayer();
             const setupStart = performance.now();
             console.info(`[SectorBuilder] ▶ START building sector ${props.gameState.currentSector} [LIVE]`);
+            LoadingProgressStore.set(72);
 
             performance.mark('build-start');
             await SectorBuilder.build(sectorBuildContext, currentSector);
@@ -213,6 +215,7 @@ export class GameSessionSetup {
             performance.measure('Sector Build', 'build-start', 'build-end');
 
             console.info(`[SectorBuilder] ✅ DONE building sector ${props.gameState.currentSector} [LIVE] in ${(performance.now() - setupStart).toFixed(1)}ms`);
+            LoadingProgressStore.set(86);
 
             if (!isMounted.current || setupIdRef.current !== currentSetupId) return;
             await yielder();
@@ -223,10 +226,12 @@ export class GameSessionSetup {
 
             // 6. Setup Family Members
             this.setupFamily(currentSector, props, refs, scene);
+            LoadingProgressStore.set(92);
             await yielder();
 
             // 7. Initialize Systems
             this.setupSystems(ctx, playerGroup, sectorBuildContext, triggerSystem);
+            LoadingProgressStore.set(98);
 
 
             await yielder();
@@ -447,6 +452,7 @@ export class GameSessionSetup {
         const flashlight = ModelFactory.createFlashlight();
         playerGroup.add(flashlight);
         playerGroup.add(flashlight.target);
+        playerGroup.userData.flashlightRef = flashlight;
         refs.flashlightRef.current = flashlight;
         state.ui.flashlightOn = true;
 
@@ -740,16 +746,24 @@ export class GameSessionSetup {
                 for (let j = 0; j < effects.length; j++) {
                     const eff = effects[j];
                     if (eff.type === SubEffectType.LIGHT) {
-                        const light = new THREE.PointLight(eff.color, eff.intensity, eff.distance);
-                        light.userData.intensity = eff.intensity;
-                        light.userData.isCulled = false;
-                        if (eff.offset) light.position.copy(eff.offset);
-                        child.add(light);
-                        if (eff.flicker) dynamicLights.push({ light, intensity: eff.intensity, flickerRate: 0.1 });
-                        light.castShadow = false;
-                        light.shadow.autoUpdate = false;
-                        light.shadow.mapSize.set(256, 256);
-                        sectorCtx.dynamicLights.push(light);
+                        // Pool via LightSystem instead of spawning raw THREE.PointLights (prevents NUM_POINT_LIGHTS shader recompiles!)
+                        const worldPos = new THREE.Vector3();
+                        child.updateWorldMatrix(true, false);
+                        if (eff.offset) {
+                            worldPos.copy(eff.offset).applyMatrix4(child.matrixWorld);
+                        } else {
+                            worldPos.setFromMatrixPosition(child.matrixWorld);
+                        }
+                        sectorCtx.dynamicLights.push({
+                            isLogicalLight: true,
+                            position: worldPos,
+                            targetObject: child,
+                            offset: eff.offset ? eff.offset.clone() : new THREE.Vector3(),
+                            color: eff.color,
+                            intensity: eff.intensity,
+                            distance: eff.distance,
+                            flickerRate: eff.flicker ? 0.15 : 0
+                        } as any);
                     }
                 }
                 activeEffects.push(child);

@@ -31,6 +31,7 @@ import { WEAPONS } from '../content/weapons';
 import { FXParticleType } from '../types/FXTypes';
 import { checkIsMobileDevice } from '../utils/device';
 import { SystemID } from './System';
+import { LoadingProgressStore } from '../store/LoadingProgressStore';
 
 const warmedModules = new Set<string>();
 const activePromises = new Map<string, Promise<void>>();
@@ -42,7 +43,10 @@ let _globalWarmupQueue: Promise<void> = Promise.resolve();
 // --- PERSISTENT SHARED MODEL POOL ---
 const sharedPool: THREE.Object3D[] = [];
 let sharedPoolPopulated = false;
-let sharedPoolCompiled = false;
+// Tracks which lighting/fog environment signatures the sharedPool has been compiled for
+// (e.g. Camp has 0 SpotLights while Sector has 1 SpotLight; fog may also differ per sector)
+const compiledPoolEnvs = new Set<string>();
+const _warmupFogExp2 = new THREE.FogExp2(0x020208, 0.005);
 
 // --- PERFORMANCE SCRATCHPADS & DUMMIES (Zero-GC) ---
 const _dummyMatrix = new THREE.Matrix4();
@@ -105,8 +109,11 @@ function getMaterialShaderKey(mat: any): string {
         (mat.transparent ? 256 : 0) |
         (mat.alphaTest > 0 ? 512 : 0) |
         (mat.fog === false ? 1024 : 0) |
-        ((mat.side ?? 0) << 11) |
-        ((mat.blending ?? 1) << 13);
+        (mat.metalnessMap ? 2048 : 0) |
+        (mat.wireframe ? 4096 : 0) |
+        (mat.envMap ? 8192 : 0) |
+        ((mat.side ?? 0) << 14) |
+        ((mat.blending ?? 1) << 16);
     return `${mat.type}_${customKey}_${flags}`;
 }
 
@@ -121,7 +128,7 @@ function getMeshProgramSignature(mesh: any): string {
     } else {
         matKey = getMaterialShaderKey(mat);
     }
-    return `${matKey}_${mesh.isInstancedMesh ? 1 : 0}_${mesh.isSkinnedMesh ? 1 : 0}_${mesh.castShadow ? 1 : 0}_${mesh.receiveShadow ? 1 : 0}`;
+    return `${matKey}_${mesh.isInstancedMesh ? 1 : 0}_${mesh.instanceColor ? 1 : 0}_${mesh.isSkinnedMesh ? 1 : 0}_${mesh.castShadow ? 1 : 0}_${mesh.receiveShadow ? 1 : 0}`;
 }
 
 export const AssetPreloader = {
@@ -186,12 +193,14 @@ export const AssetPreloader = {
             // =========================================================
             if (isCore) {
                 beginInternal('core_assets');
+                LoadingProgressStore.set(5);
 
                 registerSoundGenerators();
                 audioEngine.resume();
                 FXSystem.preload(_dummyScene);
 
                 if (yieldToMain) await yieldToMain();
+                LoadingProgressStore.set(12);
 
                 const procedural = createProceduralDiffuse();
                 for (const key in procedural) {
@@ -199,6 +208,7 @@ export const AssetPreloader = {
                 }
 
                 await AssetLoader.getInstance().waitForTextures();
+                LoadingProgressStore.set(22);
 
                 for (let i = 0; i < BUMP_MAPS.length; i++) {
                     const tex = (TEXTURES as any)[BUMP_MAPS[i]];
@@ -227,6 +237,7 @@ export const AssetPreloader = {
                     imagePromises.push(img.decode().catch(() => { }));
                 }
                 await Promise.all(imagePromises);
+                LoadingProgressStore.set(30);
                 endInternal('core_assets');
 
                 if (!sharedPoolPopulated) {
@@ -235,6 +246,7 @@ export const AssetPreloader = {
                     sharedPoolPopulated = true;
                     endInternal('shared_init');
                 }
+                LoadingProgressStore.set(40);
 
                 warmedModules.add(moduleKey);
                 endInternal('asset_warmup_total');
@@ -246,14 +258,55 @@ export const AssetPreloader = {
             // PHASE 2: SCENE COMPILATION
             // =========================================================
             beginInternal('scene_inject');
+            LoadingProgressStore.set(15);
 
             // Clean dummy scene beforehand
             while (_dummyScene.children.length > 0) {
                 _dummyScene.remove(_dummyScene.children[0]);
             }
+            _dummyScene.fog = null;
 
-            // Match LightSystem's exact PointLight & shadow counts 1:1 so precompiled shaders hit the Three.js
-            // program cache on Frame 1 with ZERO runtime shader recompilations!
+            // Sync environment config first so we know exact sky/fog/shadow permutation
+            let envConfig: any = null;
+            let groundType = undefined;
+
+            if (isCamp) {
+                envConfig = CAMP_SCENE;
+                groundType = 0;
+            } else if (isSector) {
+                const sector = await SectorSystem.loadSector(sectorId ?? 0);
+                envConfig = sector.environment;
+                groundType = sector.ground;
+            }
+
+            // Match live SkySystem + FogSystem + LightSystem + Player lights 1:1 on _dummyScene!
+            // (EnvironmentManager.sync skips reAttach on warmup, so _dummyScene previously had
+            // 0 DirectionalLights, 0 HemisphereLights, and fog=null — causing 100% cache misses!)
+            const hasFog = !!(envConfig?.fog && (envConfig.fog.density ?? 0) > 0);
+            const dirShadow = envConfig?.sky?.light?.castShadow !== false;
+
+            if (hasFog) {
+                _warmupFogExp2.color.setHex(envConfig.fog.color ?? envConfig.bgColor ?? 0x020208);
+                _warmupFogExp2.density = 0.005;
+                _dummyScene.fog = _warmupFogExp2;
+            } else {
+                _dummyScene.fog = null;
+            }
+
+            // 1. SkySystem HemisphereLight (NUM_HEMI_LIGHTS = 1)
+            const dummyHemi = new THREE.HemisphereLight(0x9ab0cc, 0x333322, 0.6);
+            _dummyScene.add(dummyHemi);
+
+            // 2. SkySystem DirectionalLight (NUM_DIR_LIGHTS = 1, NUM_DIR_LIGHT_SHADOWS = 0 or 1)
+            const dummyDir = new THREE.DirectionalLight(0xaaccff, 0.8);
+            dummyDir.position.set(-80, 220, -350);
+            dummyDir.castShadow = dirShadow;
+            if (dirShadow) {
+                dummyDir.shadow.mapSize.set(1024, 1024);
+            }
+            _dummyScene.add(dummyDir);
+
+            // 3. LightSystem PointLight proxy pool (MAX_VISIBLE_LIGHTS, with MAX_SHADOW_CASTING_LIGHTS shadowed)
             const ENGINE_MAX_VISIBLE = LIGHT_SYSTEM.MAX_VISIBLE_LIGHTS;
             const SHADOW_BUDGET = LIGHT_SYSTEM.MAX_SHADOW_CASTING_LIGHTS;
 
@@ -275,24 +328,15 @@ export const AssetPreloader = {
                 _dummyScene.add(proxy);
             }
 
-            // Sync environment
-            let envConfig = null;
-            let groundType = undefined;
-
-            if (isCamp) {
-                envConfig = CAMP_SCENE;
-                // Camp default ground is Snow (0)
-                groundType = 0;
-            } else if (isSector) {
-                const sector = await SectorSystem.loadSector(sectorId ?? 0);
-                envConfig = sector.environment;
-                groundType = sector.ground;
-            }
+            // 4. Player silhouette rim PointLight (CharacterModels.createPlayer attaches 1 PointLight, castShadow=false)
+            // Always present in both Camp and Sector -> exact live NUM_POINT_LIGHTS = MAX_VISIBLE_LIGHTS + 1!
+            const dummyRimLight = new THREE.PointLight(0xb8d4f0, 2.4, 9.5, 1.8);
+            dummyRimLight.castShadow = false;
+            dummyRimLight.position.set(0, 3, 0);
+            _dummyScene.add(dummyRimLight);
 
             if (envConfig) {
                 engine.syncEnvironment(envConfig, groundType, _dummyScene);
-
-
             }
 
             // Preload FX materials (like _blackSmoke) now that we have a scene
@@ -421,9 +465,13 @@ export const AssetPreloader = {
                 }
             };
 
-            // Compile shared pool once globally!
-            if (!sharedPoolCompiled && sharedPoolPopulated) {
-                console.log(`[AssetPreloader] Compiling Shared Pool...`);
+            // Compile shared pool once per unique lighting/fog environment signature!
+            // (Camp has 0 SpotLights; Sector has 1 SpotLight; fog/dirShadow may differ per sector)
+            const poolEnvKey = `${isSector ? 'S' : 'C'}_fog${hasFog ? 1 : 0}_dirShadow${dirShadow ? 1 : 0}`;
+            LoadingProgressStore.set(35);
+
+            if (!compiledPoolEnvs.has(poolEnvKey) && sharedPoolPopulated) {
+                console.log(`[AssetPreloader] Compiling Shared Pool for [${poolEnvKey}]...`);
 
                 const dummyRoot = new THREE.Group();
                 _dummyScene.add(dummyRoot);
@@ -459,14 +507,15 @@ export const AssetPreloader = {
                     }
                 }
 
-                await safeCompileAsync(dummyRoot, "Shared Pool");
+                await safeCompileAsync(dummyRoot, `Shared Pool (${poolEnvKey})`);
 
                 for (let i = 0; i < dummyRoot.children.length; i++) {
                     dummyRoot.children[i].visible = false;
                 }
                 _dummyScene.remove(dummyRoot);
-                sharedPoolCompiled = true;
+                compiledPoolEnvs.add(poolEnvKey);
             }
+            LoadingProgressStore.set(55);
 
             // 4. LIGHTWEIGHT SECTOR SHADER WARMUP (Eliminates building the entire sector twice!)
             // Instead of running full SectorBuilder.build() and throwing the whole world away right
@@ -498,6 +547,7 @@ export const AssetPreloader = {
             }
 
             await safeCompileAsync(_dummyScene, "Sector Specifics");
+            LoadingProgressStore.set(68);
 
             const originalVp = new THREE.Vector4();
             engine.renderer.getViewport(originalVp);
@@ -730,8 +780,11 @@ export const AssetPreloader = {
         add(VehicleGenerator.createBoat(), false, true);
 
         // Player (includes all 12 weapons + laserSight + standard flat-shaded materials)
-        // & Esmeralda (includes HairShader GPU material) — NEVER instanced!
-        add(ModelFactory.createPlayer(), false, true);
+        // Strip PLAYER_RIM_LIGHT from the sharedPool dummy so _dummyScene's PointLight count stays exact (MAX_VISIBLE_LIGHTS + 1)
+        const warmupPlayer = ModelFactory.createPlayer();
+        const warmupRim = warmupPlayer.getObjectByName('PLAYER_RIM_LIGHT');
+        if (warmupRim) warmupPlayer.remove(warmupRim);
+        add(warmupPlayer, false, true);
         const esmeraldaData = FAMILY_MEMBERS.find((fm) => fm.id === 2) || FAMILY_MEMBERS[0];
         if (esmeraldaData) {
             add(ModelFactory.createFamilyMember(esmeraldaData), false, true);
@@ -767,8 +820,75 @@ export const AssetPreloader = {
         add(new THREE.Mesh(GEOMETRY.splatterDecal, MATERIALS.bloodDecal), false, false);
         add(new THREE.Mesh(GEOMETRY.splatterDecal, MATERIALS.bloodStainDecal), false, false);
 
-        add(ObjectGenerator.createBuilding(10, 10, 10, 0x888888, true, true, 0.5), false, true);
-        add(ObjectGenerator.createBuilding(10, 10, 10, 0x888888, false, true, 0.5), false, true);
+        // --- BUILDINGS & WINDOWS (Exact live castShadow/receiveShadow flags, deterministic lit + dark windows!) ---
+        // Do NOT pass forceShadow=true here: window InstancedMeshes intentionally have receiveShadow=false in gameplay!
+        add(ObjectGenerator.createBuilding(12, 10, 12, 0x888888, true, true, 1.0), false, false);
+        add(ObjectGenerator.createBuilding(12, 10, 12, 0x888888, true, true, 0.0), false, false);
+        add(ObjectGenerator.createStorefrontBuilding(12, 10, 12, { withRoof: true, withLights: false, shopWindows: true, upperWindows: true }), false, false);
+
+        // Deterministic InstancedMesh window permutations (lit, dark, shop glass, upper window)
+        const winMats = [MATERIALS.windowLit, MATERIALS.windowDark, MATERIALS.glass, MATERIALS.upWindow];
+        for (let w = 0; w < winMats.length; w++) {
+            const wm = winMats[w];
+            if (!wm) continue;
+            const im = new THREE.InstancedMesh(GEOMETRY.plane, wm, 1);
+            im.setMatrixAt(0, _dummyMatrix);
+            im.castShadow = false;
+            im.receiveShadow = false;
+            add(im, false, false);
+        }
+
+        // --- COMPLETE MATERIALS SWEEP (Zero Runtime Recompiles Guarantee) ---
+        // Deduplicated by getMeshProgramSignature, so all 120+ MATERIALS collapse to ~25-40 unique GPU programs.
+        // Covers BOTH receiveShadow=false and receiveShadow=true, and BOTH Mesh and InstancedMesh!
+        for (const matKey in MATERIALS) {
+            if (matKey.startsWith('camp_') || matKey.startsWith('debug')) continue;
+            const mat = (MATERIALS as any)[matKey];
+            if (!mat || !mat.isMaterial) continue;
+
+            if (mat.isLineBasicMaterial || mat.isLineDashedMaterial) {
+                add(new THREE.Line(GEOMETRY.box, mat), false, false);
+                continue;
+            }
+            if (mat.isSpriteMaterial) {
+                add(new THREE.Sprite(mat), false, false);
+                continue;
+            }
+            if (mat.isPointsMaterial) {
+                add(new THREE.Points(GEOMETRY.box, mat), false, false);
+                continue;
+            }
+
+            const isLit = !!(mat.isMeshStandardMaterial || mat.isMeshPhongMaterial || mat.isMeshLambertMaterial || mat.isMeshPhysicalMaterial);
+
+            // Standard Mesh (no shadow receive)
+            const mNoShadow = new THREE.Mesh(GEOMETRY.box, mat);
+            mNoShadow.castShadow = false;
+            mNoShadow.receiveShadow = false;
+            add(mNoShadow, false, false);
+
+            // InstancedMesh (no shadow receive)
+            const iNoShadow = new THREE.InstancedMesh(GEOMETRY.plane, mat, 1);
+            iNoShadow.setMatrixAt(0, _dummyMatrix);
+            iNoShadow.castShadow = false;
+            iNoShadow.receiveShadow = false;
+            add(iNoShadow, false, false);
+
+            if (isLit) {
+                // Standard Mesh (cast + receive shadow)
+                const mShadow = new THREE.Mesh(GEOMETRY.box, mat);
+                mShadow.castShadow = true;
+                mShadow.receiveShadow = true;
+                add(mShadow, false, false);
+
+                // InstancedMesh (cast + receive shadow)
+                const iShadow = new THREE.InstancedMesh(GEOMETRY.plane, mat, 1);
+                iShadow.setMatrixAt(0, _dummyMatrix);
+                iShadow.castShadow = true;
+                iShadow.receiveShadow = true;
+                add(iShadow, false, false);
+            }
+        }
     },
 
     getLastSectorIndex: () => lastSectorIndex,

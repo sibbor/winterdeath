@@ -1006,6 +1006,26 @@ export const SectorBuilder = {
         GeneratorUtils.freeze(lightGroup);
         ctx.scene.add(lightGroup);
 
+        if (lightGroup.userData.logicalLights && ctx.dynamicLights) {
+            const len = lightGroup.userData.logicalLights.length;
+            for (let i = 0; i < len; i++) {
+                const lData = lightGroup.userData.logicalLights[i];
+                _v1_sg.copy(lData.offset);
+                _v1_sg.applyQuaternion(lightGroup.quaternion);
+                _v1_sg.add(lightGroup.position);
+
+                ctx.dynamicLights.push({
+                    isLogicalLight: true,
+                    position: new THREE.Vector3(_v1_sg.x, _v1_sg.y, _v1_sg.z),
+                    color: lData.color,
+                    intensity: lData.intensity,
+                    distance: lData.distance,
+                    flickerRate: lData.flickerRate || 0
+                } as any);
+            }
+            lightGroup.userData.logicalLights = null;
+        }
+
         SectorBuilder.addObstacle(ctx, {
             mesh: lightGroup,
             position: lightGroup.position,

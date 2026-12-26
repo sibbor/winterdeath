@@ -259,8 +259,9 @@ export class VehicleMovementSystem implements System {
 
         // --- LIGHTING SYSTEM ---
         const isEngineOn = (input !== null && state.vehicle.engineState !== VehicleEngineState.OFF);
+        const isHeadlightOn = isEngineOn && !!(state?.ui?.flashlightOn);
         if (vNodes.headlights) {
-            (vNodes.headlights.material as THREE.MeshStandardMaterial).emissiveIntensity = isEngineOn ? 5.0 : 0.0;
+            (vNodes.headlights.material as THREE.MeshStandardMaterial).emissiveIntensity = isHeadlightOn ? 5.0 : 0.0;
         }
 
         if (vNodes.brakeLights) {

@@ -452,11 +452,17 @@ export const Sector4: SectorDef = {
         plaza.receiveShadow = true;
         scene.add(plaza);
 
-        // Add some lights to the plaza - SHADOWS DISABLED TO PREVENT TEXTURE LIMIT CRASH
-        const pl = new THREE.PointLight(0xffaa00, 200, 30);
-        pl.position.set(0, 15, 0);
-        pl.castShadow = false;
-        scene.add(pl);
+        // Pool plaza light via LightSystem so NUM_POINT_LIGHTS stays constant (zero shader recompiles)
+        if (ctx.dynamicLights) {
+            ctx.dynamicLights.push({
+                isLogicalLight: true,
+                position: new THREE.Vector3(0, 15, 0),
+                color: 0xffaa00,
+                intensity: 200,
+                distance: 30,
+                flickerRate: 0
+            } as any);
+        }
 
         // --- INTERACTION TERMINALS ---
         const terminalDist = 13;
