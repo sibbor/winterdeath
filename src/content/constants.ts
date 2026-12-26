@@ -44,7 +44,7 @@ export const PHYSICS = {
     SWIM_DEPTH_MAX: 1.25,
     SWIM_DEPTH_MID: 0.95,
     WADE_DEPTH: 0.4,
-    SWIM_Y_OFFSET: 0.35,
+    SWIM_Y_OFFSET: 1.12,
     SOFT_SHOVE_RADIUS_SQ: 0.6,
     SOFT_SHOVE_FORCE: 1.2
 };

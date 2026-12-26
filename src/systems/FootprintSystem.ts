@@ -119,14 +119,14 @@ class FootprintSystemClass implements System {
                 FXSystem.spawnParticle(
                     this.scene,
                     session.state.combat.particles,
-                    position.x, position.y + 1.0, position.z,
+                    position.x, position.y + 0.95, position.z,
                     FXParticleType.SPLASH,
-                    10
+                    3
                 );
-                session.engine.systems.water?.spawnRipple(position.x, position.z, session.state.renderTime, 4.0);
+                // Conical V-wake shader in WaterSystem drives swimmer wakes (no circular ripple!)
             } else {
                 GamePlaySounds.playFootstep(MaterialType.WATER, isRight, isRushing);
-                session.engine.systems.water?.spawnRipple(position.x, position.z, session.state.renderTime, 1.5);
+                session.engine.systems.water?.spawnRipple(position.x, position.z, session.state.renderTime, 0.45);
             }
             return;
         }

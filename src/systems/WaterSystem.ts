@@ -78,14 +78,18 @@ export class WaterSurface {
         depth: number,
         shape: WaterShape,
         rippleData: THREE.Vector4[],
-        objectPositions: THREE.Vector4[]
+        objectPositions: THREE.Vector4[],
+        boatHulls: THREE.Vector4[],
+        boatHullSizes: THREE.Vector4[],
+        wakes: THREE.Vector4[],
+        wakeParams: THREE.Vector4[]
     ) {
         this.bounds = { x, z, width, depth };
 
         // Retrieve cached or pooled geometry to prevent thread blocking during loading
         const geometry = WaterGeometryPool.getGeometry(width, depth, shape);
 
-        this.material = createWaterMaterial(width, depth, rippleData, objectPositions, shape);
+        this.material = createWaterMaterial(width, depth, rippleData, objectPositions, shape, boatHulls, boatHullSizes, wakes, wakeParams);
 
         this.mesh = new THREE.Mesh(geometry, this.material);
         this.mesh.position.set(x, 0.35, z);
@@ -150,6 +154,13 @@ export class WaterSystem implements System {
 
     private rippleData: THREE.Vector4[] = [];
     private objectPositions: THREE.Vector4[] = [];
+    private boatHulls: THREE.Vector4[] = [];
+    private boatHullSizes: THREE.Vector4[] = [];
+    private wakes: THREE.Vector4[] = [];
+    private wakeParams: THREE.Vector4[] = [];
+    private _playerPrevX: number = 0;
+    private _playerPrevZ: number = 0;
+    private _playerWakeSmooth: number = 0;
     private rippleIndex: number = 0;
     private playerGroup: THREE.Group | null = null;
     private lastPlayerPos = new THREE.Vector3();
@@ -197,6 +208,14 @@ export class WaterSystem implements System {
     constructor(private scene: THREE.Scene) {
         for (let i = 0; i < WATER_SYSTEM.MAX_RIPPLES; i++) this.rippleData.push(new THREE.Vector4(0, 0, -1000, 0));
         for (let i = 0; i < WATER_SYSTEM.MAX_FLOATING_OBJECTS; i++) this.objectPositions.push(new THREE.Vector4(0, 0, 0, 0));
+        for (let i = 0; i < 4; i++) {
+            this.boatHulls.push(new THREE.Vector4(0, 0, 1, 0));
+            this.boatHullSizes.push(new THREE.Vector4(0, 0, 0, 0));
+        }
+        for (let i = 0; i < 6; i++) {
+            this.wakes.push(new THREE.Vector4(0, 0, 0, 1));
+            this.wakeParams.push(new THREE.Vector4(0, 0, 0, 0));
+        }
         for (let i = 0; i < 8; i++) this._groundUniformData.push(new THREE.Vector4(0, 0, 0, -1));
     }
 
@@ -331,7 +350,12 @@ export class WaterSystem implements System {
         const preset = WATER_BODY_PRESETS[type];
         const shape = options?.shape ?? preset.shape;
 
-        const surface = new WaterSurface(x, z, width, depth, shape, this.rippleData, this.objectPositions);
+        const surface = new WaterSurface(
+            x, z, width, depth, shape,
+            this.rippleData, this.objectPositions,
+            this.boatHulls, this.boatHullSizes,
+            this.wakes, this.wakeParams
+        );
         this.surfaces.push(surface);
         this.scene.add(surface.mesh);
 
@@ -576,12 +600,71 @@ export class WaterSystem implements System {
         SHARED_WATER_VEG_UNIFORMS.uWaveStrength.value = this._waveStrength;
 
         let objIdx = 0;
+        let boatIdx = 0;
+        let wakeIdx = 0;
 
-        // --- 1. Fill Object Positions for Foam ---
+        // --- 1. Fill Boat Hull Cutouts, Conical V-Wakes & Static Object Foam ---
+        // Swimming player gets a conical V-wake behind them (NOT a circular halo!)
         if (this.playerGroup && !session?.state?.vehicle?.active) {
             const pPos = this.playerGroup.position;
-            if (this.sampleWaterStatic(pPos.x, pPos.z) && objIdx < WATER_SYSTEM.MAX_FLOATING_OBJECTS) {
-                this.objectPositions[objIdx++].set(pPos.x, pPos.z, 1.8, 1.0);
+            if (this.sampleWaterStatic(pPos.x, pPos.z)) {
+                const isSwimming = !!session?.state?.player?.isSwimming;
+                const pdx = pPos.x - this._playerPrevX;
+                const pdz = pPos.z - this._playerPrevZ;
+                const pSpeed = delta > 0.0001 ? Math.sqrt(pdx * pdx + pdz * pdz) / delta : 0;
+                this._playerPrevX = pPos.x;
+                this._playerPrevZ = pPos.z;
+                const targetWake = isSwimming ? Math.min(1.0, pSpeed / 3.8) : Math.min(0.65, pSpeed / 4.5);
+                this._playerWakeSmooth += (targetWake - this._playerWakeSmooth) * Math.min(1.0, 6.0 * delta);
+
+                if (wakeIdx < 6 && this._playerWakeSmooth > 0.03) {
+                    const fwdX = pSpeed > 0.25 ? (pdx / (pSpeed * delta)) : Math.sin(this.playerGroup.rotation.y);
+                    const fwdZ = pSpeed > 0.25 ? (pdz / (pSpeed * delta)) : Math.cos(this.playerGroup.rotation.y);
+                    this.wakes[wakeIdx].set(pPos.x, pPos.z, fwdX, fwdZ);
+                    this.wakeParams[wakeIdx].set(this._playerWakeSmooth, isSwimming ? 5.8 : 3.2, isSwimming ? 0.55 : 0.42, 0.0);
+                    wakeIdx++;
+                } else if (!isSwimming && objIdx < WATER_SYSTEM.MAX_FLOATING_OBJECTS) {
+                    this.objectPositions[objIdx++].set(pPos.x, pPos.z, 0.9, 0.55);
+                }
+            } else {
+                this._playerPrevX = pPos.x;
+                this._playerPrevZ = pPos.z;
+                this._playerWakeSmooth = 0;
+            }
+        }
+
+        // Swimming family members also get conical V-wakes behind them
+        const familySys = session?.systems?.family || engine?.systems?.family;
+        const familyMembers = familySys?.getMembers();
+        if (familyMembers && Array.isArray(familyMembers) && !session?.state?.vehicle?.active) {
+            for (let i = 0; i < familyMembers.length && wakeIdx < 6; i++) {
+                const member = familyMembers[i];
+                if (!member || !member.mesh || !member.following) continue;
+                const mPos = member.mesh.position;
+                const ud = member.mesh.userData;
+                if (this.sampleWaterStatic(mPos.x, mPos.z)) {
+                    const lx = ud._wakePrevX ?? mPos.x;
+                    const lz = ud._wakePrevZ ?? mPos.z;
+                    const mdx = mPos.x - lx;
+                    const mdz = mPos.z - lz;
+                    const mSpeed = delta > 0.0001 ? Math.sqrt(mdx * mdx + mdz * mdz) / delta : 0;
+                    ud._wakePrevX = mPos.x;
+                    ud._wakePrevZ = mPos.z;
+                    const prevSmooth = ud._wakeSmooth || 0;
+                    const smooth = prevSmooth + (Math.min(0.9, mSpeed / 3.8) - prevSmooth) * Math.min(1.0, 6.0 * delta);
+                    ud._wakeSmooth = smooth;
+                    if (smooth > 0.03) {
+                        const fwdX = mSpeed > 0.25 ? (mdx / (mSpeed * delta)) : Math.sin(member.mesh.rotation.y);
+                        const fwdZ = mSpeed > 0.25 ? (mdz / (mSpeed * delta)) : Math.cos(member.mesh.rotation.y);
+                        this.wakes[wakeIdx].set(mPos.x, mPos.z, fwdX, fwdZ);
+                        this.wakeParams[wakeIdx].set(smooth, 4.6, 0.45, 0.0);
+                        wakeIdx++;
+                    }
+                } else {
+                    ud._wakePrevX = mPos.x;
+                    ud._wakePrevZ = mPos.z;
+                    ud._wakeSmooth = 0;
+                }
             }
         }
 
@@ -594,9 +677,38 @@ export class WaterSystem implements System {
         for (let i = 0; i < bLen; i++) {
             const props = this.waterBodies[i].floatingProps;
             for (let j = 0; j < props.length; j++) {
+                const p = props[j];
+                if (p.userData.isBoat) {
+                    // Register tapered hull cutout (prevents water/waves clipping through the wooden floor!)
+                    if (boatIdx < 4) {
+                        const yaw = p.rotation.y;
+                        this.boatHulls[boatIdx].set(p.position.x, p.position.z, Math.cos(yaw), Math.sin(yaw));
+                        // Matches VehicleGenerator.createBoat() dimensions (S = 1.5 -> halfW ~ 1.72, halfL ~ 4.45)
+                        this.boatHullSizes[boatIdx].set(1.72, 4.45, 1.0, 0.0);
+                        boatIdx++;
+                    }
+                    // Register conical V-wake behind the boat stern when moving!
+                    if (wakeIdx < 6) {
+                        const vel = (p.userData.state?.velocity || p.userData.velocity) as THREE.Vector3 | undefined;
+                        const speed = vel ? Math.sqrt(vel.x * vel.x + vel.z * vel.z) : 0;
+                        const prevSmooth = p.userData._boatWakeSmooth || 0;
+                        const smooth = prevSmooth + (Math.min(1.0, speed / 8.0) - prevSmooth) * Math.min(1.0, 5.0 * delta);
+                        p.userData._boatWakeSmooth = smooth;
+                        if (smooth > 0.025) {
+                            const fwdX = Math.sin(p.rotation.y);
+                            const fwdZ = Math.cos(p.rotation.y);
+                            // Anchor wake right at the boat's stern transom
+                            const sternX = p.position.x - fwdX * 3.6;
+                            const sternZ = p.position.z - fwdZ * 3.6;
+                            this.wakes[wakeIdx].set(sternX, sternZ, fwdX, fwdZ);
+                            this.wakeParams[wakeIdx].set(smooth, 7.5 + smooth * 6.5, 1.55, 1.0);
+                            wakeIdx++;
+                        }
+                    }
+                    continue;
+                }
                 if (objIdx < WATER_SYSTEM.MAX_FLOATING_OBJECTS) {
-                    const p = props[j];
-                    const radius = p.userData.radius || (p.userData.isBoat ? 3.8 : 1.8);
+                    const radius = p.userData.radius || 1.8;
                     this.objectPositions[objIdx++].set(p.position.x, p.position.z, radius, 1.0);
                 }
             }
@@ -613,6 +725,8 @@ export class WaterSystem implements System {
             }
         }
         for (let i = objIdx; i < WATER_SYSTEM.MAX_FLOATING_OBJECTS; i++) this.objectPositions[i].set(0, 0, 0, 0);
+        for (let i = boatIdx; i < 4; i++) this.boatHullSizes[i].set(0, 0, 0, 0);
+        for (let i = wakeIdx; i < 6; i++) this.wakeParams[i].set(0, 0, 0, 0);
 
         // --- 2. Update Surfaces ---
         let skyLightColor: THREE.Color | null = null;
@@ -680,17 +794,16 @@ export class WaterSystem implements System {
                 if (speedSq > 0.1 && !isPassive) {
                     // Throttling: Only run splash/sound if the cooldown time has passed
                     if (!p.userData.nextSplash || renderTime > p.userData.nextSplash) {
-
-                        this.spawnRipple(p.position.x, p.position.z, renderTime, 0.7);
+                        // Boats use the conical V-wake shader instead of circular ripples!
+                        if (!p.userData.isBoat) {
+                            this.spawnRipple(p.position.x, p.position.z, renderTime, 0.55);
+                        }
 
                         // Generate splash particles if moving very fast (e.g. boat driving)
                         if (speedSq > 10.0 && this.spawnParticleCb && Math.random() < 0.6) {
                             this.spawnParticleCb(p.position.x, p.position.y + 0.2, p.position.z, FXParticleType.SPLASH, 3);
                         }
 
-                        // Set next allowed splash — fixed 200ms interval; variation is natural
-                        // from different props moving at different speeds and positions.
-                        // NOTE: Math.random() removed from hot-path to maintain Zero-GC contract.
                         p.userData.nextSplash = renderTime + 200;
                     }
                 }
@@ -796,13 +909,20 @@ export class WaterSystem implements System {
                 const distSq = dx * dx + dz * dz;
 
                 if (distSq > 0.49) { // ~0.7m movement threshold
-                    this.emitSplash(session?.state?.player?.isSwimming ? WaterSplashType.SWIM : WaterSplashType.STEP, pos.x, pos.z, now, 1.0);
+                    // Swimmers use the conical V-wake shader; only emit splash particles + audio (no circular ripple!)
+                    if (session?.state?.player?.isSwimming) {
+                        if (this.spawnParticleCb && Math.random() < 0.5) {
+                            this.spawnParticleCb(pos.x, _buoyancyResult.baseWaterLevel + 0.05, pos.z, FXParticleType.SPLASH, 2);
+                        }
+                    } else {
+                        this.emitSplash(WaterSplashType.STEP, pos.x, pos.z, now, 0.85);
+                    }
                     this.lastPlayerPos.copy(pos);
                     this.stepTimer = 0;
                 } else if (distSq < 0.001) {
                     this.stepTimer += dt;
-                    if (this.stepTimer > 0.45) {
-                        this.spawnRipple(pos.x, pos.z, now, 0.48);
+                    if (this.stepTimer > 0.65) {
+                        this.spawnRipple(pos.x, pos.z, now, 0.30);
                         this.stepTimer = 0;
                         this.lastPlayerPos.copy(pos);
                     }
@@ -814,7 +934,7 @@ export class WaterSystem implements System {
 
         if (!session) return;
 
-        // 2. Active Vehicle interaction (boats & driving in shallow water)
+        // 2. Active Vehicle interaction (boats use conical V-wakes; land vehicles in shallow water still splash)
         const vehicleMesh = session.state?.vehicle?.mesh;
         if (vehicleMesh) {
             const vPos = vehicleMesh.position;
@@ -823,11 +943,13 @@ export class WaterSystem implements System {
                 const speedSq = vel ? (vel.x * vel.x + vel.z * vel.z) : 0;
                 if (speedSq > 0.25) {
                     if (!vehicleMesh.userData.nextWaterRipple || now > vehicleMesh.userData.nextWaterRipple) {
-                        this.spawnRipple(vPos.x, vPos.z, now, 1.4);
-                        if (this.spawnParticleCb && speedSq > 4.0) {
-                            this.spawnParticleCb(vPos.x, _buoyancyResult.baseWaterLevel + 0.1, vPos.z, FXParticleType.SPLASH, 4);
+                        if (!vehicleMesh.userData.isBoat) {
+                            this.spawnRipple(vPos.x, vPos.z, now, 1.1);
                         }
-                        vehicleMesh.userData.nextWaterRipple = now + 150;
+                        if (this.spawnParticleCb && speedSq > 4.0) {
+                            this.spawnParticleCb(vPos.x, _buoyancyResult.baseWaterLevel + 0.1, vPos.z, FXParticleType.SPLASH, 3);
+                        }
+                        vehicleMesh.userData.nextWaterRipple = now + 180;
                     }
                 }
             }
@@ -1039,6 +1161,13 @@ export class WaterSystem implements System {
         for (let i = 0; i < WATER_SYSTEM.MAX_FLOATING_OBJECTS; i++) {
             this.objectPositions[i].set(0, 0, 0, 0);
         }
+        for (let i = 0; i < 4; i++) {
+            this.boatHullSizes[i].set(0, 0, 0, 0);
+        }
+        for (let i = 0; i < 6; i++) {
+            this.wakeParams[i].set(0, 0, 0, 0);
+        }
+        this._playerWakeSmooth = 0;
         this.playerWasInWater = false;
         this.stepTimer = 0;
         this._lastSplashSoundMs = 0;
@@ -1054,6 +1183,10 @@ export class WaterSystem implements System {
         for (let i = 0; i < WATER_SYSTEM.MAX_RIPPLES; i++) {
             this.rippleData[i].set(0, 0, -1000, 0);
         }
+        for (let i = 0; i < 6; i++) {
+            this.wakeParams[i].set(0, 0, 0, 0);
+        }
+        this._playerWakeSmooth = 0;
         this._dynamicFoamCount = 0;
         this.playerWasInWater = false;
         this.stepTimer = 0;

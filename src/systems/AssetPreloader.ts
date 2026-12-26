@@ -806,6 +806,7 @@ export const AssetPreloader = {
         // --- SPECIAL SHADER PERMUTATIONS (Bypass Runtime Compilation Stutter) ---
         add(new THREE.Mesh(GEOMETRY.chestGlow, MATERIALS.chestGlow), false, false);
         add(new THREE.Mesh(GEOMETRY.chestBigGlow, MATERIALS.chestBigGlow), false, false);
+        add(new THREE.Mesh(GEOMETRY.fakeBrakeGlow, MATERIALS.brakeGlow), false, false);
         add(new THREE.Mesh(GEOMETRY.shard, MATERIALS.glassShard), true, false);
         add(new THREE.Mesh(GEOMETRY.grenade, MATERIALS.grenade), false, true);
         add(new THREE.Mesh(GEOMETRY.molotov, MATERIALS.molotov), false, true);

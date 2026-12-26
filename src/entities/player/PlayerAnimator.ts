@@ -237,8 +237,8 @@ function updateArticulatedLimbs(
         const kickDraw = Math.max(0, Math.sin(strokePhase - 0.9));
         const kickSnap = Math.max(0, -Math.sin(strokePhase - 0.9));
 
-        hipPitchTarget = 1.38 + Math.sin(strokePhase) * 0.06;
-        hipBobY = 0.08 + Math.sin(strokePhase) * 0.05;
+        hipPitchTarget = 1.24 + Math.sin(strokePhase) * 0.05;
+        hipBobY = -0.02 + Math.sin(strokePhase) * 0.035;
 
         // Symmetrical frog-kick: draw knees up & splay outward, then whip straight back together
         lHipX = -0.15 - kickDraw * 0.62 + kickSnap * 0.16;
@@ -247,7 +247,8 @@ function updateArticulatedLimbs(
         rHipZ = -0.08 - kickDraw * 0.44;
         lKneeX = 0.10 + kickDraw * 1.42;
         rKneeX = 0.10 + kickDraw * 1.42;
-        torsoX = -0.06 + Math.sin(strokePhase) * 0.05;
+        torsoX = -0.18 + Math.sin(strokePhase) * 0.04;
+        headX = -0.92;
     } else if (animState.isCelebrating) {
         gaitPhase += dt * 15.0;
         animState.stridePhase = gaitPhase;
@@ -1008,9 +1009,9 @@ export const PlayerAnimator = {
             bob = Math.sin(t * swimSpeed);
             if (rig) {
                 rotationX = 0;
-                positionY = bob * 0.08;
+                positionY = bob * 0.035;
                 scaleY = 1.0;
-                rotationZ = Math.sin(t * swimSpeed * 0.5) * 0.05;
+                rotationZ = Math.sin(t * swimSpeed * 0.5) * 0.04;
             } else {
                 rotationX = 1.35;
                 positionY = -0.7 + bob * 0.15;

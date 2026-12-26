@@ -28,6 +28,7 @@ for (const geo of Object.values(SHARED_GEOMETRIES)) {
 }
 
 let cachedBoatGeo: THREE.BufferGeometry | null = null;
+let cachedBoatMat: THREE.MeshStandardMaterial | null = null;
 const vehicleBodyCache: Record<number, THREE.MeshStandardMaterial> = {};
 
 
@@ -67,45 +68,183 @@ export const createSignMesh = (text: string, width: number, height: number, text
 export const VehicleGenerator = {
 
     createBoat: (): THREE.Mesh => {
-        const boatMat = MATERIALS.deadWood; // Återanvänd befintligt trämaterial
+        if (!cachedBoatMat) {
+            cachedBoatMat = new THREE.MeshStandardMaterial({
+                color: 0xffffff,
+                vertexColors: true,
+                roughness: 0.84,
+                metalness: 0.04,
+                flatShading: true,
+                side: THREE.DoubleSide
+            });
+            cachedBoatMat.userData.isSharedAsset = true;
+        }
 
         if (!cachedBoatGeo) {
             const parts: THREE.BufferGeometry[] = [];
-            const addPart = (w: number, h: number, d: number, tx: number, ty: number, tz: number, rx = 0, ry = 0, rz = 0) => {
-                const geo = new THREE.BoxGeometry(w * S, h * S, d * S);
-                const quat = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz));
-                _m1.compose(_v1.set(tx * S, ty * S, tz * S), quat, new THREE.Vector3(1, 1, 1));
-                geo.applyMatrix4(_m1);
-                parts.push(geo);
+            const tmpColor = new THREE.Color();
+            const quatScratch = new THREE.Quaternion();
+            const eulerScratch = new THREE.Euler();
+            const scaleScratch = new THREE.Vector3(1, 1, 1);
+
+            const colorGeo = (geo: THREE.BufferGeometry, hex: number) => {
+                const g = geo.index ? geo.toNonIndexed() : geo;
+                if (g.attributes.uv) g.deleteAttribute('uv');
+                const count = g.attributes.position.count;
+                const colors = new Float32Array(count * 3);
+                tmpColor.setHex(hex);
+                for (let i = 0; i < count; i++) {
+                    colors[i * 3] = tmpColor.r;
+                    colors[i * 3 + 1] = tmpColor.g;
+                    colors[i * 3 + 2] = tmpColor.b;
+                }
+                g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+                if (!g.attributes.normal) g.computeVertexNormals();
+                return g;
             };
 
-            const hullLength = 6.5;
-            addPart(0.15, 0.3, hullLength + 0.5, 0, -0.2, 0);
-            addPart(0.9, 0.08, hullLength, 0.4, -0.05, 0, 0, 0, 0.15);
-            addPart(0.9, 0.08, hullLength, -0.4, -0.05, 0, 0, 0, -0.15);
-            addPart(0.1, 0.7, hullLength + 0.2, 0.85, 0.3, 0, 0, 0, -0.4);
-            addPart(0.1, 0.7, hullLength + 0.2, -0.85, 0.3, 0, 0, 0, 0.4);
-            addPart(0.1, 0.6, hullLength + 0.4, 1.1, 0.7, 0, 0, 0, -0.25);
-            addPart(0.1, 0.6, hullLength + 0.4, -1.1, 0.7, 0, 0, 0, 0.25);
+            const addBox = (
+                w: number, h: number, d: number,
+                tx: number, ty: number, tz: number,
+                hex: number,
+                rx = 0, ry = 0, rz = 0
+            ) => {
+                const raw = new THREE.BoxGeometry(w * S, h * S, d * S);
+                eulerScratch.set(rx, ry, rz);
+                quatScratch.setFromEuler(eulerScratch);
+                _m1.compose(_v1.set(tx * S, ty * S, tz * S), quatScratch, scaleScratch);
+                raw.applyMatrix4(_m1);
+                parts.push(colorGeo(raw, hex));
+                raw.dispose();
+            };
 
-            const bowZ = 1.0 + hullLength / 2;
-            addPart(0.1, 0.7, 2.5, 0.5, 0.35, bowZ, 0, -0.6, -0.3);
-            addPart(0.1, 0.7, 2.5, -0.5, 0.35, bowZ, 0, 0.6, 0.3);
-            addPart(0.2, 1.2, 0.25, 0, 0.4, bowZ, 0.1, 0, 0);
+            const addCyl = (
+                rTop: number, rBot: number, len: number,
+                tx: number, ty: number, tz: number,
+                hex: number,
+                rx = 0, ry = 0, rz = 0
+            ) => {
+                const raw = new THREE.CylinderGeometry(rTop * S, rBot * S, len * S, 6);
+                eulerScratch.set(rx, ry, rz);
+                quatScratch.setFromEuler(eulerScratch);
+                _m1.compose(_v1.set(tx * S, ty * S, tz * S), quatScratch, scaleScratch);
+                raw.applyMatrix4(_m1);
+                parts.push(colorGeo(raw, hex));
+                raw.dispose();
+            };
 
-            addPart(2.4, 1.0, 0.15, 0, 0.5, -(hullLength / 2 + 0.1), -0.2, 0, 0);
-            addPart(1.2, 0.05, 4.0, 0, 0.05, 0.5);
-            addPart(2.2, 0.08, 0.6, 0, 0.6, 1.8);
-            addPart(2.3, 0.08, 0.7, 0, 0.6, -0.5);
-            addPart(1.5, 0.08, 0.5, 0, 0.65, -2.8);
+            // --- PARAMETRIC NORDIC WOODEN ROWBOAT (TRÄEKA) HULL ---
+            // Warm weathered pine/oak palette (reads clearly even under night flashlight!)
+            const COL_HULL_OUTER = 0x7c4e2d;  // Warm weathered tarred pine hull
+            const COL_HULL_LOWER = 0x613b20;  // Darker wet lower strakes
+            const COL_GUNWALE    = 0x4b2c17;  // Dark oak gunwale & keel trim
+            const COL_BENCH      = 0x9b6b3f;  // Sun-bleached pine seats (tofter)
+            const COL_FLOOR      = 0x875c36;  // Duckboards (durkplankor)
+            const COL_OAR        = 0xb48453;  // Light ash wooden oars
+            const COL_IRON       = 0x2c3036;  // Forged iron oarlocks (årtullar)
+
+            // 9 smooth cross-sections from flat transom stern (z = -2.8) to pointed upturned bow (z = +3.1)
+            interface HullSection { z: number; botW: number; chineW: number; topW: number; keelY: number; chineY: number; topY: number; }
+            const sections: HullSection[] = [
+                { z: -2.80, botW: 0.48, chineW: 0.66, topW: 0.78, keelY: -0.02, chineY: 0.14, topY: 0.70 }, // Stern transom
+                { z: -2.10, botW: 0.58, chineW: 0.82, topW: 0.98, keelY: -0.10, chineY: 0.08, topY: 0.66 },
+                { z: -1.10, botW: 0.68, chineW: 0.96, topW: 1.12, keelY: -0.15, chineY: 0.04, topY: 0.63 },
+                { z:  0.00, botW: 0.70, chineW: 0.98, topW: 1.15, keelY: -0.16, chineY: 0.04, topY: 0.62 }, // Midship widest
+                { z:  1.00, botW: 0.60, chineW: 0.86, topW: 1.04, keelY: -0.13, chineY: 0.07, topY: 0.66 },
+                { z:  1.85, botW: 0.42, chineW: 0.64, topW: 0.82, keelY: -0.06, chineY: 0.14, topY: 0.73 },
+                { z:  2.55, botW: 0.20, chineW: 0.34, topW: 0.48, keelY:  0.06, chineY: 0.25, topY: 0.82 },
+                { z:  3.10, botW: 0.03, chineW: 0.04, topW: 0.05, keelY:  0.22, chineY: 0.42, topY: 0.94 }, // Sharp upturned bow stem
+            ];
+
+            // Helper to emit a watertight quad (2 triangles) with vertex color
+            const hullPos: number[] = [];
+            const hullCol: number[] = [];
+            const pushTri = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number, hex: number) => {
+                hullPos.push(ax * S, ay * S, az * S, bx * S, by * S, bz * S, cx * S, cy * S, cz * S);
+                tmpColor.setHex(hex);
+                hullCol.push(tmpColor.r, tmpColor.g, tmpColor.b, tmpColor.r, tmpColor.g, tmpColor.b, tmpColor.r, tmpColor.g, tmpColor.b);
+            };
+            const pushQuad = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number, dx: number, dy: number, dz: number, hex: number) => {
+                pushTri(ax, ay, az, bx, by, bz, cx, cy, cz, hex);
+                pushTri(ax, ay, az, cx, cy, cz, dx, dy, dz, hex);
+            };
+
+            for (let i = 0; i < sections.length - 1; i++) {
+                const a = sections[i];
+                const b = sections[i + 1];
+                // Bottom floor panels (keel -> chine, both sides)
+                pushQuad(0, a.keelY, a.z,  a.chineW, a.chineY, a.z,  b.chineW, b.chineY, b.z,  0, b.keelY, b.z, COL_HULL_LOWER);
+                pushQuad(0, a.keelY, a.z,  0, b.keelY, b.z,  -b.chineW, b.chineY, b.z,  -a.chineW, a.chineY, a.z, COL_HULL_LOWER);
+
+                // Side clinker planks (chine -> mid-side -> gunwale, both sides)
+                const aMidW = (a.chineW + a.topW) * 0.52;
+                const bMidW = (b.chineW + b.topW) * 0.52;
+                const aMidY = (a.chineY + a.topY) * 0.5;
+                const bMidY = (b.chineY + b.topY) * 0.5;
+
+                // Lower strake
+                pushQuad(a.chineW, a.chineY, a.z,  aMidW, aMidY, a.z,  bMidW, bMidY, b.z,  b.chineW, b.chineY, b.z, COL_HULL_LOWER);
+                pushQuad(-a.chineW, a.chineY, a.z,  -b.chineW, b.chineY, b.z,  -bMidW, bMidY, b.z,  -aMidW, aMidY, a.z, COL_HULL_LOWER);
+                // Upper strake
+                pushQuad(aMidW, aMidY, a.z,  a.topW, a.topY, a.z,  b.topW, b.topY, b.z,  bMidW, bMidY, b.z, COL_HULL_OUTER);
+                pushQuad(-aMidW, aMidY, a.z,  -bMidW, bMidY, b.z,  -b.topW, b.topY, b.z,  -a.topW, a.topY, a.z, COL_HULL_OUTER);
+
+                // Thick gunwale rim (reling) along top edge so top-down silhouette looks crisp & sturdy
+                const rimIn = 0.11;
+                pushQuad(a.topW, a.topY, a.z,  a.topW - rimIn, a.topY, a.z,  b.topW - rimIn, b.topY, b.z,  b.topW, b.topY, b.z, COL_GUNWALE);
+                pushQuad(-a.topW, a.topY, a.z,  -b.topW, b.topY, b.z,  -b.topW + rimIn, b.topY, b.z,  -a.topW + rimIn, a.topY, a.z, COL_GUNWALE);
+            }
+
+            // Solid flat stern transom (akterspegel) closing section[0] cleanly
+            const s0 = sections[0];
+            pushQuad(-s0.chineW, s0.chineY, s0.z,  s0.chineW, s0.chineY, s0.z,  s0.topW, s0.topY, s0.z,  -s0.topW, s0.topY, s0.z, COL_HULL_OUTER);
+            pushTri(0, s0.keelY, s0.z,  s0.chineW, s0.chineY, s0.z,  -s0.chineW, s0.chineY, s0.z, COL_HULL_LOWER);
+
+            const hullGeo = new THREE.BufferGeometry();
+            hullGeo.setAttribute('position', new THREE.Float32BufferAttribute(hullPos, 3));
+            hullGeo.setAttribute('color', new THREE.Float32BufferAttribute(hullCol, 3));
+            hullGeo.computeVertexNormals();
+            parts.push(hullGeo);
+
+            // External keel timber + vertical bow stem post
+            addBox(0.12, 0.14, 5.4, 0, -0.17, -0.05, COL_GUNWALE);
+            addBox(0.12, 0.85, 0.16, 0, 0.56, 3.08, COL_GUNWALE, 0.24, 0, 0);
+
+            // Interior duckboard floor planks (durkplankor)
+            for (let p = -2; p <= 2; p++) {
+                const len = Math.abs(p) === 2 ? 3.2 : (Math.abs(p) === 1 ? 4.0 : 4.4);
+                addBox(0.18, 0.05, len, p * 0.22, 0.07, -0.15, COL_FLOOR);
+            }
+
+            // Interior wooden ribs (spant) across floor for authentic craft detail
+            for (const rz of [-1.8, -0.9, 0.0, 0.9, 1.7]) {
+                const ribW = rz > 1.4 ? 1.15 : (rz < -1.5 ? 1.35 : 1.72);
+                addBox(ribW, 0.06, 0.08, 0, 0.05, rz, COL_GUNWALE);
+            }
+
+            // Three wooden thwarts / benches (aktertoft, mittoft, förtoft)
+            addBox(1.48, 0.08, 0.56, 0, 0.52, -2.42, COL_BENCH); // Stern seat
+            addBox(2.04, 0.09, 0.52, 0, 0.48, -0.10, COL_BENCH); // Midship rowing bench
+            addBox(1.32, 0.08, 0.54, 0, 0.56,  1.92, COL_BENCH); // Bow triangular-feel fore seat
+
+            // Iron oarlocks (årtullar) on both gunwales
+            addBox(0.08, 0.14, 0.10,  1.10, 0.68, 0.25, COL_IRON);
+            addBox(0.08, 0.14, 0.10, -1.10, 0.68, 0.25, COL_IRON);
+
+            // Two wooden oars stowed neatly along port & starboard sides
+            for (const side of [-1, 1]) {
+                // Oar shaft
+                addCyl(0.032, 0.038, 3.1, side * 0.82, 0.56, -0.25, COL_OAR, Math.PI * 0.5, side * 0.07, 0);
+                // Flat oar blade toward stern
+                addBox(0.16, 0.03, 0.72, side * 0.72, 0.56, -1.95, COL_OAR, 0, side * 0.07, 0);
+            }
 
             cachedBoatGeo = BufferGeometryUtils.mergeGeometries(parts, false);
             if (cachedBoatGeo) cachedBoatGeo.userData.isSharedAsset = true;
-            // CRITICAL: Cleanup memory
             for (let i = 0; i < parts.length; i++) parts[i].dispose();
         }
 
-        const boatMesh = new THREE.Mesh(cachedBoatGeo, boatMat);
+        const boatMesh = new THREE.Mesh(cachedBoatGeo, cachedBoatMat);
         boatMesh.castShadow = true;
         boatMesh.receiveShadow = true;
         return boatMesh;

@@ -65,6 +65,10 @@ export interface WaterUniforms {
     uWaterDepth: { value: number };
     uRipples: { value: THREE.Vector4[] };
     uObjectPositions: { value: THREE.Vector4[] };
+    uBoatHulls: { value: THREE.Vector4[] };
+    uBoatHullSizes: { value: THREE.Vector4[] };
+    uWakes: { value: THREE.Vector4[] };
+    uWakeParams: { value: THREE.Vector4[] };
     uLightPosition: { value: THREE.Vector3 };
     uSkyLightColor: { value: THREE.Color };
     uSkyLightIntensity: { value: number };
@@ -145,6 +149,10 @@ const vertexShader = `
     uniform float uWaveStrength;
     uniform vec2 uWaterDirection;
     uniform vec4 uRipples[${WATER_SYSTEM.MAX_RIPPLES}];
+    uniform vec4 uBoatHulls[4];
+    uniform vec4 uBoatHullSizes[4];
+    uniform vec4 uWakes[6];
+    uniform vec4 uWakeParams[6];
     uniform sampler2D uNoiseTexture; 
     uniform vec2 uPlaneSize;
     uniform float uIsCircle;
@@ -199,16 +207,16 @@ const vertexShader = `
             float d = distance(worldPosition.xz, rip.xy);
             float age = (uTime * 1000.0) - rip.z;
 
-            // 1. Water Column / Splash Geyser (strong impacts/explosions)
-            if (rip.w > 1.5 && age > 0.0 && age < 1200.0) {
+            // 1. Water Column / Splash Geyser (ONLY true explosions & heavy vehicle plunges — never swimming!)
+            if (rip.w > 2.2 && age > 0.0 && age < 1200.0) {
                 float progress = age / 1200.0;
-                float colHeight = sin(progress * 3.14159) * (rip.w * 2.8);
-                float colRadius = 0.55 + (1.0 - progress) * (rip.w * 0.65);
+                float colHeight = sin(progress * 3.14159) * min(2.6, (rip.w - 1.6) * 1.15);
+                float colRadius = 0.65 + (1.0 - progress) * min(2.4, rip.w * 0.55);
 
                 if (d < colRadius) {
                     float radialFactor = 1.0 - (d / colRadius);
                     float colNoise = texture2D(uNoiseTexture, worldPosition.xz * 0.15 + vec2(0.0, uTime * 2.0)).r;
-                    columnSum += colHeight * radialFactor * (0.65 + colNoise * 0.7);
+                    columnSum += colHeight * radialFactor * radialFactor * (0.65 + colNoise * 0.55);
                 }
             }
 
@@ -226,7 +234,45 @@ const vertexShader = `
             }
         }
 
-        vWaveHeight = baseWave + clamp(rippleSum * 0.34, -0.65, 0.65) + columnSum + (noiseDetail * 0.06) * edgeDampen;
+        // 3. Conical V-shaped Kelvin wakes behind boats and swimming players/family members
+        float wakeWaveSum = 0.0;
+        for (int i = 0; i < 6; i++) {
+            vec4 wp = uWakeParams[i];
+            if (wp.x < 0.02) continue;
+            vec4 w = uWakes[i];
+            vec2 fwd = w.zw;
+            vec2 perp = vec2(-fwd.y, fwd.x);
+            vec2 rel = worldPosition.xz - w.xy;
+            float behind = -dot(rel, fwd);
+            if (behind > 0.0 && behind < wp.y) {
+                float lateral = abs(dot(rel, perp));
+                float t = behind / wp.y;
+                float coneHalfW = wp.z * 0.45 + behind * 0.40;
+                float armDist = abs(lateral - coneHalfW);
+                float armThick = 0.38 + behind * 0.14;
+                float arm = exp(-(armDist * armDist) / (armThick * armThick));
+                float fade = smoothstep(0.0, 0.14, t) * (1.0 - t) * (1.0 - t * 0.4);
+                float waveOsc = 0.65 + 0.35 * sin(behind * 2.6 - uTime * 7.2);
+                float amp = (wp.w > 0.5 ? 0.24 : 0.12) * wp.x;
+                wakeWaveSum += arm * fade * waveOsc * amp;
+            }
+        }
+
+        // Suppress water mesh displacement inside boat hulls so waves never poke through the floor
+        float hullSuppress = 1.0;
+        for (int i = 0; i < 4; i++) {
+            vec4 hs = uBoatHullSizes[i];
+            if (hs.z < 0.5) continue;
+            vec4 hb = uBoatHulls[i];
+            vec2 rel = worldPosition.xz - hb.xy;
+            float lz = rel.x * hb.w + rel.y * hb.z;
+            float lx = rel.x * hb.z - rel.y * hb.w;
+            if (abs(lz) < hs.y + 0.4 && abs(lx) < hs.x + 0.4) {
+                hullSuppress = 0.0;
+            }
+        }
+
+        vWaveHeight = (baseWave + clamp(rippleSum * 0.34, -0.55, 0.55) + min(columnSum, 2.8) + min(wakeWaveSum, 0.36) + (noiseDetail * 0.06) * edgeDampen) * hullSuppress;
         worldPosition.y += vWaveHeight;
 
         vWorldPos = worldPosition.xyz;
@@ -250,6 +296,10 @@ const fragmentShader = `
     uniform vec3 uSkyLightColor;
     uniform float uSkyLightIntensity;
     uniform vec4 uObjectPositions[${WATER_SYSTEM.MAX_FLOATING_OBJECTS}];
+    uniform vec4 uBoatHulls[4];
+    uniform vec4 uBoatHullSizes[4];
+    uniform vec4 uWakes[6];
+    uniform vec4 uWakeParams[6];
     uniform vec2 uPlaneSize;
     uniform float uIsCircle;
     uniform float uWaterDepth;
@@ -289,6 +339,30 @@ const fragmentShader = `
         }
 
         float depthFactor = smoothstep(0.0, uWaterDepth, distToEdge);
+
+        // --- BOAT HULL CUTOUT (Water & waves NEVER clip through the wooden boat floor!) ---
+        float boatHullRimFoam = 0.0;
+        for (int i = 0; i < 4; i++) {
+            vec4 hs = uBoatHullSizes[i];
+            if (hs.z < 0.5) continue;
+            vec4 hb = uBoatHulls[i];
+            vec2 rel = vWorldPos.xz - hb.xy;
+            // Local boat frame: +lz = bow (front), +lx = starboard
+            float lz = rel.x * hb.w + rel.y * hb.z;
+            float lx = rel.x * hb.z - rel.y * hb.w;
+            float u = (lz + hs.y) / (2.0 * hs.y); // 0 = stern, 1 = bow
+            if (u > -0.08 && u < 1.08) {
+                // Tapered rowboat hull width profile: flat stern (0.68), widest midship (1.0), sharp bow (0.04)
+                float uc = clamp(u, 0.0, 1.0);
+                float bowTaper = uc < 0.52 ? mix(0.68, 1.0, smoothstep(0.0, 0.52, uc)) : mix(1.0, 0.04, pow((uc - 0.52) / 0.48, 1.35));
+                float localHalfW = hs.x * bowTaper;
+                float sideDist = abs(lx) - localHalfW;
+                float endDist = max(-lz - hs.y, lz - hs.y);
+                float hullSdf = max(sideDist, endDist);
+                if (hullSdf < -0.06) discard;
+                boatHullRimFoam += (1.0 - smoothstep(-0.06, 0.42, hullSdf)) * 0.65;
+            }
+        }
 
         // Geometric surface normal from world derivatives (driven by WindSystem Gerstner waves)
         vec3 fdx = dFdx(vWorldPos);
@@ -371,12 +445,38 @@ const fragmentShader = `
         float edgeN2 = vnoise(vWorldPos.xz * 5.2 + vec2(uTime * 0.08, uTime * 0.10));
         float foamNoise = edgeN1 * 0.68 + edgeN2 * 0.32;
 
+        // --- Conical V-shaped Kelvin wake foam behind boats and swimming players/family ---
+        float wakeFoamSum = 0.0;
+        for (int i = 0; i < 6; i++) {
+            vec4 wp = uWakeParams[i];
+            if (wp.x < 0.02) continue;
+            vec4 w = uWakes[i];
+            vec2 fwd = w.zw;
+            vec2 perp = vec2(-fwd.y, fwd.x);
+            vec2 rel = vWorldPos.xz - w.xy;
+            float behind = -dot(rel, fwd);
+            if (behind > 0.0 && behind < wp.y) {
+                float lateral = abs(dot(rel, perp));
+                float t = behind / wp.y;
+                float coneHalfW = wp.z * 0.45 + behind * 0.40;
+                float armDist = abs(lateral - coneHalfW);
+                float armThick = (wp.w > 0.5 ? 0.36 : 0.24) + behind * 0.12;
+                float vArms = exp(-(armDist * armDist) / (armThick * armThick));
+                // Subtle frothy prop/kick trail right down the center behind the stern/feet
+                float centerTrail = exp(-(lateral * lateral) / (wp.z * wp.z * 0.35 + 0.08)) * (1.0 - smoothstep(0.0, 0.55, t)) * 0.55;
+                float rippleStripes = 0.72 + 0.28 * sin(behind * 3.8 - uTime * 8.5);
+                float fade = smoothstep(0.0, 0.08, t) * (1.0 - t);
+                wakeFoamSum += (vArms * rippleStripes + centerTrail) * fade * wp.x;
+            }
+        }
+
         float objFoam = smoothstep(0.26, 0.72, objProximity * (0.45 + 0.65 * foamNoise));
+        float wakeFoam = smoothstep(0.14, 0.62, (wakeFoamSum + boatHullRimFoam) * (0.55 + 0.60 * foamNoise));
         float breathe = sin(uTime * 0.85) * 0.22;
         float shoreBand = 1.0 - smoothstep(0.0, 1.7 + breathe, distToEdge);
         float shoreFoam = shoreBand * smoothstep(0.28, 0.78, foamNoise) * 0.85;
 
-        float finalFoam = clamp(shoreFoam + objFoam + crestFoam * 0.65, 0.0, 1.0);
+        float finalFoam = clamp(shoreFoam + objFoam + wakeFoam + crestFoam * 0.65, 0.0, 1.0);
         vec3 finalColor = mix(waterColor, uFoamColor, finalFoam * 0.88);
 
         float defaultOpacity = clamp(0.42 + 0.36 * depthFactor + fres * 0.20 + finalFoam * 0.26, 0.32, 0.92);
@@ -393,7 +493,11 @@ export function createWaterMaterial(
     depth: number,
     ripples: THREE.Vector4[],
     objectPositions: THREE.Vector4[],
-    shape: WaterShape = WaterShape.RECT
+    shape: WaterShape = WaterShape.RECT,
+    boatHulls?: THREE.Vector4[],
+    boatHullSizes?: THREE.Vector4[],
+    wakes?: THREE.Vector4[],
+    wakeParams?: THREE.Vector4[]
 ): THREE.ShaderMaterial {
     const mat = new THREE.ShaderMaterial({
         vertexShader,
@@ -402,6 +506,11 @@ export function createWaterMaterial(
         depthWrite: false,
         side: THREE.DoubleSide
     });
+
+    const fallbackHulls = boatHulls || Array.from({ length: 4 }, () => new THREE.Vector4(0, 0, 1, 0));
+    const fallbackHullSizes = boatHullSizes || Array.from({ length: 4 }, () => new THREE.Vector4(0, 0, 0, 0));
+    const fallbackWakes = wakes || Array.from({ length: 6 }, () => new THREE.Vector4(0, 0, 0, 1));
+    const fallbackWakeParams = wakeParams || Array.from({ length: 6 }, () => new THREE.Vector4(0, 0, 0, 0));
 
     // Assign typed uniform layout directly to bypass UniformsUtils.clone() overhead
     const uniforms: WaterUniforms = {
@@ -415,6 +524,10 @@ export function createWaterMaterial(
         uWaterDepth: { value: 2.0 },
         uRipples: { value: ripples },
         uObjectPositions: { value: objectPositions },
+        uBoatHulls: { value: fallbackHulls },
+        uBoatHullSizes: { value: fallbackHullSizes },
+        uWakes: { value: fallbackWakes },
+        uWakeParams: { value: fallbackWakeParams },
         uLightPosition: { value: _mkV3(10, 20, 10) },
         uSkyLightColor: { value: new THREE.Color(0xffffff) },
         uSkyLightIntensity: { value: 1.0 },

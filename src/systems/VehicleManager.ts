@@ -169,7 +169,21 @@ export const VehicleManager = {
         vState.velocity.set(0, 0, 0);
         vState.angularVelocity.set(0, 0, 0);
 
-        playerGroup.visible = false;
+        // Hide only visual children of playerGroup (NEVER set playerGroup.visible = false!)
+        // so PLAYER_RIM_LIGHT stays in Three.js's active light graph with intensity = 0,
+        // keeping NUM_POINT_LIGHTS constant and preventing a massive synchronous shader recompile on first vehicle entry!
+        for (let i = 0; i < playerGroup.children.length; i++) {
+            const child = playerGroup.children[i];
+            if (child.name === 'PLAYER_RIM_LIGHT') {
+                const rim = child as THREE.PointLight;
+                if (rim.userData._origIntensity === undefined) {
+                    rim.userData._origIntensity = rim.intensity;
+                }
+                rim.intensity = 0;
+            } else if (child.name !== FLASHLIGHT.name) {
+                child.visible = false;
+            }
+        }
 
         vehicle.userData.isInteractable = false;
 
@@ -258,6 +272,15 @@ export const VehicleManager = {
         }
 
         playerGroup.visible = true;
+        for (let i = 0; i < playerGroup.children.length; i++) {
+            const child = playerGroup.children[i];
+            if (child.name === 'PLAYER_RIM_LIGHT') {
+                const rim = child as THREE.PointLight;
+                rim.intensity = rim.userData._origIntensity ?? 2.4;
+            } else if (child.name !== FLASHLIGHT.name) {
+                child.visible = true;
+            }
+        }
 
         const headlight = (playerGroup.userData.flashlightRef as THREE.SpotLight | undefined)
             || (vehicle.getObjectByName(FLASHLIGHT.name) as THREE.SpotLight);

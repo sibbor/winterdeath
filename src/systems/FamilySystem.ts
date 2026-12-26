@@ -325,7 +325,8 @@ export class FamilySystem implements System {
                         _animState.isSwimming = flatDepth > 1.2;
                         _animState.isWading = flatDepth > 0.4 && !_animState.isSwimming;
 
-                        const swimY = _buoyancyResult.waterLevel - 0.35;
+                        const fmScale = familyMember.scale || 1.0;
+                        const swimY = _buoyancyResult.waterLevel - (1.12 * fmScale);
                         const targetY = _animState.isSwimming ? swimY : _buoyancyResult.groundY;
                         const prevY = fm.position.y;
                         const isAscending = _animState.isSwimming && prevY < swimY - 0.25;
@@ -335,14 +336,14 @@ export class FamilySystem implements System {
                             water.emitSplash(WaterSplashType.SURFACE_BREAK, fm.position.x, fm.position.z, renderTime, 0.8);
                         }
 
-                        if (_animState.isSwimming || _animState.isWading) {
+                        if (_animState.isWading) {
                             const rx = familyMember.lastRippleX ?? fm.position.x + 99;
                             const rz = familyMember.lastRippleZ ?? fm.position.z + 99;
                             const dx = fm.position.x - rx;
                             const dz = fm.position.z - rz;
 
                             if (dx * dx + dz * dz > 0.5) {
-                                engine.systems.water?.spawnRipple(fm.position.x, fm.position.z, renderTime, _animState.isSwimming ? 0.8 : 0.5);
+                                engine.systems.water?.spawnRipple(fm.position.x, fm.position.z, renderTime, 0.45);
                                 familyMember.lastRippleX = fm.position.x;
                                 familyMember.lastRippleZ = fm.position.z;
                             }
