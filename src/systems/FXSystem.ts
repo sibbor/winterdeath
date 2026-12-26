@@ -469,7 +469,7 @@ export const FXSystem = {
         d.rotation.set(-Math.PI / 2, 0, Math.random() * Math.PI * 2);
         d.userData.targetScale = req.scale || 1.0;
 
-        if (type === FXDecalType.SPLATTER) {
+        if (type === FXDecalType.SPLATTER || (req.material as any)?.userData?.instantScale) {
             d.scale.set(d.userData.targetScale, d.userData.targetScale, d.userData.targetScale);
         } else {
             d.scale.set(0.01, 0.01, 0.01);

@@ -369,6 +369,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         spawnParticle: (x: number, y: number, z: number, type: FXParticleType, count: number, mesh?: any, vel?: THREE.Vector3, color?: number, scale?: number, life?: number, weight?: number) => void;
         spawnDecal: (x: number, z: number, scale: number, mat?: any, type?: FXDecalType) => void;
         clear: () => void;
+        hasActiveFX: () => boolean;
         setTargetRing: (visible: boolean, radius?: number, colorHex?: number, pulse?: number) => void;
         systems: { wind: null };
     } | null>(null);
@@ -388,6 +389,19 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
     const deathModeRef = useRef<StudioDeathMode>('alive');
     const deathStartTimeRef = useRef<number>(0);
     const deathFxTimerRef = useRef<number>(0);
+    const pendingAnimTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const weaponReloadSoundTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const cancelPendingAnim = useCallback(() => {
+        if (pendingAnimTimerRef.current !== null) {
+            clearTimeout(pendingAnimTimerRef.current);
+            pendingAnimTimerRef.current = null;
+        }
+        if (weaponReloadSoundTimerRef.current !== null) {
+            clearTimeout(weaponReloadSoundTimerRef.current);
+            weaponReloadSoundTimerRef.current = null;
+        }
+    }, []);
 
     // Enemy/Boss triggered attack playback ref
     const activeAttackRef = useRef<{
@@ -428,10 +442,10 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         autoRotateRef.current = autoRotate;
         if (controlsRef.current) controlsRef.current.autoRotate = autoRotate;
     }, [autoRotate]);
-    useEffect(() => { charAnimModeRef.current = charAnimMode; }, [charAnimMode]);
-    useEffect(() => { enemyMoveModeRef.current = enemyMoveMode; }, [enemyMoveMode]);
-    useEffect(() => { weaponAutoFireRef.current = weaponAutoFire; }, [weaponAutoFire]);
-    useEffect(() => { weaponOverheatRef.current = weaponOverheat; }, [weaponOverheat]);
+
+    useEffect(() => {
+        return () => cancelPendingAnim();
+    }, [cancelPendingAnim]);
 
     useEffect(() => {
         equippedWeaponRef.current = equippedWeapon;
@@ -448,21 +462,29 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
     const items = catalog[category];
     const currentItem = items[Math.min(selectedIndex, items.length - 1)] || items[0];
 
-    // Trigger Death Mode with immediate gameplay-authentic FX!
-    const triggerDeathMode = useCallback((nextDeath: StudioDeathMode) => {
-        UISounds.playClick();
-        setDeathMode(nextDeath);
-        deathModeRef.current = nextDeath;
-        deathStartTimeRef.current = performance.now();
+    // Reset stage: clear all old decals/particles/FX & freshly spawn the model in neutral idle pose
+    const resetStageAndSpawnModel = useCallback(() => {
+        cancelPendingAnim();
+        audioEngine.stopAllGameplayLoops(0.08);
+        studioFxCtxRef.current?.clear();
+
+        deathModeRef.current = 'alive';
         deathFxTimerRef.current = 0;
         activeAttackRef.current = null;
+        charAnimModeRef.current = 'idle';
+        enemyMoveModeRef.current = 'idle';
+        weaponAutoFireRef.current = false;
+        weaponOverheatRef.current = false;
+        weaponReloadTimerRef.current = 0;
+        weaponRecoilRef.current = 0;
+        weaponFireCooldownRef.current = 0;
+        weaponHeatLevelRef.current = 0;
+        weaponSpinSpeedRef.current = 0;
 
-        const fx = studioFxCtxRef.current;
         const model = activeModelRef.current;
         const entry = activeEntryRef.current;
         if (!model) return;
 
-        // Reset visibility, colors, ragdoll & scale on revive / mode change
         restoreModelColors();
         RagdollPhysics.reset(model);
         model.visible = true;
@@ -477,171 +499,314 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         if (model.userData.viewerBaseY !== undefined) {
             model.position.y = model.userData.viewerBaseY;
         }
+    }, [cancelPendingAnim, restoreModelColors]);
+
+    // Check if the stage has old decals/FX or a non-fresh model state that needs cleanup before playing
+    const stageNeedsCleanup = useCallback((): boolean => {
+        const model = activeModelRef.current;
+        if (!model || !model.visible) return true;
+        if (deathModeRef.current !== 'alive') return true;
+        if (activeAttackRef.current !== null) return true;
+        if (origMatColorsRef.current.size > 0) return true;
+        if (weaponReloadTimerRef.current > 0 || weaponAutoFireRef.current || weaponOverheatRef.current) return true;
+        if (studioFxCtxRef.current?.hasActiveFX()) return true;
+        return false;
+    }, []);
+
+    // Smart studio staging: if model is already cleanly spawned -> run immediately (0ms);
+    // if stage needs cleanup -> clear old decals/objects + spawn fresh model -> wait 250ms -> run!
+    const scheduleStageAnimation = useCallback((action: () => void, cleanupDelayMs = 250) => {
+        const needsCleanup = stageNeedsCleanup();
+        if (!needsCleanup) {
+            cancelPendingAnim();
+            action();
+            return;
+        }
+        resetStageAndSpawnModel();
+        pendingAnimTimerRef.current = setTimeout(() => {
+            pendingAnimTimerRef.current = null;
+            action();
+        }, cleanupDelayMs);
+    }, [stageNeedsCleanup, cancelPendingAnim, resetStageAndSpawnModel]);
+
+    // Trigger Character Movement Mode
+    const triggerCharMoveMode = useCallback((mode: CharAnimMode) => {
+        UISounds.playClick();
+        setDeathMode('alive');
+        setCharAnimMode(mode);
+        if (mode === 'idle') {
+            resetStageAndSpawnModel();
+            return;
+        }
+        scheduleStageAnimation(() => {
+            charAnimModeRef.current = mode;
+        });
+    }, [resetStageAndSpawnModel, scheduleStageAnimation]);
+
+    // Trigger Zombie / Boss Movement Mode
+    const triggerEnemyMoveMode = useCallback((mode: EnemyMoveMode) => {
+        UISounds.playClick();
+        setDeathMode('alive');
+        setEnemyMoveMode(mode);
+        if (mode === 'idle') {
+            resetStageAndSpawnModel();
+            return;
+        }
+        scheduleStageAnimation(() => {
+            enemyMoveModeRef.current = mode;
+        });
+    }, [resetStageAndSpawnModel, scheduleStageAnimation]);
+
+    // Trigger Death Mode with immediate clear + model spawn, then gameplay-authentic FX 1s later!
+    const triggerDeathMode = useCallback((nextDeath: StudioDeathMode) => {
+        UISounds.playClick();
+        setDeathMode(nextDeath);
 
         if (nextDeath === 'alive') {
-            fx?.clear();
+            resetStageAndSpawnModel();
             return;
         }
 
-        if (!fx) return;
-        const isBoss = entry?.category === 'bosses';
-        const isBloater = entry?.zombieType === EnemyType.BLOATER;
-        const h = isBoss ? 2.2 : 1.1;
-        const s = isBoss ? 1.8 : 1.0;
-        const weightKg = entry?.bodyWeightKg ?? (isBoss ? 280 : 75);
+        scheduleStageAnimation(() => {
+            const fx = studioFxCtxRef.current;
+            const model = activeModelRef.current;
+            const entry = activeEntryRef.current;
+            if (!model) return;
 
-        if (nextDeath === 'shot') {
-            fx.spawnParticle(0, h, 0, FXParticleType.BLOOD_SPLATTER, 12);
-            fx.spawnDecal(0, 0, 1.6 * s, MATERIALS.bloodDecal, FXDecalType.BLOOD);
-            if (entry?.category === 'characters') VoiceSounds.playDeathScream();
-            else audioEngine.playSound(SoundID.ZOMBIE_DEATH_SHOT, 0.72);
-        } else if (nextDeath === 'gibbed') {
-            // Exact 1:1 gameplay EnemyManager.spawnGoreBurst!
-            fx.spawnDecal(0, 0, isBoss ? 5.0 : 2.5, MATERIALS.bloodDecal, FXDecalType.SPLATTER);
-            EnemyManager.spawnGoreBurst(0, 0, 0, weightKg, s, false, isBloater, isBoss, DamageID.REVOLVER, fx);
-            GamePlaySounds.playGoreExplode();
-            model.visible = false;
-        } else if (nextDeath === 'exploded') {
-            // Exact 1:1 gameplay WeaponFX.createGrenadeImpact + EnemyManager.spawnGoreBurst!
-            WeaponFX.createGrenadeImpact(new THREE.Vector3(0, 0.2, 0), 3.6 * s, false, fx);
-            fx.spawnDecal(0, 0, isBoss ? 6.0 : 3.2, MATERIALS.bloodDecal, FXDecalType.SPLATTER);
-            EnemyManager.spawnGoreBurst(0, 0, 0, weightKg, s, true, isBloater, isBoss, DamageID.EXPLOSION, fx);
-            audioEngine.playSound(SoundID.EXPLOSION, 0.85);
-            GamePlaySounds.playGoreExplode();
-            model.visible = false;
-        } else if (nextDeath === 'burned') {
-            for (let i = 0; i < 6; i++) {
-                fx.spawnParticle((Math.random() - 0.5) * 0.7 * s, 0.3 + Math.random() * h, (Math.random() - 0.5) * 0.7 * s, FXParticleType.ENEMY_EFFECT_FLAME, 1);
+            deathModeRef.current = nextDeath;
+            deathStartTimeRef.current = performance.now();
+            deathFxTimerRef.current = 0;
+
+            if (!fx) return;
+            const isBoss = entry?.category === 'bosses';
+            const isBloater = entry?.zombieType === EnemyType.BLOATER;
+            const h = isBoss ? 2.2 : 1.1;
+            const s = isBoss ? 1.8 : 1.0;
+            const weightKg = entry?.bodyWeightKg ?? (isBoss ? 280 : 75);
+
+            if (nextDeath === 'shot') {
+                fx.spawnParticle(0, h, 0, FXParticleType.BLOOD_SPLATTER, 12);
+                fx.spawnDecal(0, 0, 1.6 * s, MATERIALS.bloodDecal, FXDecalType.BLOOD);
+                if (entry?.category === 'characters') VoiceSounds.playDeathScream();
+                else audioEngine.playSound(SoundID.ZOMBIE_DEATH_SHOT, 0.72);
+            } else if (nextDeath === 'gibbed') {
+                // Exact 1:1 gameplay EnemyManager.spawnGoreBurst!
+                fx.spawnDecal(0, 0, isBoss ? 5.0 : 2.5, MATERIALS.bloodDecal, FXDecalType.SPLATTER);
+                EnemyManager.spawnGoreBurst(0, 0, 0, weightKg, s, false, isBloater, isBoss, DamageID.REVOLVER, fx);
+                GamePlaySounds.playGoreExplode();
+                model.visible = false;
+            } else if (nextDeath === 'exploded') {
+                // Exact 1:1 gameplay WeaponFX.createGrenadeImpact + EnemyManager.spawnGoreBurst!
+                WeaponFX.createGrenadeImpact(new THREE.Vector3(0, 0.2, 0), 3.6 * s, false, fx);
+                fx.spawnDecal(0, 0, isBoss ? 6.0 : 3.2, MATERIALS.bloodDecal, FXDecalType.SPLATTER);
+                EnemyManager.spawnGoreBurst(0, 0, 0, weightKg, s, true, isBloater, isBoss, DamageID.EXPLOSION, fx);
+                audioEngine.playSound(SoundID.EXPLOSION, 0.85);
+                GamePlaySounds.playGoreExplode();
+                model.visible = false;
+            } else if (nextDeath === 'burned') {
+                for (let i = 0; i < 6; i++) {
+                    fx.spawnParticle((Math.random() - 0.5) * 0.7 * s, 0.3 + Math.random() * h, (Math.random() - 0.5) * 0.7 * s, FXParticleType.ENEMY_EFFECT_FLAME, 1);
+                }
+                audioEngine.playSound(SoundID.ZOMBIE_DEATH_BURN, 0.78);
+            } else if (nextDeath === 'electrocuted') {
+                fx.spawnParticle(0, h, 0, FXParticleType.ELECTRIC_FLASH, 3, undefined, undefined, 0x77ffff, 0.9);
+                fx.spawnParticle(0, h, 0, FXParticleType.SPARK, 6, undefined, undefined, 0x55eeff, 0.9);
+                audioEngine.playSound(SoundID.ZOMBIE_DEATH_ELECTROCUTED, 0.80);
+            } else if (nextDeath === 'drowned') {
+                fx.spawnParticle(0, 0.2, 0, FXParticleType.SPLASH, 10);
+                audioEngine.playSound(SoundID.ZOMBIE_DEATH_DROWN, 0.72);
+            } else if (nextDeath === 'frozen') {
+                EnemyAttackHandler.spawnFreezeJumpLanding(fx.scene, 0, 0, 0, 2.8, fx.spawnParticle);
+                audioEngine.playSound(SoundID.ICE_SHATTER_ERUPT, 0.82);
             }
-            audioEngine.playSound(SoundID.ZOMBIE_DEATH_BURN, 0.78);
-        } else if (nextDeath === 'electrocuted') {
-            fx.spawnParticle(0, h, 0, FXParticleType.ELECTRIC_FLASH, 3, undefined, undefined, 0x77ffff, 0.9);
-            fx.spawnParticle(0, h, 0, FXParticleType.SPARK, 6, undefined, undefined, 0x55eeff, 0.9);
-            audioEngine.playSound(SoundID.ZOMBIE_DEATH_ELECTROCUTED, 0.80);
-        } else if (nextDeath === 'drowned') {
-            fx.spawnParticle(0, 0.2, 0, FXParticleType.SPLASH, 10);
-            audioEngine.playSound(SoundID.ZOMBIE_DEATH_DROWN, 0.72);
-        } else if (nextDeath === 'frozen') {
-            EnemyAttackHandler.spawnFreezeJumpLanding(fx.scene, 0, 0, 0, 2.8, fx.spawnParticle);
-            audioEngine.playSound(SoundID.ICE_SHATTER_ERUPT, 0.82);
-        }
-    }, [restoreModelColors]);
+        });
+    }, [resetStageAndSpawnModel, scheduleStageAnimation]);
 
-    // Trigger a specific Zombie or Boss Attack!
+    // Trigger a specific Zombie or Boss Attack (clear -> spawn -> 1s -> execute)!
     const triggerEnemyAttack = useCallback((att: AttackDefinition) => {
         UISounds.playClick();
-        if (deathModeRef.current !== 'alive') {
-            triggerDeathMode('alive');
-        }
-        if (att.type === EnemyAttackType.ELECTRIC_BEAM) {
-            audioEngine.playSound(SoundID.BOSS_ELECTRIC_CHARGE, 0.65);
-        } else if (att.type === EnemyAttackType.EXPLODE) {
-            audioEngine.playSound(SoundID.ZOMBIE_GROWL_BLOATER, 0.72);
-        } else if (att.type === EnemyAttackType.FREEZE_JUMP) {
-            audioEngine.playSound(SoundID.DODGE, 0.65, 0.65);
-        }
-        const chargeDur = Math.max(0.18, (att.chargeTime || 260) * 0.001);
-        const strikeDur = Math.max(0.28, (att.activeTime || 360) * 0.001);
-        activeAttackRef.current = {
-            attack: att,
-            phase: 'charge',
-            timer: chargeDur,
-            chargeDur,
-            strikeDur
-        };
-    }, [triggerDeathMode]);
-
-    // Trigger single Weapon Fire via 1:1 gameplay WeaponFX + authentic WeaponSounds!
-    const triggerWeaponFire = useCallback(() => {
-        const fx = studioFxCtxRef.current;
-        const model = activeModelRef.current;
-        const entry = activeEntryRef.current;
-        if (!fx || !model || !entry) return;
-
-        const wid = entry.category === 'weapons' ? entry.weaponId : (entry.isPlayerCharacter ? equippedWeaponRef.current : WeaponID.NONE);
-        if (!wid || wid === WeaponID.NONE) return;
-
-        weaponRecoilRef.current = 1.0;
-        weaponSpinSpeedRef.current = Math.min(28, weaponSpinSpeedRef.current + 14);
-        weaponHeatLevelRef.current = Math.min(1.0, weaponHeatLevelRef.current + 0.14);
-        charLastShotTimeRef.current = performance.now();
-
-        if (wid === WeaponID.FLAMETHROWER) {
-            WeaponSounds.playFlamethrowerIgnite();
-        } else if (wid === WeaponID.ARC_CANNON) {
-            audioEngine.playSound(SoundID.ARC_CHAIN_ZAP, 0.72);
-        } else if (wid === WeaponID.GRENADE) {
-            WeaponSounds.playThrow();
-            audioEngine.playSound(SoundID.EXPLOSION, 0.82);
-        } else if (wid === WeaponID.MOLOTOV) {
-            WeaponSounds.playThrow();
-            audioEngine.playSound(SoundID.MOLOTOV_IMPACT, 0.85);
-        } else if (wid === WeaponID.FLASHBANG) {
-            WeaponSounds.playThrow();
-            audioEngine.playSound(SoundID.FLASHBANG_IMPACT, 0.85);
-        } else {
-            WeaponSounds.playShot(wid as WeaponID);
-        }
-
-        const muzzleWorld = new THREE.Vector3();
-        const dirWorld = new THREE.Vector3(0, 0, 1);
-
-        if (entry.category === 'weapons') {
-            const offset = (model.userData.muzzleOffset as THREE.Vector3) || new THREE.Vector3(0, 0.08, 0.65);
-            muzzleWorld.copy(offset).applyMatrix4(model.matrixWorld);
-            dirWorld.set(0, 0, 1).transformDirection(model.matrixWorld).normalize();
-        } else {
-            const barrelTip = model.getObjectByName('barrelTip');
-            if (barrelTip) {
-                barrelTip.getWorldPosition(muzzleWorld);
-                barrelTip.getWorldDirection(dirWorld);
-            } else {
-                muzzleWorld.set(0, 1.5, 0.9);
+        setDeathMode('alive');
+        scheduleStageAnimation(() => {
+            if (att.type === EnemyAttackType.ELECTRIC_BEAM) {
+                audioEngine.playSound(SoundID.BOSS_ELECTRIC_CHARGE, 0.65);
+            } else if (att.type === EnemyAttackType.EXPLODE) {
+                audioEngine.playSound(SoundID.ZOMBIE_GROWL_BLOATER, 0.72);
+            } else if (att.type === EnemyAttackType.FREEZE_JUMP) {
+                audioEngine.playSound(SoundID.DODGE, 0.65, 0.65);
             }
-        }
+            const chargeDur = Math.max(0.18, (att.chargeTime || 260) * 0.001);
+            const strikeDur = Math.max(0.28, (att.activeTime || 360) * 0.001);
+            activeAttackRef.current = {
+                attack: att,
+                phase: 'charge',
+                timer: chargeDur,
+                chargeDur,
+                strikeDur
+            };
+        });
+    }, [scheduleStageAnimation]);
 
-        WeaponFX.triggerWeaponPreview(fx.scene, wid, muzzleWorld, dirWorld, fx);
-    }, []);
+    // Trigger single Weapon Fire via 1:1 gameplay WeaponFX + authentic WeaponSounds (clear -> spawn -> 1s -> fire)!
+    const triggerWeaponFire = useCallback(() => {
+        UISounds.playClick();
+        setDeathMode('alive');
+        setWeaponAutoFire(false);
+        setWeaponOverheat(false);
+
+        scheduleStageAnimation(() => {
+            const fx = studioFxCtxRef.current;
+            const model = activeModelRef.current;
+            const entry = activeEntryRef.current;
+            if (!fx || !model || !entry) return;
+
+            const wid = entry.category === 'weapons' ? entry.weaponId : (entry.isPlayerCharacter ? equippedWeaponRef.current : WeaponID.NONE);
+            if (!wid || wid === WeaponID.NONE) return;
+
+            weaponRecoilRef.current = 1.0;
+            weaponSpinSpeedRef.current = Math.min(28, weaponSpinSpeedRef.current + 14);
+            weaponHeatLevelRef.current = Math.min(1.0, weaponHeatLevelRef.current + 0.14);
+            charLastShotTimeRef.current = performance.now();
+
+            if (wid === WeaponID.FLAMETHROWER) {
+                WeaponSounds.playFlamethrowerIgnite();
+            } else if (wid === WeaponID.ARC_CANNON) {
+                audioEngine.playSound(SoundID.ARC_CHAIN_ZAP, 0.72);
+            } else if (wid === WeaponID.GRENADE) {
+                WeaponSounds.playThrow();
+                audioEngine.playSound(SoundID.EXPLOSION, 0.82);
+            } else if (wid === WeaponID.MOLOTOV) {
+                WeaponSounds.playThrow();
+                audioEngine.playSound(SoundID.MOLOTOV_IMPACT, 0.85);
+            } else if (wid === WeaponID.FLASHBANG) {
+                WeaponSounds.playThrow();
+                audioEngine.playSound(SoundID.FLASHBANG_IMPACT, 0.85);
+            } else {
+                WeaponSounds.playShot(wid as WeaponID);
+            }
+
+            const muzzleWorld = new THREE.Vector3();
+            const dirWorld = new THREE.Vector3(0, 0, 1);
+
+            if (entry.category === 'weapons') {
+                const offset = (model.userData.muzzleOffset as THREE.Vector3) || new THREE.Vector3(0, 0.08, 0.65);
+                muzzleWorld.copy(offset).applyMatrix4(model.matrixWorld);
+                dirWorld.set(0, 0, 1).transformDirection(model.matrixWorld).normalize();
+            } else {
+                const barrelTip = model.getObjectByName('barrelTip');
+                if (barrelTip) {
+                    barrelTip.getWorldPosition(muzzleWorld);
+                    barrelTip.getWorldDirection(dirWorld);
+                } else {
+                    muzzleWorld.set(0, 1.5, 0.9);
+                }
+            }
+
+            WeaponFX.triggerWeaponPreview(fx.scene, wid, muzzleWorld, dirWorld, fx);
+        });
+    }, [scheduleStageAnimation]);
 
     const triggerWeaponReload = useCallback(() => {
-        WeaponSounds.playMagOut();
-        weaponReloadTimerRef.current = 1.1;
-        weaponHeatLevelRef.current = Math.max(0, weaponHeatLevelRef.current - 0.5);
-        setTimeout(() => WeaponSounds.playMagIn(), 420);
-    }, []);
+        UISounds.playClick();
+        setWeaponAutoFire(false);
+        setWeaponOverheat(false);
+        scheduleStageAnimation(() => {
+            WeaponSounds.playMagOut();
+            weaponReloadTimerRef.current = 1.1;
+            weaponHeatLevelRef.current = Math.max(0, weaponHeatLevelRef.current - 0.5);
+            weaponReloadSoundTimerRef.current = setTimeout(() => {
+                weaponReloadSoundTimerRef.current = null;
+                WeaponSounds.playMagIn();
+            }, 420);
+        });
+    }, [scheduleStageAnimation]);
+
+    const toggleWeaponAutoFire = useCallback(() => {
+        UISounds.playClick();
+        const next = !weaponAutoFire;
+        setWeaponAutoFire(next);
+        setWeaponOverheat(false);
+        if (!next) {
+            cancelPendingAnim();
+            weaponAutoFireRef.current = false;
+            return;
+        }
+        scheduleStageAnimation(() => {
+            weaponAutoFireRef.current = true;
+        });
+    }, [weaponAutoFire, cancelPendingAnim, scheduleStageAnimation]);
+
+    const toggleWeaponOverheat = useCallback(() => {
+        UISounds.playClick();
+        const next = !weaponOverheat;
+        setWeaponOverheat(next);
+        setWeaponAutoFire(false);
+        if (!next) {
+            cancelPendingAnim();
+            weaponOverheatRef.current = false;
+            return;
+        }
+        scheduleStageAnimation(() => {
+            weaponOverheatRef.current = true;
+        });
+    }, [weaponOverheat, cancelPendingAnim, scheduleStageAnimation]);
 
     const handleCategoryChange = useCallback((next: ModelCategory) => {
         UISounds.playClick();
+        cancelPendingAnim();
         audioEngine.stopAllGameplayLoops(0.1);
         setCategory(next);
         setSelectedIndex(0);
         setDeathMode('alive');
         deathModeRef.current = 'alive';
+        setCharAnimMode('idle');
+        charAnimModeRef.current = 'idle';
+        setEnemyMoveMode('idle');
+        enemyMoveModeRef.current = 'idle';
         activeAttackRef.current = null;
         setWeaponAutoFire(false);
+        weaponAutoFireRef.current = false;
         setWeaponOverheat(false);
+        weaponOverheatRef.current = false;
         studioFxCtxRef.current?.clear();
-    }, []);
+    }, [cancelPendingAnim]);
 
     const handlePrev = useCallback(() => {
         UISounds.playClick();
+        cancelPendingAnim();
         audioEngine.stopAllGameplayLoops(0.1);
         setSelectedIndex((prev) => (prev - 1 + items.length) % items.length);
         setDeathMode('alive');
         deathModeRef.current = 'alive';
+        setCharAnimMode('idle');
+        charAnimModeRef.current = 'idle';
+        setEnemyMoveMode('idle');
+        enemyMoveModeRef.current = 'idle';
         activeAttackRef.current = null;
+        setWeaponAutoFire(false);
+        weaponAutoFireRef.current = false;
+        setWeaponOverheat(false);
+        weaponOverheatRef.current = false;
         studioFxCtxRef.current?.clear();
-    }, [items.length]);
+    }, [items.length, cancelPendingAnim]);
 
     const handleNext = useCallback(() => {
         UISounds.playClick();
+        cancelPendingAnim();
         audioEngine.stopAllGameplayLoops(0.1);
         setSelectedIndex((prev) => (prev + 1) % items.length);
         setDeathMode('alive');
         deathModeRef.current = 'alive';
+        setCharAnimMode('idle');
+        charAnimModeRef.current = 'idle';
+        setEnemyMoveMode('idle');
+        enemyMoveModeRef.current = 'idle';
         activeAttackRef.current = null;
+        setWeaponAutoFire(false);
+        weaponAutoFireRef.current = false;
+        setWeaponOverheat(false);
+        weaponOverheatRef.current = false;
         studioFxCtxRef.current?.clear();
-    }, [items.length]);
+    }, [items.length, cancelPendingAnim]);
 
     const handleResetCamera = useCallback(() => {
         UISounds.playClick();
@@ -845,11 +1010,19 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
             targetRingGroup.visible = false;
         };
 
+        const hasActiveStudioFX = () => (
+            studioParticles.length > 0 ||
+            studioDecals.length > 0 ||
+            ProjectilePoolState.activeCount > 0 ||
+            targetRingGroup.visible
+        );
+
         const studioFxCtx = {
             scene,
             spawnParticle: spawnStudioParticle,
             spawnDecal: spawnStudioDecal,
             clear: clearStudioFX,
+            hasActiveFX: hasActiveStudioFX,
             setTargetRing,
             systems: { wind: null },
         };
@@ -1147,22 +1320,47 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                             const p = 1.0 - Math.max(0, a.timer / a.chargeDur);
                             atkProg = -p;
                             atkLunge = -0.45 * p;
+
+                            // Pulsing AoE indicator ring matching exact gameplay AoE radius (Tank SMASH = 4.5m, Bloater EXPLODE = 10m)
+                            if (a.attack.radius) {
+                                const flashFreq = 5.0 + (p * p * 40.0);
+                                const pulse = Math.sin(now * 0.01 * flashFreq) * 0.5 + 0.5;
+                                const ringHex = attType === EnemyAttackType.SMASH
+                                    ? (pulse > 0.5 ? 0xffaa44 : 0xff2211)
+                                    : (attType === EnemyAttackType.EXPLODE
+                                        ? (pulse > 0.5 ? 0xff7777 : 0xcc1118)
+                                        : (pulse > 0.5 ? 0xffffff : 0xff0000));
+                                setTargetRing(true, a.attack.radius, ringHex, pulse);
+                            }
+
                             if (a.timer <= 0) {
                                 a.phase = 'strike';
                                 a.timer = a.strikeDur;
-                                EnemyAttackHandler.spawnAttackImpactFX(scene, attType, 0, 0.0, 0, _tmpFwd, a.attack.radius || 3.5, spawnStudioParticle);
+                                a.landed = false;
+                                setTargetRing(false);
+                                if (attType !== EnemyAttackType.SMASH) {
+                                    EnemyAttackHandler.spawnAttackImpactFX(scene, attType, 0, 0.0, 0, _tmpFwd, a.attack.radius || 3.5, spawnStudioParticle, spawnStudioDecal);
+                                }
                                 if (attType === EnemyAttackType.HIT) audioEngine.playSound(SoundID.ZOMBIE_ATTACK_HIT, 0.72);
                                 else if (attType === EnemyAttackType.BITE) audioEngine.playSound(SoundID.ZOMBIE_ATTACK_BITE, 0.75);
-                                else if (attType === EnemyAttackType.JUMP || attType === EnemyAttackType.SMASH) audioEngine.playSound(SoundID.ZOMBIE_ATTACK_SMASH, 0.80);
+                                else if (attType === EnemyAttackType.JUMP) audioEngine.playSound(SoundID.ZOMBIE_ATTACK_SMASH, 0.80);
                                 else if (attType === EnemyAttackType.EXPLODE) {
                                     audioEngine.playSound(SoundID.ZOMBIE_DEATH_EXPLODE, 0.85);
+                                    GamePlaySounds.playGoreExplode();
+                                    spawnStudioDecal(0, 0, 3.2, MATERIALS.bloodDecal, FXDecalType.SPLATTER);
                                     EnemyManager.spawnGoreBurst(0, 0, 0, entry.bodyWeightKg || 140, 1.25, true, true, false, DamageID.EXPLOSION, studioFxCtx);
+                                    model.visible = false;
                                 }
                             }
                         } else {
                             const p = 1.0 - Math.max(0, a.timer / a.strikeDur);
                             atkProg = p;
                             atkLunge = Math.sin(p * Math.PI);
+                            if (attType === EnemyAttackType.SMASH && p >= 0.12 && !a.landed) {
+                                a.landed = true;
+                                audioEngine.playSound(SoundID.ZOMBIE_ATTACK_SMASH, 0.88);
+                                EnemyAttackHandler.spawnAttackImpactFX(scene, attType, 0, 0.0, 0, _tmpFwd, a.attack.radius || 4.5, spawnStudioParticle, spawnStudioDecal);
+                            }
                             if (attType === EnemyAttackType.JUMP) {
                                 model.position.y = baseY + Math.sin(p * Math.PI) * 1.4;
                             }
@@ -1632,7 +1830,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                             {(['idle', 'walk', 'run', 'strafe', 'dodge', 'swim', 'campfire'] as CharAnimMode[]).map((mode) => (
                                 <button
                                     key={mode}
-                                    onClick={() => { UISounds.playClick(); if (deathMode !== 'alive') triggerDeathMode('alive'); setCharAnimMode(mode); }}
+                                    onClick={() => triggerCharMoveMode(mode)}
                                     className={`shrink-0 px-2 py-0.5 text-[10px] font-mono uppercase cursor-pointer transition-colors ${
                                         charAnimMode === mode && deathMode === 'alive' ? 'bg-white text-black font-bold' : 'text-zinc-400 hover:text-white'
                                     }`}
@@ -1694,12 +1892,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                             {enemyMoveModes.map((m) => (
                                 <button
                                     key={m.id}
-                                    onClick={() => {
-                                        UISounds.playClick();
-                                        if (deathMode !== 'alive') triggerDeathMode('alive');
-                                        activeAttackRef.current = null;
-                                        setEnemyMoveMode(m.id);
-                                    }}
+                                    onClick={() => triggerEnemyMoveMode(m.id)}
                                     className={`shrink-0 px-2 py-0.5 text-[10px] font-mono uppercase cursor-pointer transition-colors ${
                                         enemyMoveMode === m.id && deathMode === 'alive' ? 'bg-white text-black font-bold' : 'text-zinc-400 hover:text-white'
                                     }`}
@@ -1788,7 +1981,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                             Skjut / Utlös
                         </button>
                         <button
-                            onClick={() => { UISounds.playClick(); setWeaponAutoFire((v) => !v); }}
+                            onClick={toggleWeaponAutoFire}
                             className={`shrink-0 px-2.5 py-1 text-[10px] font-mono uppercase border cursor-pointer transition-colors ${
                                 weaponAutoFire ? 'bg-red-600 border-red-400 text-white font-bold' : 'bg-zinc-900 border-white/15 text-zinc-300 hover:text-white'
                             }`}
@@ -1802,7 +1995,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                             Ladda om
                         </button>
                         <button
-                            onClick={() => { UISounds.playClick(); setWeaponOverheat((v) => !v); }}
+                            onClick={toggleWeaponOverheat}
                             className={`shrink-0 px-2.5 py-1 text-[10px] font-mono uppercase border cursor-pointer transition-colors ${
                                 weaponOverheat ? 'bg-orange-600 border-orange-400 text-white font-bold' : 'bg-zinc-900 border-white/15 text-zinc-300 hover:text-white'
                             }`}
@@ -1921,10 +2114,20 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                                 key={item.id}
                                 onClick={() => {
                                     UISounds.playClick();
+                                    cancelPendingAnim();
+                                    audioEngine.stopAllGameplayLoops(0.1);
                                     setSelectedIndex(idx);
                                     setDeathMode('alive');
                                     deathModeRef.current = 'alive';
+                                    setCharAnimMode('idle');
+                                    charAnimModeRef.current = 'idle';
+                                    setEnemyMoveMode('idle');
+                                    enemyMoveModeRef.current = 'idle';
                                     activeAttackRef.current = null;
+                                    setWeaponAutoFire(false);
+                                    weaponAutoFireRef.current = false;
+                                    setWeaponOverheat(false);
+                                    weaponOverheatRef.current = false;
                                     studioFxCtxRef.current?.clear();
                                 }}
                                 className={`shrink-0 px-3 sm:px-3.5 py-1.5 sm:py-2 border text-left transition-all cursor-pointer flex items-center gap-2 ${

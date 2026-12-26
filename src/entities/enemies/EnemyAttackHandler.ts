@@ -7,12 +7,103 @@ import { audioEngine } from '../../utils/audio/AudioEngine';
 import { DataResolver } from '../../core/data/DataResolver';
 import { DamageType } from '../../entities/player/CombatTypes';
 import { StatusEffectID } from '../../types/StatusEffects';
-import { FXParticleType } from '../../types/FXTypes';
+import { FXParticleType, FXDecalType } from '../../types/FXTypes';
+import { FXSystem } from '../../systems/FXSystem';
 import { WorldStreamer } from '../../core/world/WorldStreamer';
 import { COMBAT } from '../../content/constants';
 import { createIceMaterial } from '../../utils/assets/materials';
 import { WeaponFX } from '../../systems/WeaponFX';
 import { BossRig } from '../../utils/assets/models/BossModels';
+
+// --- PROCEDURAL GROUND CRACK DECAL MATERIAL FOR TANK "HULK SMASH" (Cached once, Zero-GC) ---
+let _groundCrackMat: THREE.MeshBasicMaterial | null = null;
+function getGroundCrackMaterial(): THREE.MeshBasicMaterial | null {
+    if (_groundCrackMat) return _groundCrackMat;
+    if (typeof document === 'undefined') return null;
+    const size = 512;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    const cx = size * 0.5;
+    const cy = size * 0.5;
+    ctx.clearRect(0, 0, size, size);
+
+    // Dark fractured crater core
+    const coreGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, size * 0.24);
+    coreGrad.addColorStop(0, 'rgba(12, 10, 9, 0.88)');
+    coreGrad.addColorStop(0.55, 'rgba(26, 22, 20, 0.52)');
+    coreGrad.addColorStop(1, 'rgba(26, 22, 20, 0)');
+    ctx.fillStyle = coreGrad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.24, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Jagged radial primary & branched ground fractures
+    let seed = 4242;
+    const rand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+
+    const drawCrack = (x0: number, y0: number, angle: number, length: number, width: number, depth: number) => {
+        const segs = 6;
+        let px = x0;
+        let py = y0;
+        let curAng = angle;
+        for (let s = 0; s < segs; s++) {
+            const step = (length / segs) * (0.8 + rand() * 0.4);
+            curAng += (rand() - 0.5) * 0.42;
+            const nx = px + Math.cos(curAng) * step;
+            const ny = py + Math.sin(curAng) * step;
+            const t = 1 - s / segs;
+
+            // Subtle pale fractured edge highlight
+            ctx.strokeStyle = `rgba(180, 175, 165, ${0.28 * t})`;
+            ctx.lineWidth = Math.max(1, width * t + 2.2);
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(px, py);
+            ctx.lineTo(nx, ny);
+            ctx.stroke();
+
+            // Deep dark crack crevice
+            ctx.strokeStyle = `rgba(10, 9, 8, ${0.92 * t})`;
+            ctx.lineWidth = Math.max(0.8, width * t);
+            ctx.beginPath();
+            ctx.moveTo(px, py);
+            ctx.lineTo(nx, ny);
+            ctx.stroke();
+
+            if (depth > 0 && s >= 1 && s <= 4 && rand() > 0.45) {
+                const branchAng = curAng + (rand() > 0.5 ? 1 : -1) * (0.45 + rand() * 0.55);
+                drawCrack(nx, ny, branchAng, length * 0.46, width * 0.55, depth - 1);
+            }
+            px = nx;
+            py = ny;
+        }
+    };
+
+    const mainCracks = 11;
+    for (let i = 0; i < mainCracks; i++) {
+        const a = (i / mainCracks) * Math.PI * 2 + (rand() - 0.5) * 0.28;
+        const len = size * (0.32 + rand() * 0.14);
+        drawCrack(cx + Math.cos(a) * 6, cy + Math.sin(a) * 6, a, len, 5.5 + rand() * 3.0, 1);
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3
+    });
+    mat.userData.instantScale = true;
+    _groundCrackMat = mat;
+    return mat;
+}
 
 // --- PERFORMANCE SCRATCHPADS (Zero-GC) ---
 const _v1 = new THREE.Vector3();
@@ -148,6 +239,58 @@ export const EnemyAttackHandler = {
     },
 
     /**
+     * Shared Tank "Hulk Smash" impact burst: ground crack decal + 360° flying stone/debris + billowing smoke/dust + shockwave.
+     * Used 1:1 by BOTH live gameplay and Model Viewer!
+     */
+    spawnSmashImpactFX: (
+        scene: THREE.Scene | null,
+        x: number,
+        y: number,
+        z: number,
+        radius: number,
+        spawnParticle?: (x: number, y: number, z: number, type: FXParticleType, count: number, mesh?: THREE.Object3D | null, vel?: THREE.Vector3, color?: number, scale?: number, life?: number, weight?: number) => void,
+        spawnDecal?: (x: number, z: number, scale: number, mat?: any, type?: FXDecalType) => void
+    ) => {
+        const crackMat = getGroundCrackMaterial();
+        if (crackMat) {
+            if (spawnDecal) {
+                spawnDecal(x, z, radius * 1.05, crackMat, FXDecalType.BLOOD);
+            } else if (scene) {
+                const session = WinterEngine.getInstance().onUpdateContext;
+                const decals = session?.state?.fx?.decals;
+                if (decals) {
+                    FXSystem.spawnDecal(scene, decals, x, z, radius * 1.05, crackMat, FXDecalType.BLOOD);
+                }
+            }
+        }
+
+        if (spawnParticle) {
+            spawnParticle(x, y + 0.16, z, FXParticleType.SHOCKWAVE, 1, undefined, undefined, 0xd8c8b0, radius, 0.50);
+            spawnParticle(x, y + 0.22, z, FXParticleType.GROUND_IMPACT, 14, undefined, undefined, undefined, radius);
+
+            // 360° flying rock/earth debris + thick smoke & dust puffs all around the Tank
+            const ringCount = 16;
+            for (let i = 0; i < ringCount; i++) {
+                const ang = (i / ringCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.22;
+                const cosA = Math.cos(ang);
+                const sinA = Math.sin(ang);
+                const rDist = 0.65 + Math.random() * 1.1;
+
+                // Outward & upward flying debris chunks
+                _v5.set(cosA * (4.5 + Math.random() * 5.5), 4.5 + Math.random() * 5.0, sinA * (4.5 + Math.random() * 5.5));
+                spawnParticle(x + cosA * rDist, y + 0.25, z + sinA * rDist, FXParticleType.DEBRIS, 1, undefined, _v5, 0x5c5750, 0.75 + Math.random() * 0.55);
+
+                // Billowing smoke & snow/dust clouds shooting outward around Tank
+                if (i % 2 === 0) {
+                    _v4.set(cosA * (2.5 + Math.random() * 3.0), 1.4 + Math.random() * 1.6, sinA * (2.5 + Math.random() * 3.0));
+                    spawnParticle(x + cosA * (rDist * 1.2), y + 0.28, z + sinA * (rDist * 1.2), FXParticleType.SMOKE, 1, undefined, _v4, 0x9aa2aa, 1.4 + Math.random() * 0.8, 1.15);
+                    spawnParticle(x + cosA * (rDist * 1.5), y + 0.22, z + sinA * (rDist * 1.5), FXParticleType.SNOW_PUFF, 1, undefined, _v4, 0xdce4ee, 1.25 + Math.random() * 0.6);
+                }
+            }
+        }
+    },
+
+    /**
      * Shared attack impact visuals for Model Viewer & gameplay parity.
      */
     spawnAttackImpactFX: (
@@ -158,11 +301,11 @@ export const EnemyAttackHandler = {
         z: number,
         forwardDir: THREE.Vector3,
         radius: number,
-        spawnParticle: (x: number, y: number, z: number, type: FXParticleType, count: number, mesh?: THREE.Object3D | null, vel?: THREE.Vector3, color?: number, scale?: number, life?: number, weight?: number) => void
+        spawnParticle: (x: number, y: number, z: number, type: FXParticleType, count: number, mesh?: THREE.Object3D | null, vel?: THREE.Vector3, color?: number, scale?: number, life?: number, weight?: number) => void,
+        spawnDecal?: (x: number, z: number, scale: number, mat?: any, type?: FXDecalType) => void
     ) => {
         if (attackType === EnemyAttackType.SMASH) {
-            spawnParticle(x, y + 0.2, z, FXParticleType.GROUND_IMPACT, 12, undefined, undefined, undefined, radius);
-            spawnParticle(x, y + 0.1, z, FXParticleType.SHOCKWAVE, 1, undefined, undefined, 0xddccaa, radius, 0.45);
+            EnemyAttackHandler.spawnSmashImpactFX(scene, x, y, z, radius, spawnParticle, spawnDecal);
         } else if (attackType === EnemyAttackType.FREEZE_JUMP) {
             EnemyAttackHandler.spawnFreezeJumpLanding(scene, x, y, z, radius, spawnParticle);
         } else if (attackType === EnemyAttackType.SCREECH) {
@@ -170,9 +313,10 @@ export const EnemyAttackHandler = {
         } else if (attackType === EnemyAttackType.BITE) {
             spawnParticle(x + forwardDir.x * 0.55, y + 1.52, z + forwardDir.z * 0.55, FXParticleType.BLOOD_SPLATTER, 10);
         } else if (attackType === EnemyAttackType.EXPLODE) {
-            spawnParticle(x, y + 0.8, z, FXParticleType.LARGE_FIRE, 10, undefined, undefined, undefined, 1.8);
-            spawnParticle(x, y + 0.1, z, FXParticleType.SHOCKWAVE, 1, undefined, undefined, 0xff8822, radius, 0.45);
-            spawnParticle(x, y + 0.8, z, FXParticleType.SPARK, 12, undefined, undefined, 0xffee66, 0.9);
+            // Bloater organic burst: visceral blood splatter & crimson shockwave (NO fire/orange explosion!)
+            spawnParticle(x, y + 1.0, z, FXParticleType.BLOOD_SPLATTER, 26);
+            spawnParticle(x, y + 0.65, z, FXParticleType.BLOOD_SPLATTER, 18);
+            spawnParticle(x, y + 0.12, z, FXParticleType.SHOCKWAVE, 1, undefined, undefined, 0x8b1118, radius, 0.45);
         } else if (attackType === EnemyAttackType.HIT) {
             spawnParticle(x + forwardDir.x * 0.9, y + 1.2, z + forwardDir.z * 0.9, FXParticleType.SPARK, 5, undefined, undefined, 0xffaa66, 0.7);
         }
@@ -316,7 +460,12 @@ export const EnemyAttackHandler = {
             case EnemyAttackType.EXPLODE:
                 if (inRange) callbacks.handlePlayerHit(att.damage, e, DamageType.EXPLOSION, DamageID.EXPLOSION, false, att.effect, att.effectDuration, att.effectDamage, att.type);
                 const radius = att.radius || 10.0;
-                if (callbacks.spawnParticle) callbacks.spawnParticle(pos.x, 1.0, pos.z, FXParticleType.LARGE_FIRE, 5, undefined, undefined, undefined, radius);
+                if (callbacks.spawnParticle) {
+                    // Bloater organic burst: visceral blood splatter & crimson shockwave (NO fire/orange explosion!)
+                    callbacks.spawnParticle(pos.x, pos.y + 1.0, pos.z, FXParticleType.BLOOD_SPLATTER, 26);
+                    callbacks.spawnParticle(pos.x, pos.y + 0.65, pos.z, FXParticleType.BLOOD_SPLATTER, 18);
+                    callbacks.spawnParticle(pos.x, pos.y + 0.12, pos.z, FXParticleType.SHOCKWAVE, 1, undefined, undefined, 0x8b1118, radius, 0.45);
+                }
 
                 callbacks.playSound(SoundID.ZOMBIE_DEATH_EXPLODE);
 
@@ -350,9 +499,13 @@ export const EnemyAttackHandler = {
                     }
                 }
 
-                e.hp = 0;
+                // Kill the Bloater via handleEnemyHit (while hp > 0 so CombatEngine processes death -> EXPLODED gore burst + immediate model vanish!)
                 e.lastDamageType = DamageID.EXPLOSION;
-                if (callbacks.handleEnemyHit) callbacks.handleEnemyHit(e, COMBAT.LETHAL_DAMAGE, DamageType.EXPLOSION, DamageID.EXPLOSION, true);
+                if (callbacks.handleEnemyHit) {
+                    callbacks.handleEnemyHit(e, COMBAT.LETHAL_DAMAGE, DamageType.EXPLOSION, DamageID.EXPLOSION, true);
+                } else {
+                    e.hp = 0;
+                }
                 break;
 
             case EnemyAttackType.SMASH:
@@ -362,12 +515,10 @@ export const EnemyAttackHandler = {
                         triggerParryReaction(e, playerPos, callbacks);
                     }
                 }
-                if (callbacks.spawnParticle) {
-                    callbacks.spawnParticle(pos.x, 0.2, pos.z, FXParticleType.GROUND_IMPACT, 12, undefined, undefined, undefined, effectiveRange);
-                    callbacks.spawnParticle(pos.x, 0.1, pos.z, FXParticleType.SHOCKWAVE, 1, undefined, undefined, undefined, effectiveRange);
-                }
+                EnemyAttackHandler.spawnSmashImpactFX(WinterEngine.getInstance().scene, pos.x, pos.y, pos.z, effectiveRange, callbacks.spawnParticle);
+                WinterEngine.getInstance().camera?.shake(0.32);
                 callbacks.playSound(SoundID.ZOMBIE_ATTACK_SMASH);
-                break;
+                return true;
 
             case EnemyAttackType.FREEZE_JUMP:
                 // Takeoff whoosh! Massive ice slam & icicle eruption sound triggers on landing in updateContinuousAttack.

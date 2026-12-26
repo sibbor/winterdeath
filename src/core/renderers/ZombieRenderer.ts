@@ -139,6 +139,7 @@ export class ZombieRenderer {
             shader.vertexShader = `
                 uniform float uTime;
                 uniform float uStyle;
+                attribute float aPartId;
                 attribute vec4 aAnimParams;
                 attribute vec4 aAnimExtra;
                 ${shader.vertexShader}
@@ -209,11 +210,29 @@ export class ZombieRenderer {
                     }
                 }
 
-                // --- 1. LEGS: TRUE HIP & VISIBLE KNEE PIVOT ROTATION + SHAMBLING STRIDE ---
-                if (transformed.y < -0.12 && transformed.z < 0.45) {
-                    float legMask = smoothstep(0.12, 0.22, -transformed.y)
-                        * smoothstep(0.04, 0.11, absX)
-                        * (1.0 - smoothstep(0.32, 0.45, transformed.z));
+                // Helper factor for Tank "Hulk Smash" (atkId == 4):
+                // 0.00..0.14 = fast slam down, 0.14..0.78 = hold slammed (~1.0s), 0.78..1.00 = heavy stand-up
+                float isSmashAtk = step(3.5, atkId) * (1.0 - step(4.5, atkId));
+                float smashCharge = isSmashAtk * clamp(-atkProg, 0.0, 1.0);
+                float smashDown = 0.0;
+                if (isSmashAtk > 0.5 && atkProg > 0.0) {
+                    float sp = clamp(atkProg, 0.0, 1.0);
+                    if (sp < 0.14) {
+                        smashDown = sin((sp / 0.14) * 1.5708);
+                    } else if (sp < 0.78) {
+                        smashDown = 1.0;
+                    } else {
+                        smashDown = cos(((sp - 0.78) / 0.22) * 1.5708);
+                    }
+                }
+                if (smashDown > 0.001) {
+                    // Drop body mass low toward ground on Hulk Smash impact (feet stay planted!)
+                    transformed.y -= smashDown * 0.30 * smoothstep(-0.85, -0.15, transformed.y);
+                }
+
+                // --- 1. LEGS: TRUE HIP & VISIBLE KNEE PIVOT ROTATION + SHAMBLING STRIDE (EXACT aPartId == 4) ---
+                if (aPartId > 3.5) {
+                    float legMask = smoothstep(0.06, 0.16, -transformed.y);
                     float sideSign = transformed.x >= 0.0 ? 1.0 : -1.0;
 
                     // Style-specific stride: Walker drags right leg (asymmetric limp), Runner high feral pump, Tank heavy stomp, Bloater waddle
@@ -225,6 +244,11 @@ export class ZombieRenderer {
                     float swingKnee = max(0.0, -sin(zPhase - 0.85) * sideSign) * (uStyle > 1.5 ? 0.96 : 1.18);
                     float stanceKnee = max(0.0, cos(zPhase) * sideSign) * 0.22;
                     float kneeBend = (0.12 + swingKnee + stanceKnee) * limpScale * moveW;
+                    if (smashDown > 0.001) {
+                        // Deep knee bend crouch during Hulk Smash ground slam & 1s hold
+                        hipAngle -= smashDown * 0.52;
+                        kneeBend += smashDown * 0.82;
+                    }
                     float legSplayX = 0.0;
 
                     if (isFloatDrowned > 0.5) {
@@ -265,9 +289,12 @@ export class ZombieRenderer {
                 }
 
                 // --- 2. UPPER TORSO: SOLID RIGID STOMP/ROLL (NO JELLY WOBBLE!), ANATOMICAL LEAN & TWIST ---
-                if (transformed.y > -0.14 && isRagdoll < 0.5 && isFloatDrowned < 0.5) {
-                    // Tight waist hinge (-0.14 -> 0.06) so Tank/Bloater belly & chest move as ONE rigid body (ZERO jelly shear!)
-                    float torsoMask = smoothstep(-0.14, 0.06, transformed.y);
+                // Arms (aPartId 2 & 3) and head (1) move 100% rigidly with upper torso so Tank's low hands never shear!
+                bool isArmPart = (aPartId > 1.5 && aPartId < 3.5);
+                bool isHeadPart = (aPartId > 0.5 && aPartId < 1.5);
+                if ((transformed.y > -0.14 || isArmPart || isHeadPart) && aPartId < 3.5 && isRagdoll < 0.5 && isFloatDrowned < 0.5) {
+                    // Tight waist hinge (-0.14 -> 0.06) on torso; full 1.0 on arms & head so they stay 100% rigid!
+                    float torsoMask = (isArmPart || isHeadPart) ? 1.0 : smoothstep(-0.14, 0.06, transformed.y);
                     float isHeavy = step(1.5, uStyle);
 
                     // Rigid waist-pivot side roll (replaces soft sideways jelly shear!)
@@ -295,7 +322,10 @@ export class ZombieRenderer {
 
                     // Clean waist-pivot forward/backward lean (rotates torso around waist y = -0.06 — ZERO butt-shear!)
                     float leanAngle = (mix(0.08, 0.05, isHeavy) * moveW + mix(0.10, 0.07, isHeavy) * reachW);
-                    if (atkId > 1.5 && atkId < 2.5) {
+                    if (isSmashAtk > 0.5) {
+                        // HULK SMASH: rear back slightly during charge, then slam entire upper torso deep forward toward ground & hold 1s!
+                        leanAngle += -smashCharge * 0.28 + smashDown * 0.94;
+                    } else if (atkId > 1.5 && atkId < 2.5) {
                         // BITE: lean torso slightly back during charge, then lunge cleanly forward from the waist to bite!
                         leanAngle += (atkProg < 0.0) ? (atkProg * 0.22) : (sin(atkProg * 3.14159) * 0.36);
                     } else {
@@ -309,9 +339,9 @@ export class ZombieRenderer {
                     transformed.z = mix(transformed.z, waistRot.y, torsoMask);
                 }
 
-                // --- 3. HEAD LOLL, BOB & BITE SNAP ---
-                if (transformed.y > 0.65 && absX < 0.32) {
-                    float headMask = smoothstep(0.65, 0.88, transformed.y);
+                // --- 3. HEAD LOLL, BOB & BITE SNAP (EXACT aPartId == 1) ---
+                if (isHeadPart) {
+                    float headMask = 1.0;
                     if (isFloatDrowned > 0.5) {
                         transformed.z += ragDir * 0.18 * headMask;
                         transformed.x += sin(uTime * 1.5 + zSeed) * 0.06 * headMask;
@@ -333,20 +363,14 @@ export class ZombieRenderer {
                     }
                 }
 
-                // --- 4. ARMS: STYLE-ISOLATED SHOULDERS (NEVER TOUCHES TANK CHEST / BLOATER BELLY!) ---
-                // Walker/Runner: absX > 0.24 | Tank: absX > 0.44 (y > -0.48) | Bloater: absX > 0.36
-                float isTank = step(1.5, uStyle) * (1.0 - step(2.5, uStyle));
-                float isBloater = step(2.5, uStyle);
-                float armStartX = mix(0.24, mix(0.36, 0.44, isTank), step(1.5, uStyle));
-                float armEndX = armStartX + 0.09;
-                float armMinY = mix(-0.18, mix(-0.12, -0.48, isTank), step(1.5, uStyle));
-                float shPivotY = mix(0.50, mix(0.54, 0.52, isTank), step(1.5, uStyle));
-                float shPivotZ = mix(0.14, mix(0.10, 0.12, isTank), step(1.5, uStyle));
-                float shPivotXAbs = mix(0.29, mix(0.40, 0.48, isTank), step(1.5, uStyle));
-
-                if (transformed.y > armMinY && absX > armStartX) {
-                    float armMask = smoothstep(armStartX, armEndX, absX) * smoothstep(armMinY, armMinY + 0.16, transformed.y);
-                    float armSign = transformed.x >= 0.0 ? 1.0 : -1.0;
+                // --- 4. ARMS: 100% RIGID PER-VERTEX PART-ID ROTATION (ZERO STRETCHING ON WALKER/RUNNER/TANK/BLOATER!) ---
+                if (isArmPart) {
+                    float isTank = step(1.5, uStyle) * (1.0 - step(2.5, uStyle));
+                    float isRunner = step(0.5, uStyle) * (1.0 - step(1.5, uStyle));
+                    float shPivotY = mix(mix(0.56, 0.55, isRunner), mix(0.60, 0.51, isTank), step(1.5, uStyle));
+                    float shPivotZ = mix(mix(0.10, 0.15, isRunner), mix(0.08, 0.10, isTank), step(1.5, uStyle));
+                    float shPivotXAbs = mix(mix(0.28, 0.25, isRunner), mix(0.38, 0.51, isTank), step(1.5, uStyle));
+                    float armSign = aPartId < 2.5 ? -1.0 : 1.0;
 
                     // Unaware (reachW = 0): arms hang relaxed & swing while shambling!
                     // Alert / Chasing (reachW = 1):
@@ -358,11 +382,11 @@ export class ZombieRenderer {
                     float chaseLift = reachW * mix(0.0, mix(-0.22, -0.48, isTank), isHeavyArm);
                     float swingAmp = mix(0.32, mix(0.46, 0.58, isTank), isHeavyArm);
                     float armSwing = sin(zPhase + armSign * 1.57) * swingAmp * moveW;
-                    float shoulderPitch = relaxedDrop + chaseLift + armSwing * mix(0.65, 1.0, isHeavyArm);
+                    float isHitAtk = step(0.5, atkId) * (1.0 - step(1.5, atkId));
+                    float clawPitch = (sin(zPhase + armSign * 1.4) * 0.14 * moveW + idleWave * 0.04 * armSign) * reachW * (1.0 - isHitAtk);
+                    float shoulderPitch = relaxedDrop + chaseLift + armSwing * mix(0.65, 1.0, isHeavyArm) + clawPitch;
 
-                    // Unique per-attack arm choreography (pure shoulder pitch + shoulder yaw around pivot — ZERO mesh stretching!)
-                    float extraX = 0.0;
-                    float extraZ = 0.0;
+                    // Unique per-attack arm choreography (100% rigid shoulder pitch + yaw around pivot — ZERO stretching!)
                     float shoulderYaw = isHeavyArm * reachW * sin(zPhase + armSign * 1.57) * 0.18 * moveW;
                     if (isFloatDrowned > 0.5) {
                         // FLOATING DROWNED: arms hang straight DOWN into water regardless of belly-up or back-up!
@@ -402,8 +426,27 @@ export class ZombieRenderer {
                         shoulderPitch += (atkProg < 0.0) ? (-atkProg * 0.85) : (-0.35 * sin(atkProg * 3.14159));
                         shoulderYaw = (atkProg > 0.0) ? armSign * 0.35 * sin(atkProg * 3.14159) : 0.0;
                     } else if (atkId > 3.5 && atkId < 4.5) {
-                        // SMASH (Tank): lift BOTH massive arms high overhead during charge, slam straight down on strike
-                        shoulderPitch = (atkProg < 0.0) ? (atkProg * 1.75) : (-1.15 + sin(min(1.0, atkProg * 2.5) * 1.5708) * 2.05);
+                        // HULK SMASH (Tank): lift BOTH massive arms high overhead during charge, slam straight into the ground & hold for 1s, then rise!
+                        if (atkProg < 0.0) {
+                            shoulderPitch = atkProg * 2.05;
+                            shoulderYaw = armSign * (-atkProg) * 0.22;
+                        } else {
+                            float sp = clamp(atkProg, 0.0, 1.0);
+                            if (sp < 0.14) {
+                                float slamP = sin((sp / 0.14) * 1.5708);
+                                shoulderPitch = mix(-2.05, 0.72, slamP);
+                                shoulderYaw = armSign * mix(0.22, -0.14, slamP);
+                            } else if (sp < 0.78) {
+                                // Planted fists in the ground for ~1.0s with subtle impact tremor at start
+                                float tremor = (sp < 0.26) ? sin((sp - 0.14) * 90.0) * 0.05 * (1.0 - (sp - 0.14) / 0.12) : 0.0;
+                                shoulderPitch = 0.72 + tremor;
+                                shoulderYaw = -armSign * 0.14;
+                            } else {
+                                float recP = (sp - 0.78) / 0.22;
+                                shoulderPitch = mix(0.72, 0.0, recP);
+                                shoulderYaw = mix(-armSign * 0.14, 0.0, recP);
+                            }
+                        }
                     } else if (atkId > 5.5) {
                         // DROWNING: frantic arm flailing & splashing overhead / slapping the water!
                         float flail = sin(uTime * 15.5 + armSign * 2.5 + zSeed);
@@ -415,28 +458,22 @@ export class ZombieRenderer {
                         shoulderYaw = armSign * clamp(-atkProg, 0.0, 1.0) * 0.65;
                     }
 
-                    // 1) True shoulder pitch rotation around style-accurate shoulder pivot
+                    // 1) True 100% rigid shoulder pitch rotation around style-accurate shoulder pivot
                     vec2 shRel = vec2(transformed.y - shPivotY, transformed.z - shPivotZ);
                     float ca = cos(shoulderPitch);
                     float sa = sin(shoulderPitch);
                     vec2 shRot = vec2(shRel.x * ca - shRel.y * sa, shRel.x * sa + shRel.y * ca);
 
-                    // 2) True shoulder yaw (horizontal sweep) around shoulder pivot
+                    // 2) True 100% rigid shoulder yaw (horizontal sweep) around shoulder pivot
                     float shPivotX = armSign * shPivotXAbs;
                     vec2 yawRel = vec2(transformed.x - shPivotX, shRot.y);
                     float cy = cos(shoulderYaw);
                     float sy = sin(shoulderYaw);
                     vec2 yawRot = vec2(yawRel.x * cy - yawRel.y * sy, yawRel.x * sy + yawRel.y * cy);
 
-                    // Eager alternating clawing/reaching when alert/chasing (reachW > 0, suppressed during HIT)
-                    float isHitAtk = step(0.5, atkId) * (1.0 - step(1.5, atkId));
-                    float reachFactor = clamp((transformed.z - 0.08) / 0.72, 0.0, 1.0) * reachW * (1.0 - isHitAtk);
-                    float clawY = (sin(zPhase + armSign * 1.4) * 0.14 * moveW + idleWave * 0.04 * armSign) * reachFactor;
-                    float clawZ = (cos(zPhase + armSign * 1.4) * 0.16 * moveW + 0.12 * reachW) * reachFactor;
-
-                    transformed.x = mix(transformed.x, yawRot.x + shPivotX + extraX, armMask);
-                    transformed.y = mix(transformed.y, shRot.x + shPivotY + clawY, armMask);
-                    transformed.z = mix(transformed.z, yawRot.y + shPivotZ + clawZ + extraZ, armMask);
+                    transformed.x = yawRot.x + shPivotX;
+                    transformed.y = shRot.x + shPivotY;
+                    transformed.z = yawRot.y + shPivotZ;
                 }
                 `
             );

@@ -172,7 +172,8 @@ function buildColoredPart(
     colorHex: number,
     x: number, y: number, z: number,
     rx = 0, ry = 0, rz = 0,
-    sx = 1, sy = 1, sz = 1
+    sx = 1, sy = 1, sz = 1,
+    partId = 0
 ): THREE.BufferGeometry {
     const geo = srcGeo.index ? srcGeo.toNonIndexed() : srcGeo.clone();
 
@@ -207,6 +208,11 @@ function buildColoredPart(
         colors[i * 3 + 2] = _tmpColor.b;
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+    // Per-vertex rigid anatomical part ID for GPU shader (0=torso, 1=head, 2=leftArm, 3=rightArm, 4=legs)
+    const partIds = new Float32Array(count);
+    partIds.fill(partId);
+    geo.setAttribute('aPartId', new THREE.BufferAttribute(partIds, 1));
     return geo;
 }
 
@@ -227,9 +233,10 @@ function createZombieTypeGeometry(type: EnemyType, gender: ZombieGender = 'male'
         c: number,
         x: number, y: number, z: number,
         rx = 0, ry = 0, rz = 0,
-        sx = 1, sy = 1, sz = 1
+        sx = 1, sy = 1, sz = 1,
+        partId = 0
     ) => {
-        parts.push(buildColoredPart(g, c, x, y, z, rx, ry, rz, sx, sy, sz));
+        parts.push(buildColoredPart(g, c, x, y, z, rx, ry, rz, sx, sy, sz, partId));
     };
 
     // Helper: sprouts an organic low-poly mushroom/shelf-fungus (stalk + flared cap) oriented along (rx, ry, rz)
@@ -238,15 +245,16 @@ function createZombieTypeGeometry(type: EnemyType, gender: ZombieGender = 'male'
         rx: number, ry: number, rz: number,
         scale: number,
         capColor: number,
-        stalkColor = 0xd6cca8
+        stalkColor = 0xd6cca8,
+        partId = 0
     ) => {
         const dir = new THREE.Vector3(0, 1, 0).applyEuler(new THREE.Euler(rx, ry, rz));
         // Stalk
-        push(cyl, stalkColor, x + dir.x * 0.06 * scale, y + dir.y * 0.06 * scale, z + dir.z * 0.06 * scale, rx, ry, rz, 0.075 * scale, 0.16 * scale, 0.075 * scale);
+        push(cyl, stalkColor, x + dir.x * 0.06 * scale, y + dir.y * 0.06 * scale, z + dir.z * 0.06 * scale, rx, ry, rz, 0.075 * scale, 0.16 * scale, 0.075 * scale, partId);
         // Flared fungal cap
-        push(cone, capColor, x + dir.x * 0.14 * scale, y + dir.y * 0.14 * scale, z + dir.z * 0.14 * scale, rx, ry, rz, 0.28 * scale, 0.12 * scale, 0.26 * scale);
+        push(cone, capColor, x + dir.x * 0.14 * scale, y + dir.y * 0.14 * scale, z + dir.z * 0.14 * scale, rx, ry, rz, 0.28 * scale, 0.12 * scale, 0.26 * scale, partId);
         // Under-gill rim
-        push(dod, stalkColor, x + dir.x * 0.10 * scale, y + dir.y * 0.10 * scale, z + dir.z * 0.10 * scale, rx, ry, rz, 0.18 * scale, 0.05 * scale, 0.18 * scale);
+        push(dod, stalkColor, x + dir.x * 0.10 * scale, y + dir.y * 0.10 * scale, z + dir.z * 0.10 * scale, rx, ry, rz, 0.18 * scale, 0.05 * scale, 0.18 * scale, partId);
     };
 
     const isFemale = gender === 'female';
@@ -263,43 +271,44 @@ function createZombieTypeGeometry(type: EnemyType, gender: ZombieGender = 'male'
         // Lean sprinter legs (feet at y = -1.0)
         const legX = isFemale ? 0.135 : 0.155;
         const legW = isFemale ? 0.165 : 0.19;
-        push(cyl, pants, -legX, -0.52, -0.08, 0.25, 0, 0, legW, 0.92, legW);
-        push(cyl, pants, legX, -0.52, 0.12, -0.25, 0, 0, legW, 0.92, legW);
-        push(box, 0x262220, -legX, -0.94, -0.11, 0, 0, 0, 0.16, 0.12, 0.26);
-        push(box, 0x262220, legX, -0.94, 0.15, 0, 0, 0, 0.16, 0.12, 0.26);
+        push(cyl, pants, -legX, -0.52, -0.08, 0.25, 0, 0, legW, 0.92, legW, 4);
+        push(cyl, pants, legX, -0.52, 0.12, -0.25, 0, 0, legW, 0.92, legW, 4);
+        push(box, 0x262220, -legX, -0.94, -0.11, 0, 0, 0, 0.16, 0.12, 0.26, 4);
+        push(box, 0x262220, legX, -0.94, 0.15, 0, 0, 0, 0.16, 0.12, 0.26, 4);
 
         // Lean hunched human torso (slimmer shoulders & contoured waist for female)
         const torsoW = isFemale ? 0.42 : 0.49;
-        push(cyl, shirt, 0, 0.26, 0.10, 0.40, 0, 0, torsoW, 0.84, 0.32);
-        push(cyl, pants, 0, -0.10, 0.02, 0.10, 0, 0, isFemale ? 0.44 : 0.42, 0.20, 0.30);
+        push(cyl, shirt, 0, 0.26, 0.10, 0.40, 0, 0, torsoW, 0.84, 0.32, 0);
+        push(cyl, pants, 0, -0.10, 0.02, 0.10, 0, 0, isFemale ? 0.44 : 0.42, 0.20, 0.30, 0);
         // Chest flesh gash & exposed spine
-        push(box, wound, 0.06, 0.28, 0.26, 0.4, 0, 0.2, 0.14, 0.18, 0.05);
-        push(box, 0xb8b29a, 0, 0.34, -0.07, 0.40, 0, 0, 0.09, 0.46, 0.06);
+        push(box, wound, 0.06, 0.28, 0.26, 0.4, 0, 0.2, 0.14, 0.18, 0.05, 0);
+        push(box, 0xb8b29a, 0, 0.34, -0.07, 0.40, 0, 0, 0.09, 0.46, 0.06, 0);
 
         // Gaunt human neck & feral head thrust forward
-        push(cyl, skin, 0, 0.64, 0.24, 0.35, 0, 0, 0.14, 0.18, 0.14);
-        push(ico, skin, 0, 0.82, 0.36, 0.15, 0, 0, 0.40, 0.46, 0.42);
-        push(box, 0x4a1618, 0, 0.67, 0.53, 0.2, 0, 0, 0.15, 0.09, 0.09); // Bloodied jaw
-        push(box, eye, -0.08, 0.85, 0.56, 0, 0, 0, 0.055, 0.036, 0.035);
-        push(box, eye, 0.08, 0.85, 0.56, 0, 0, 0, 0.055, 0.036, 0.035);
+        push(cyl, skin, 0, 0.64, 0.24, 0.35, 0, 0, 0.14, 0.18, 0.14, 1);
+        push(ico, skin, 0, 0.82, 0.36, 0.15, 0, 0, 0.40, 0.46, 0.42, 1);
+        push(box, 0x4a1618, 0, 0.67, 0.53, 0.2, 0, 0, 0.15, 0.09, 0.09, 1); // Bloodied jaw
+        push(box, eye, -0.08, 0.85, 0.56, 0, 0, 0, 0.055, 0.036, 0.035, 1);
+        push(box, eye, 0.08, 0.85, 0.56, 0, 0, 0, 0.055, 0.036, 0.035, 1);
 
         // Hair (ragged long locks for female; messy short crop for male)
         if (isFemale) {
-            push(ico, hair, 0, 0.88, 0.30, 0, 0, 0, 0.42, 0.34, 0.40);
-            push(cone, hair, 0, 0.66, 0.12, -0.65, 0, 0, 0.34, 0.52, 0.18);
-            push(cone, hair, -0.18, 0.70, 0.30, 0.1, 0, 0.35, 0.12, 0.38, 0.12);
-            push(cone, hair, 0.18, 0.70, 0.30, 0.1, 0, -0.35, 0.12, 0.38, 0.12);
+            push(ico, hair, 0, 0.88, 0.30, 0, 0, 0, 0.42, 0.34, 0.40, 1);
+            push(cone, hair, 0, 0.66, 0.12, -0.65, 0, 0, 0.34, 0.52, 0.18, 1);
+            push(cone, hair, -0.18, 0.70, 0.30, 0.1, 0, 0.35, 0.12, 0.38, 0.12, 1);
+            push(cone, hair, 0.18, 0.70, 0.30, 0.1, 0, -0.35, 0.12, 0.38, 0.12, 1);
         } else {
-            push(ico, hair, 0, 0.92, 0.32, 0, 0, 0, 0.38, 0.22, 0.36);
+            push(ico, hair, 0, 0.92, 0.32, 0, 0, 0, 0.38, 0.22, 0.36, 1);
         }
 
         // Long reaching clawed arms with shoulder joints anchored cleanly into torso
         const armX = isFemale ? 0.245 : 0.285;
         for (const s of [-1, 1]) {
-            push(dod, shirt, s * (armX - 0.03), 0.56, 0.14, 0, 0, 0, 0.21, 0.21, 0.21);
-            push(cyl, shirt, s * armX, 0.48, 0.20, -0.82, 0, s * 0.10, 0.14, 0.46, 0.14);
-            push(cyl, skin, s * (armX + 0.02), 0.28, 0.56, -1.24, 0, 0, 0.115, 0.46, 0.115);
-            push(dod, wound, s * (armX + 0.02), 0.18, 0.80, 0, 0, 0, 0.14, 0.12, 0.20);
+            const armPart = s < 0 ? 2 : 3;
+            push(dod, shirt, s * (armX - 0.03), 0.56, 0.14, 0, 0, 0, 0.21, 0.21, 0.21, 0);
+            push(cyl, shirt, s * armX, 0.48, 0.20, -0.82, 0, s * 0.10, 0.14, 0.46, 0.14, armPart);
+            push(cyl, skin, s * (armX + 0.02), 0.28, 0.56, -1.24, 0, 0, 0.115, 0.46, 0.115, armPart);
+            push(dod, wound, s * (armX + 0.02), 0.18, 0.80, 0, 0, 0, 0.14, 0.12, 0.20, armPart);
         }
 
     } else if (type === EnemyType.TANK) {
@@ -312,44 +321,44 @@ function createZombieTypeGeometry(type: EnemyType, gender: ZombieGender = 'male'
         const eye = 0xff3b22;
 
         // Bent, heavy-set lumbering legs with torn trousers & bare clawed feet (feet at y = -1.0)
-        push(cyl, rags, -0.24, -0.34, 0.08, -0.30, 0, 0.08, 0.32, 0.56, 0.32);
-        push(cyl, skinDark, -0.24, -0.74, -0.02, 0.20, 0, 0, 0.25, 0.50, 0.25);
-        push(dod, skinDark, -0.24, -0.92, 0.08, 0, 0, 0, 0.28, 0.16, 0.36);
+        push(cyl, rags, -0.24, -0.34, 0.08, -0.30, 0, 0.08, 0.32, 0.56, 0.32, 4);
+        push(cyl, skinDark, -0.24, -0.74, -0.02, 0.20, 0, 0, 0.25, 0.50, 0.25, 4);
+        push(dod, skinDark, -0.24, -0.92, 0.08, 0, 0, 0, 0.28, 0.16, 0.36, 4);
 
-        push(cyl, rags, 0.24, -0.34, -0.08, 0.22, 0, -0.08, 0.32, 0.56, 0.32);
-        push(cyl, skinDark, 0.24, -0.74, -0.02, -0.10, 0, 0, 0.25, 0.50, 0.25);
-        push(dod, skinDark, 0.24, -0.92, 0.04, 0, 0, 0, 0.28, 0.16, 0.36);
+        push(cyl, rags, 0.24, -0.34, -0.08, 0.22, 0, -0.08, 0.32, 0.56, 0.32, 4);
+        push(cyl, skinDark, 0.24, -0.74, -0.02, -0.10, 0, 0, 0.25, 0.50, 0.25, 4);
+        push(dod, skinDark, 0.24, -0.92, 0.04, 0, 0, 0, 0.28, 0.16, 0.36, 4);
 
         // Massive asymmetrical hunched fleshy torso (hunchback traps + torn chest flesh)
-        push(ico, skin, 0, 0.28, 0.06, 0.26, 0, 0.04, 0.92, 0.98, 0.72);
-        push(dod, skinDark, 0.14, 0.66, -0.10, 0.2, 0, -0.15, 0.72, 0.56, 0.62);
-        push(dod, skin, -0.26, 0.56, -0.04, 0.1, 0, 0.2, 0.50, 0.44, 0.46);
-        push(ico, flesh, -0.06, 0.32, 0.36, 0, 0, 0.1, 0.42, 0.38, 0.16);
+        push(ico, skin, 0, 0.28, 0.06, 0.26, 0, 0.04, 0.92, 0.98, 0.72, 0);
+        push(dod, skinDark, 0.14, 0.66, -0.10, 0.2, 0, -0.15, 0.72, 0.56, 0.62, 0);
+        push(dod, skin, -0.26, 0.56, -0.04, 0.1, 0, 0.2, 0.50, 0.44, 0.46, 0);
+        push(ico, flesh, -0.06, 0.32, 0.36, 0, 0, 0.1, 0.42, 0.38, 0.16, 0);
         for (let r = 0; r < 3; r++) {
-            push(box, bone, -0.06, 0.22 + r * 0.10, 0.42, 0.05, 0, 0.12, 0.32, 0.04, 0.06);
+            push(box, bone, -0.06, 0.22 + r * 0.10, 0.42, 0.05, 0, 0.12, 0.32, 0.04, 0.06, 0);
         }
         for (let v = 0; v < 4; v++) {
-            push(dod, bone, 0.04, 0.18 + v * 0.16, -0.30 - v * 0.03, -0.3, 0, 0, 0.14, 0.14, 0.14);
+            push(dod, bone, 0.04, 0.18 + v * 0.16, -0.30 - v * 0.03, -0.3, 0, 0, 0.14, 0.14, 0.14, 0);
         }
-        push(cyl, rags, 0, -0.08, 0.0, 0.05, 0, 0, 0.72, 0.28, 0.56);
+        push(cyl, rags, 0, -0.08, 0.0, 0.05, 0, 0, 0.72, 0.28, 0.56, 0);
 
         // Sunken snarling feral head buried forward between massive shoulders
-        push(ico, skin, -0.04, 0.78, 0.34, 0.18, 0, 0.10, 0.44, 0.44, 0.44);
-        push(box, 0x3d1414, -0.04, 0.63, 0.50, 0.25, 0, 0, 0.20, 0.12, 0.14);
-        push(box, bone, -0.04, 0.66, 0.55, 0, 0, 0, 0.16, 0.04, 0.04);
-        push(box, eye, -0.13, 0.83, 0.54, 0, 0, 0.12, 0.065, 0.04, 0.04);
-        push(box, eye, 0.05, 0.82, 0.54, 0, 0, -0.12, 0.065, 0.04, 0.04);
+        push(ico, skin, -0.04, 0.78, 0.34, 0.18, 0, 0.10, 0.44, 0.44, 0.44, 1);
+        push(box, 0x3d1414, -0.04, 0.63, 0.50, 0.25, 0, 0, 0.20, 0.12, 0.14, 1);
+        push(box, bone, -0.04, 0.66, 0.55, 0, 0, 0, 0.16, 0.04, 0.04, 1);
+        push(box, eye, -0.13, 0.83, 0.54, 0, 0, 0.12, 0.065, 0.04, 0.04, 1);
+        push(box, eye, 0.05, 0.82, 0.54, 0, 0, -0.12, 0.065, 0.04, 0.04, 1);
 
-        // Gorilla-like asymmetrical knuckle-dragging mutated arms
-        push(dod, skin, -0.52, 0.54, 0.10, 0, 0, 0.2, 0.38, 0.40, 0.38);
-        push(cyl, skin, -0.58, 0.24, 0.20, -0.45, 0, 0.14, 0.30, 0.56, 0.30);
-        push(cyl, skinDark, -0.60, -0.16, 0.44, -0.82, 0, 0.06, 0.28, 0.56, 0.28);
-        push(dod, flesh, -0.60, -0.34, 0.66, 0.2, 0, 0, 0.34, 0.30, 0.36);
+        // Gorilla-like asymmetrical knuckle-dragging mutated arms (100% rigid partId 2 & 3!)
+        push(dod, skin, -0.52, 0.54, 0.10, 0, 0, 0.2, 0.38, 0.40, 0.38, 0);
+        push(cyl, skin, -0.58, 0.24, 0.20, -0.45, 0, 0.14, 0.30, 0.56, 0.30, 2);
+        push(cyl, skinDark, -0.60, -0.16, 0.44, -0.82, 0, 0.06, 0.28, 0.56, 0.28, 2);
+        push(dod, flesh, -0.60, -0.34, 0.66, 0.2, 0, 0, 0.34, 0.30, 0.36, 2);
 
-        push(dod, skinDark, 0.50, 0.48, 0.08, 0, 0, -0.2, 0.32, 0.34, 0.32);
-        push(cyl, skin, 0.54, 0.18, 0.22, -0.60, 0, -0.14, 0.24, 0.52, 0.24);
-        push(cyl, skinDark, 0.56, -0.14, 0.50, -1.05, 0, -0.05, 0.22, 0.48, 0.22);
-        push(dod, skin, 0.56, -0.24, 0.72, 0, 0, 0, 0.26, 0.22, 0.30);
+        push(dod, skinDark, 0.50, 0.48, 0.08, 0, 0, -0.2, 0.32, 0.34, 0.32, 0);
+        push(cyl, skin, 0.54, 0.18, 0.22, -0.60, 0, -0.14, 0.24, 0.52, 0.24, 3);
+        push(cyl, skinDark, 0.56, -0.14, 0.50, -1.05, 0, -0.05, 0.22, 0.48, 0.22, 3);
+        push(dod, skin, 0.56, -0.24, 0.72, 0, 0, 0, 0.26, 0.22, 0.30, 3);
 
     } else if (type === EnemyType.BLOATER) {
         // --- BLOATER (BOMBER): Heavily infected fungal zombie — mushrooms & spore shelves sprouting all over body! ---
@@ -364,54 +373,55 @@ function createZombieTypeGeometry(type: EnemyType, gender: ZombieGender = 'male'
         const stalkPale = 0xdad2b4;
 
         // Sturdy wide-set legs (feet at y = -1.0)
-        push(cyl, ragsDark, -0.21, -0.54, 0, 0, 0, 0.05, 0.25, 0.88, 0.25);
-        push(cyl, ragsDark, 0.21, -0.54, 0, 0, 0, -0.05, 0.25, 0.88, 0.25);
-        push(box, 0x26241f, -0.21, -0.93, 0.05, 0, 0, 0, 0.21, 0.14, 0.31);
-        push(box, 0x26241f, 0.21, -0.93, 0.05, 0, 0, 0, 0.21, 0.14, 0.31);
+        push(cyl, ragsDark, -0.21, -0.54, 0, 0, 0, 0.05, 0.25, 0.88, 0.25, 4);
+        push(cyl, ragsDark, 0.21, -0.54, 0, 0, 0, -0.05, 0.25, 0.88, 0.25, 4);
+        push(box, 0x26241f, -0.21, -0.93, 0.05, 0, 0, 0, 0.21, 0.14, 0.31, 4);
+        push(box, 0x26241f, 0.21, -0.93, 0.05, 0, 0, 0, 0.21, 0.14, 0.31, 4);
 
         // Hunched ragged upper torso & organic swollen gut
-        push(cyl, rags, 0, 0.42, -0.02, 0.16, 0, 0, 0.66, 0.88, 0.48);
-        push(ico, belly, 0, 0.18, 0.14, 0.08, 0, 0, 0.68, 0.80, 0.60);
-        push(dod, ragsDark, 0, 0.64, -0.10, 0.15, 0, 0, 0.54, 0.40, 0.40);
+        push(cyl, rags, 0, 0.42, -0.02, 0.16, 0, 0, 0.66, 0.88, 0.48, 0);
+        push(ico, belly, 0, 0.18, 0.14, 0.08, 0, 0, 0.68, 0.80, 0.60, 0);
+        push(dod, ragsDark, 0, 0.64, -0.10, 0.15, 0, 0, 0.54, 0.40, 0.40, 0);
 
         // Infected head tilted sideways, half-overgrown with fungal crown
-        push(ico, skin, 0.04, 0.96, 0.14, 0.14, 0, -0.18, 0.45, 0.45, 0.43);
-        push(box, 0x3b201c, 0.04, 0.81, 0.32, 0.15, 0, 0, 0.14, 0.08, 0.08);
-        push(box, capLime, -0.05, 0.99, 0.34, 0, 0, 0, 0.06, 0.04, 0.04);
-        push(box, capLime, 0.13, 0.97, 0.34, 0, 0, 0, 0.06, 0.04, 0.04);
+        push(ico, skin, 0.04, 0.96, 0.14, 0.14, 0, -0.18, 0.45, 0.45, 0.43, 1);
+        push(box, 0x3b201c, 0.04, 0.81, 0.32, 0.15, 0, 0, 0.14, 0.08, 0.08, 1);
+        push(box, capLime, -0.05, 0.99, 0.34, 0, 0, 0, 0.06, 0.04, 0.04, 1);
+        push(box, capLime, 0.13, 0.97, 0.34, 0, 0, 0, 0.06, 0.04, 0.04, 1);
 
         // Heavy outstretched arms anchored solidly into torso shoulders
         for (const s of [-1, 1]) {
-            push(dod, rags, s * 0.35, 0.62, 0.05, 0, 0, 0, 0.28, 0.28, 0.26);
-            push(cyl, rags, s * 0.40, 0.52, 0.12, -0.55, 0, s * 0.18, 0.21, 0.46, 0.21);
-            push(cyl, skin, s * 0.45, 0.26, 0.40, -1.08, 0, s * 0.08, 0.175, 0.44, 0.175);
-            push(dod, skin, s * 0.45, 0.18, 0.62, 0, 0, 0, 0.19, 0.15, 0.21);
+            const armPart = s < 0 ? 2 : 3;
+            push(dod, rags, s * 0.35, 0.62, 0.05, 0, 0, 0, 0.28, 0.28, 0.26, 0);
+            push(cyl, rags, s * 0.40, 0.52, 0.12, -0.55, 0, s * 0.18, 0.21, 0.46, 0.21, armPart);
+            push(cyl, skin, s * 0.45, 0.26, 0.40, -1.08, 0, s * 0.08, 0.175, 0.44, 0.175, armPart);
+            push(dod, skin, s * 0.45, 0.18, 0.62, 0, 0, 0, 0.19, 0.15, 0.21, armPart);
         }
 
         // --- FUNGAL / MUSHROOM GROWTHS SPROUTING ALL OVER THE BODY (Advanced Infection!) ---
         // 1. Head / Face fungal crown (Cordyceps-style bloom on right temple & crown)
-        pushMushroom(-0.14, 1.08, 0.16, 0.25, 0, 0.55, 1.05, capOchre, stalkPale);
-        pushMushroom(-0.04, 1.15, 0.06, -0.15, 0, 0.15, 0.85, capYellow, stalkPale);
-        pushMushroom(0.16, 1.04, -0.02, -0.25, 0, -0.65, 0.72, capRust, stalkPale);
+        pushMushroom(-0.14, 1.08, 0.16, 0.25, 0, 0.55, 1.05, capOchre, stalkPale, 1);
+        pushMushroom(-0.04, 1.15, 0.06, -0.15, 0, 0.15, 0.85, capYellow, stalkPale, 1);
+        pushMushroom(0.16, 1.04, -0.02, -0.25, 0, -0.65, 0.72, capRust, stalkPale, 1);
 
         // 2. Belly & Chest fungal shelf clusters
-        pushMushroom(-0.16, 0.24, 0.36, 1.25, 0, 0.35, 1.15, capLime, stalkPale);
-        pushMushroom(0.14, 0.10, 0.38, 1.35, 0, -0.25, 1.22, capYellow, stalkPale);
-        pushMushroom(0.02, 0.42, 0.32, 1.10, 0, 0.10, 0.90, capOchre, stalkPale);
-        pushMushroom(-0.24, 0.04, 0.24, 1.40, 0, 0.65, 0.82, capRust, stalkPale);
+        pushMushroom(-0.16, 0.24, 0.36, 1.25, 0, 0.35, 1.15, capLime, stalkPale, 0);
+        pushMushroom(0.14, 0.10, 0.38, 1.35, 0, -0.25, 1.22, capYellow, stalkPale, 0);
+        pushMushroom(0.02, 0.42, 0.32, 1.10, 0, 0.10, 0.90, capOchre, stalkPale, 0);
+        pushMushroom(-0.24, 0.04, 0.24, 1.40, 0, 0.65, 0.82, capRust, stalkPale, 0);
 
         // 3. Shoulders & Hunched Back fungal shelves (clearly visible from top-down gameplay camera!)
-        pushMushroom(-0.34, 0.74, -0.04, -0.20, 0, 0.55, 1.30, capOchre, stalkPale);
-        pushMushroom(0.32, 0.70, -0.06, -0.25, 0, -0.58, 1.18, capYellow, stalkPale);
-        pushMushroom(-0.14, 0.66, -0.26, -1.15, 0, 0.25, 1.25, capLime, stalkPale);
-        pushMushroom(0.16, 0.52, -0.28, -1.25, 0, -0.30, 1.10, capRust, stalkPale);
-        pushMushroom(0.0, 0.34, -0.28, -1.35, 0, 0.05, 0.95, capOchre, stalkPale);
+        pushMushroom(-0.34, 0.74, -0.04, -0.20, 0, 0.55, 1.30, capOchre, stalkPale, 0);
+        pushMushroom(0.32, 0.70, -0.06, -0.25, 0, -0.58, 1.18, capYellow, stalkPale, 0);
+        pushMushroom(-0.14, 0.66, -0.26, -1.15, 0, 0.25, 1.25, capLime, stalkPale, 0);
+        pushMushroom(0.16, 0.52, -0.28, -1.25, 0, -0.30, 1.10, capRust, stalkPale, 0);
+        pushMushroom(0.0, 0.34, -0.28, -1.35, 0, 0.05, 0.95, capOchre, stalkPale, 0);
 
         // 4. Arms & Thighs fungal growths
-        pushMushroom(-0.52, 0.42, 0.24, 0.4, 0, 1.1, 0.75, capYellow, stalkPale);
-        pushMushroom(0.54, 0.34, 0.32, 0.5, 0, -1.1, 0.72, capLime, stalkPale);
-        pushMushroom(-0.28, -0.34, 0.10, 1.1, 0, 0.7, 0.70, capOchre, stalkPale);
-        pushMushroom(0.28, -0.44, -0.08, -1.0, 0, -0.7, 0.68, capRust, stalkPale);
+        pushMushroom(-0.52, 0.42, 0.24, 0.4, 0, 1.1, 0.75, capYellow, stalkPale, 2);
+        pushMushroom(0.54, 0.34, 0.32, 0.5, 0, -1.1, 0.72, capLime, stalkPale, 3);
+        pushMushroom(-0.28, -0.34, 0.10, 1.1, 0, 0.7, 0.70, capOchre, stalkPale, 4);
+        pushMushroom(0.28, -0.44, -0.08, -1.0, 0, -0.7, 0.68, capRust, stalkPale, 4);
 
     } else {
         // --- WALKER (Male & Female): Classic human-proportioned shambling zombie in torn clothes ---
@@ -426,52 +436,52 @@ function createZombieTypeGeometry(type: EnemyType, gender: ZombieGender = 'male'
         // Grounded human legs (slimmer for female, feet at y = -1.0)
         const legX = isFemale ? 0.14 : 0.165;
         const legW = isFemale ? 0.19 : 0.23;
-        push(cyl, pants, -legX, -0.52, 0.04, -0.10, 0, 0, legW, 0.92, legW);
-        push(cyl, pants, legX, -0.52, -0.05, 0.12, 0, 0, legW, 0.92, legW);
-        push(box, 0x2d241f, -legX, -0.93, 0.07, 0, 0, 0, isFemale ? 0.17 : 0.19, 0.13, 0.28);
-        push(box, 0x2d241f, legX, -0.93, -0.02, 0, 0, 0, isFemale ? 0.17 : 0.19, 0.13, 0.28);
+        push(cyl, pants, -legX, -0.52, 0.04, -0.10, 0, 0, legW, 0.92, legW, 4);
+        push(cyl, pants, legX, -0.52, -0.05, 0.12, 0, 0, legW, 0.92, legW, 4);
+        push(box, 0x2d241f, -legX, -0.93, 0.07, 0, 0, 0, isFemale ? 0.17 : 0.19, 0.13, 0.28, 4);
+        push(box, 0x2d241f, legX, -0.93, -0.02, 0, 0, 0, isFemale ? 0.17 : 0.19, 0.13, 0.28, 4);
 
         // Human torso (broad ragged coat/shirt for male; tapered waist + shredded cardigan/hem for female)
         if (isFemale) {
-            push(cyl, coat, 0, 0.34, 0.04, 0.16, 0, 0.03, 0.50, 0.86, 0.36);
-            push(cone, coatDark, 0, -0.08, 0.02, 0.05, 0, 0, 0.58, 0.44, 0.42); // Torn skirt/coat hem
+            push(cyl, coat, 0, 0.34, 0.04, 0.16, 0, 0.03, 0.50, 0.86, 0.36, 0);
+            push(cone, coatDark, 0, -0.08, 0.02, 0.05, 0, 0, 0.58, 0.44, 0.42, 0); // Torn skirt/coat hem
         } else {
-            push(cyl, coat, 0, 0.32, 0.04, 0.18, 0, 0.04, 0.58, 0.90, 0.40);
-            push(cyl, coatDark, 0, -0.06, 0.01, 0.05, 0, 0, 0.60, 0.30, 0.42);
+            push(cyl, coat, 0, 0.32, 0.04, 0.18, 0, 0.04, 0.58, 0.90, 0.40, 0);
+            push(cyl, coatDark, 0, -0.06, 0.01, 0.05, 0, 0, 0.60, 0.30, 0.42, 0);
         }
         // Visible chest/shoulder flesh wound patch
-        push(box, wound, -0.08, 0.34, 0.23, 0.18, 0, -0.15, 0.16, 0.20, 0.05);
+        push(box, wound, -0.08, 0.34, 0.23, 0.18, 0, -0.15, 0.16, 0.20, 0.05, 0);
 
         // Neck & tilted zombie head
-        push(cyl, skin, 0.02, 0.78, 0.12, 0.18, 0, -0.08, 0.16, 0.18, 0.16);
-        push(ico, skin, 0.04, 0.98, 0.16, 0.18, 0, -0.14, 0.44, 0.50, 0.44);
-        push(box, 0x45181a, 0.04, 0.82, 0.36, 0.15, 0, 0, 0.15, 0.08, 0.08); // Bloodstained open mouth
-        push(box, eye, -0.06, 1.00, 0.37, 0, 0, 0, 0.055, 0.036, 0.035);
-        push(box, eye, 0.12, 0.98, 0.37, 0, 0, 0, 0.055, 0.036, 0.035);
+        push(cyl, skin, 0.02, 0.78, 0.12, 0.18, 0, -0.08, 0.16, 0.18, 0.16, 1);
+        push(ico, skin, 0.04, 0.98, 0.16, 0.18, 0, -0.14, 0.44, 0.50, 0.44, 1);
+        push(box, 0x45181a, 0.04, 0.82, 0.36, 0.15, 0, 0, 0.15, 0.08, 0.08, 1); // Bloodstained open mouth
+        push(box, eye, -0.06, 1.00, 0.37, 0, 0, 0, 0.055, 0.036, 0.035, 1);
+        push(box, eye, 0.12, 0.98, 0.37, 0, 0, 0, 0.055, 0.036, 0.035, 1);
 
         // Hair (long ragged female hair vs short unkempt male hair)
         if (isFemale) {
-            push(ico, hair, 0.04, 1.04, 0.12, 0, 0, -0.1, 0.46, 0.34, 0.44);
-            push(cone, hair, 0.04, 0.76, -0.06, -0.25, 0, 0, 0.40, 0.56, 0.20);
-            push(cone, hair, -0.16, 0.82, 0.14, 0, 0, 0.15, 0.14, 0.44, 0.14);
-            push(cone, hair, 0.22, 0.80, 0.14, 0, 0, -0.18, 0.14, 0.44, 0.14);
+            push(ico, hair, 0.04, 1.04, 0.12, 0, 0, -0.1, 0.46, 0.34, 0.44, 1);
+            push(cone, hair, 0.04, 0.76, -0.06, -0.25, 0, 0, 0.40, 0.56, 0.20, 1);
+            push(cone, hair, -0.16, 0.82, 0.14, 0, 0, 0.15, 0.14, 0.44, 0.14, 1);
+            push(cone, hair, 0.22, 0.80, 0.14, 0, 0, -0.18, 0.14, 0.44, 0.14, 1);
         } else {
-            push(ico, hair, 0.04, 1.09, 0.12, 0, 0, -0.1, 0.42, 0.22, 0.40);
+            push(ico, hair, 0.04, 1.09, 0.12, 0, 0, -0.1, 0.42, 0.22, 0.40, 1);
         }
 
         // Classic outstretched zombie arms with solid shoulder caps bridging torso & upper arms (zero gap!)
         const armX = isFemale ? 0.28 : 0.325;
         const armW = isFemale ? 0.16 : 0.19;
         const shCap = isFemale ? 0.23 : 0.27;
-        push(dod, coat, -(armX - 0.045), 0.58, 0.09, 0, 0, 0, shCap, shCap, shCap);
-        push(cyl, coat, -armX, 0.52, 0.18, -1.15, 0, 0.08, armW, 0.46, armW);
-        push(cyl, skin, -(armX + 0.01), 0.40, 0.52, -1.35, 0, 0, armW * 0.82, 0.42, armW * 0.82);
-        push(dod, wound, -(armX + 0.01), 0.35, 0.74, 0, 0, 0, 0.15, 0.12, 0.19);
+        push(dod, coat, -(armX - 0.045), 0.58, 0.09, 0, 0, 0, shCap, shCap, shCap, 0);
+        push(cyl, coat, -armX, 0.52, 0.18, -1.15, 0, 0.08, armW, 0.46, armW, 2);
+        push(cyl, skin, -(armX + 0.01), 0.40, 0.52, -1.35, 0, 0, armW * 0.82, 0.42, armW * 0.82, 2);
+        push(dod, wound, -(armX + 0.01), 0.35, 0.74, 0, 0, 0, 0.15, 0.12, 0.19, 2);
 
-        push(dod, coat, armX - 0.045, 0.56, 0.09, 0, 0, 0, shCap, shCap, shCap);
-        push(cyl, coat, armX, 0.46, 0.16, -0.95, 0, -0.10, armW, 0.46, armW);
-        push(cyl, skin, armX + 0.01, 0.28, 0.48, -1.18, 0, 0, armW * 0.82, 0.42, armW * 0.82);
-        push(dod, wound, armX + 0.01, 0.22, 0.70, 0, 0, 0, 0.15, 0.12, 0.19);
+        push(dod, coat, armX - 0.045, 0.56, 0.09, 0, 0, 0, shCap, shCap, shCap, 0);
+        push(cyl, coat, armX, 0.46, 0.16, -0.95, 0, -0.10, armW, 0.46, armW, 3);
+        push(cyl, skin, armX + 0.01, 0.28, 0.48, -1.18, 0, 0, armW * 0.82, 0.42, armW * 0.82, 3);
+        push(dod, wound, armX + 0.01, 0.22, 0.70, 0, 0, 0, 0.15, 0.12, 0.19, 3);
     }
 
     box.dispose();

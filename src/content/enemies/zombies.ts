@@ -116,8 +116,10 @@ export const ZOMBIE_TYPES: Partial<Record<EnemyType, ZombieTypeData>> & Record<s
             {
                 type: EnemyAttackType.SMASH,
                 damage: 40,
+                range: 4.0,
+                radius: 4.5,
                 chargeTime: 750,
-                activeTime: 480,
+                activeTime: 1550,
                 cooldown: 10000,
                 effect: StatusEffectID.DISORIENTED,
             }

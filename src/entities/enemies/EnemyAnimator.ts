@@ -116,21 +116,30 @@ _executeHandlers[EnemyAttackType.JUMP] = (e, targetPos) => {
     _animState.targetPosZ = THREE.MathUtils.lerp(_animState.startPos.z, _v2.z, horizontalProgress);
 };
 
-// --- SMASH ---
+// --- SMASH ("Hulk Smash": lift -> slam deep into ground -> hold 1s -> stand up) ---
 const chargeSmashHandler: AnimHandler = () => {
-    _animState.targetRotX = -0.6 * _animState.progress;
-    _animState.targetScaleY = _animState.baseScale * (1.0 + 0.3 * _animState.progress);
-    _animState.targetPosY = _animState.baseY + 0.5 * _animState.progress;
+    _animState.targetRotX = -0.18 * _animState.progress;
+    _animState.targetScaleY = _animState.baseScale * (1.0 + 0.08 * _animState.progress);
+    _animState.targetPosY = _animState.baseY + 0.12 * _animState.progress;
 };
 const executeSmashHandler: AnimHandler = () => {
-    if (_animState.progress < 0.2) {
-        const slam = _animState.progress * 5.0;
-        _animState.targetRotX = -0.6 + (1.4 * slam);
-        _animState.targetPosY = _animState.baseY + 0.5 * (1.0 - slam);
-        _animState.targetScaleY = _animState.baseScale * (1.0 - 0.2 * slam);
+    const p = _animState.progress;
+    if (p < 0.14) {
+        const slam = Math.sin((p / 0.14) * (PI * 0.5));
+        _animState.targetRotX = -0.18 + (0.34 * slam);
+        _animState.targetPosY = _animState.baseY + 0.12 * (1.0 - slam) - 0.10 * slam;
+        _animState.targetScaleY = _animState.baseScale * (1.0 - 0.06 * slam);
+    } else if (p < 0.78) {
+        // Hold slammed into the ground for ~1.0s
+        _animState.targetRotX = 0.16;
+        _animState.targetPosY = _animState.baseY - 0.10;
+        _animState.targetScaleY = _animState.baseScale * 0.94;
     } else {
-        const recover = (_animState.progress - 0.2) * 1.25;
-        _animState.targetRotX = 0.8 * (1.0 - recover);
+        // Heavy stand-up recovery
+        const rec = (p - 0.78) / 0.22;
+        _animState.targetRotX = 0.16 * (1.0 - rec);
+        _animState.targetPosY = _animState.baseY - 0.10 * (1.0 - rec);
+        _animState.targetScaleY = _animState.baseScale * (0.94 + 0.06 * rec);
     }
 };
 
@@ -298,27 +307,36 @@ export const EnemyAnimator = {
                     const handler = _chargeHandlers[att.type];
                     if (handler) handler(e, targetPos);
 
-                    // Indicator Ring handling
+                    // Indicator Ring handling (Tank SMASH, Bloater EXPLODE, Boss AoEs — exact AoE radius!)
                     if (e.indicatorRing) {
                         if (att.radius) {
                             e.indicatorRing.visible = true;
                             e.indicatorRing.matrixAutoUpdate = true;
-                            e.indicatorRing.position.set(0, -_animState.targetPosY + 0.2, 0);
                             const safeScaleX = Math.max(0.01, _animState.targetScaleX);
+                            const safeScaleY = Math.max(0.01, _animState.targetScaleY);
+                            e.indicatorRing.position.set(0, -(_animState.targetPosY - 0.08) / safeScaleY, 0);
+                            e.indicatorRing.rotation.set(-Math.PI / 2 - mesh.rotation.x, 0, -mesh.rotation.z);
                             e.indicatorRing.scale.setScalar(att.radius / safeScaleX);
 
                             const flashFreq = 5.0 + (_animState.progress * _animState.progress * 40.0);
                             const pulse = Math.sin(renderTime * 0.01 * flashFreq) * 0.5 + 0.5;
-                            const hexColor = pulse > 0.5 ? 0xffffff : 0xff0000;
+                            let hexColor = pulse > 0.5 ? 0xffffff : 0xff0000;
+                            if (att.type === EnemyAttackType.FREEZE_JUMP) {
+                                hexColor = pulse > 0.5 ? 0x88f0ff : 0x22aaff;
+                            } else if (att.type === EnemyAttackType.SMASH) {
+                                hexColor = pulse > 0.5 ? 0xffaa44 : 0xff2211;
+                            } else if (att.type === EnemyAttackType.EXPLODE) {
+                                hexColor = pulse > 0.5 ? 0xff7777 : 0xcc1118;
+                            }
                             if (e.indicatorRing.userData.isEnemyRingGroup) {
                                 const fillMat = (e.indicatorRing.children[0] as any).material;
                                 const borderMat = (e.indicatorRing.children[1] as any).material;
                                 if (fillMat) {
-                                    fillMat.opacity = 0.15 + _animState.progress * 0.3;
+                                    fillMat.opacity = 0.16 + _animState.progress * 0.28 + pulse * 0.12;
                                     fillMat.color.setHex(hexColor);
                                 }
                                 if (borderMat) {
-                                    borderMat.opacity = 0.4 + _animState.progress * 0.5;
+                                    borderMat.opacity = 0.55 + _animState.progress * 0.35 + pulse * 0.10;
                                     borderMat.color.setHex(hexColor);
                                 }
                             } else if ((e.indicatorRing as any).material) {
