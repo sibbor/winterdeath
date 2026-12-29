@@ -7,6 +7,7 @@ import { VehicleCategory, VehicleImpactIntensity } from '../../entities/vehicles
 import { FamilyMemberID } from '../../content/constants';
 import { audioEngine } from './AudioEngine';
 import { DataResolver } from '../../core/data/DataResolver';
+import { haptic } from '../HapticManager';
 
 // ============================================================================
 // AAA PROCEDURAL DSP TOOLKIT (Zero-GC Offline Buffer Synthesis)
@@ -2127,14 +2128,17 @@ export const WeaponSounds = {
     playExplosion: (pos: THREE.Vector3) => {
         audioEngine.duckMix(0.50, 0.16, 0.55);
         audioEngine.playSpatialSound(SoundID.EXPLOSION, pos, 1.0, 125.0, 0.92 + Math.random() * 0.14);
+        haptic.explosion();
     },
     playGrenadeDetonate: (pos: THREE.Vector3, hitWater: boolean = false) => {
         audioEngine.duckMix(0.48, 0.16, 0.55);
         if (hitWater) {
             audioEngine.playSpatialSound(SoundID.WATER_EXPLOSION, pos, 0.95, 115.0);
+            haptic.explosionWater();
         } else {
             audioEngine.playSpatialSound(SoundID.EXPLOSION, pos, 1.0, 125.0, 0.94 + Math.random() * 0.12);
             audioEngine.playSpatialSound(SoundID.SHRAPNEL, pos, 0.45, 75.0, 0.9 + Math.random() * 0.2);
+            haptic.explosion();
         }
     },
     playMolotovDetonate: (pos: THREE.Vector3, hitWater: boolean = false) => {

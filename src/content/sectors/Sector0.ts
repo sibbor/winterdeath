@@ -8,6 +8,7 @@ import { ColliderType } from '../../core/world/CollisionResolution';
 import { InteractionType, InteractionSubType, InteractionShape } from '../../systems/ui/UIEventBridge';
 import { PathGenerator } from '../../core/world/generators/PathGenerator';
 import { ObjectGenerator } from '../../core/world/generators/ObjectGenerator';
+import { ResidentialGenerator } from '../../core/world/generators/ResidentialGenerator';
 import { VehicleGenerator } from '../../core/world/generators/VehicleGenerator';
 import { GeneratorUtils } from '../../core/world/generators/GeneratorUtils';
 import { CAMERA_HEIGHT } from '../constants';
@@ -34,8 +35,8 @@ const LOCATIONS = {
         LOOK_AT: { x: 0, y: 1.5, z: 0 }
     },
     VEHICLES: {
-        POLICE_CAR: { x: -23, z: -1, rotation: Math.PI / 1.25 },
-        FAMILY_CAR: { x: -18, z: 4 },
+        POLICE_CAR: { x: -23, z: -1, rotation: 0.95 }, // Front angled diagonally toward the house
+        FAMILY_CAR: { x: -12, z: 5 },
     },
     BUILDINGS: {
         HOME: { x: 0, z: 0 },
@@ -740,8 +741,9 @@ export const Sector0: SectorDef = {
         await SectorBuilder.spawnChest(ctx, LOCATIONS.SPAWN.BOSS.x, LOCATIONS.SPAWN.BOSS.z, ChestType.BIG);
         await yieldIfBudgetExceeded();
 
+        // Asphalt driveway extending all the way up to the garage door
         await PathGenerator.createRoad(ctx, [
-            new THREE.Vector3(-10, 0, 2),
+            new THREE.Vector3(-4, 0, 2),
             new THREE.Vector3(-42, 0, 2),
         ], 10);
         await yieldIfBudgetExceeded();
@@ -758,8 +760,9 @@ export const Sector0: SectorDef = {
             await yieldIfBudgetExceeded();
         }
 
+        // Forest dirt path starting right at the hedge opening & end of stepping stones (19, 37)
         await PathGenerator.createDirtPath(ctx, [
-            new THREE.Vector3(25, 0, 28),
+            new THREE.Vector3(19, 0, 37),
             new THREE.Vector3(35, 0, 48),
             new THREE.Vector3(79, 0, 49),
             new THREE.Vector3(103, 0, 74),
@@ -812,7 +815,23 @@ export const Sector0: SectorDef = {
         ], { spacing: 0.6, size: 0.4, material: MATERIALS.footprintDecal, variance: 0.2 });
         await yieldIfBudgetExceeded();
 
-        await SectorBuilder.spawnBuilding(ctx, LOCATIONS.BUILDINGS.HOME.x - 2, LOCATIONS.BUILDINGS.HOME.z + 10, 20, 7, 25, 0, 0xffffff, true, true, 1.0);
+        // Hero Home Villa + Garage + Front Timber Deck + Gravel Path + Greenhouse Terrace + Black Woodshed + Stone Border + Stepping Stones
+        const homeVillaPos = new THREE.Vector3(LOCATIONS.BUILDINGS.HOME.x - 2, 0, LOCATIONS.BUILDINGS.HOME.z + 14);
+        const homeVilla = ResidentialGenerator.createHomeVillaPlot();
+        homeVilla.position.copy(homeVillaPos);
+        scene.add(homeVilla);
+        if (homeVilla.userData.colliders) {
+            for (let i = 0; i < homeVilla.userData.colliders.length; i++) {
+                const c = homeVilla.userData.colliders[i];
+                const wPos = homeVillaPos.clone();
+                if (c.offset) wPos.add(c.offset);
+                await SectorBuilder.addObstacle(ctx, {
+                    position: wPos,
+                    collider: { type: ColliderType.BOX, size: c.size },
+                    materialId: MaterialType.CONCRETE
+                });
+            }
+        }
         await yieldIfBudgetExceeded();
 
         VehicleGenerator.createPoliceCar().position.set(LOCATIONS.VEHICLES.POLICE_CAR.x, 0, LOCATIONS.VEHICLES.POLICE_CAR.z);
@@ -822,9 +841,78 @@ export const Sector0: SectorDef = {
         await SectorBuilder.setOnFire(ctx, familyCar, { smoke: true, intensity: 100, distance: 30, onRoof: true });
         await yieldIfBudgetExceeded();
 
-        await SectorBuilder.createHedgePath(ctx, [new THREE.Vector3(-19, 0, 8), new THREE.Vector3(-29, 0, 8), new THREE.Vector3(-29, 0, 32), new THREE.Vector3(-17, 0, 40), new THREE.Vector3(11, 0, 40), new THREE.Vector3(23, 0, 33)]);
-        await SectorBuilder.createHedgePath(ctx, [new THREE.Vector3(-6, 0, 0), new THREE.Vector3(31, 0, 0), new THREE.Vector3(31, 0, 31)]);
+        // Garden perimeter hedges:
+        // - North hedge shifted north (-3.5) leaving walkable gravel passage behind garage
+        // - East hedge wraps around greenhouse (30, 1) and woodshed (30, 29)
+        // - Clean opening centered at (19, 37) where stepping stones meet the forest path
+        await SectorBuilder.createHedgePath(ctx, [
+            new THREE.Vector3(-19, 0, 8),
+            new THREE.Vector3(-29, 0, 8),
+            new THREE.Vector3(-29, 0, 32),
+            new THREE.Vector3(-17, 0, 40),
+            new THREE.Vector3(11, 0, 40),
+            new THREE.Vector3(16, 0, 38)
+        ]);
+        await SectorBuilder.createHedgePath(ctx, [
+            new THREE.Vector3(-6, 0, -3.5),
+            new THREE.Vector3(37, 0, -3.5),
+            new THREE.Vector3(37, 0, 37),
+            new THREE.Vector3(22.5, 0, 37)
+        ]);
         await yieldIfBudgetExceeded();
+
+        // Three neighboring white Mexitegel villas along Vargstigen (matches satellite photo Bild 1!)
+        // 1. North neighbor (ridge east-west) + standalone black flat-roofed garage on their driveway
+        await SectorBuilder.spawnBuilding(ctx, 2, -28, 13, 7.2, 19, Math.PI / 2, 0xf0ede6, true, true, 0.75, 13);
+        const northGarage = new THREE.Group();
+        const ngBody = new THREE.Mesh(
+            new THREE.BoxGeometry(7.2, 3.3, 5.4),
+            new THREE.MeshStandardMaterial({ color: 0x1e2024, roughness: 0.82, metalness: 0.12 })
+        );
+        ngBody.position.y = 1.65;
+        ngBody.castShadow = true; ngBody.receiveShadow = true;
+        northGarage.add(ngBody);
+        const ngRoof = new THREE.Mesh(
+            new THREE.BoxGeometry(7.6, 0.28, 5.8),
+            MATERIALS.roofTiles
+        );
+        ngRoof.position.y = 3.44;
+        ngRoof.castShadow = true; ngRoof.receiveShadow = true;
+        northGarage.add(ngRoof);
+        const ngDoor = new THREE.Mesh(
+            new THREE.BoxGeometry(0.18, 2.35, 3.4),
+            new THREE.MeshStandardMaterial({ color: 0x2f3339, roughness: 0.65, metalness: 0.25 })
+        );
+        ngDoor.position.set(-3.62, 1.2, 0);
+        northGarage.add(ngDoor);
+        northGarage.position.set(-4, 0, -11.5);
+        scene.add(northGarage);
+        await SectorBuilder.addObstacle(ctx, {
+            position: new THREE.Vector3(-4, 1.7, -11.5),
+            collider: { type: ColliderType.BOX, size: new THREE.Vector3(7.4, 3.6, 5.6) },
+            materialId: MaterialType.WOOD
+        });
+        // 2. Directly West neighbor across Vargstigen (white Mexitegel, ridge north-south)
+        await SectorBuilder.spawnBuilding(ctx, -64, 14, 13, 7.2, 17, 0, 0xf0ede6, true, true, 0.7, 0);
+        // 3. North-West neighbor across Vargstigen (white Mexitegel, ridge north-south)
+        await SectorBuilder.spawnBuilding(ctx, -64, -22, 13, 7.2, 16, 0, 0xf0ede6, true, true, 0.65, 21);
+        await yieldIfBudgetExceeded();
+
+        // Crashed & abandoned cars along Vargstigen (north-south street between the houses)
+        const vargstigenWrecks: Array<{ x: number; z: number; rot: number; type: VehicleID; color: number; fire?: boolean }> = [
+            { x: -40.5, z: -17, rot: 0.65, type: VehicleID.STATION_WAGON, color: 0x3b4d5e, fire: true },
+            { x: -44.2, z: -12.5, rot: -0.92, type: VehicleID.SEDAN, color: 0x7a2b2b },
+            { x: -39.2, z: 21, rot: 2.45, type: VehicleID.SEDAN, color: 0xb8bdc2 },
+            { x: -44.8, z: -34, rot: 0.28, type: VehicleID.STATION_WAGON, color: 0x2f3b32 }
+        ];
+        for (let i = 0; i < vargstigenWrecks.length; i++) {
+            const w = vargstigenWrecks[i];
+            const car = await SectorBuilder.spawnVehicle(ctx, w.x, w.z, w.rot, w.type, w.color, false);
+            if (w.fire && car) {
+                await SectorBuilder.setOnFire(ctx, car, { smoke: true, intensity: 65, distance: 22, onRoof: true });
+            }
+            await yieldIfBudgetExceeded();
+        }
 
         const kindergarten = new THREE.Mesh(new THREE.BoxGeometry(60, 10, 50), MATERIALS.building);
         kindergarten.position.set(LOCATIONS.BUILDINGS.KINDGARTEN.x, 0, LOCATIONS.BUILDINGS.KINDGARTEN.z);
@@ -856,7 +944,7 @@ export const Sector0: SectorDef = {
             await yieldIfBudgetExceeded();
         }
 
-        await SectorBuilder.spawnPoi(ctx, PoiType.SMU, LOCATIONS.POIS.SMU.x, LOCATIONS.POIS.SMU.z, 0);
+        await SectorBuilder.spawnPoi(ctx, PoiType.SMU, LOCATIONS.POIS.SMU.x, LOCATIONS.POIS.SMU.z, Math.PI / 2);
         await yieldIfBudgetExceeded();
 
         await SectorBuilder.spawnContainer(ctx, LOCATIONS.POIS.SMU.x - 35, LOCATIONS.POIS.SMU.z - 5, 0, 0x0044cc);
@@ -893,22 +981,34 @@ export const Sector0: SectorDef = {
         await SectorBuilder.spawnContainer(ctx, LOCATIONS.POIS.GROCERY.x + 5, LOCATIONS.POIS.GROCERY.z + 20, Math.PI / 2.5, 0x111111);
         await yieldIfBudgetExceeded();
 
-        await SectorBuilder.spawnPoi(ctx, PoiType.GYM, LOCATIONS.POIS.GYM.x, LOCATIONS.POIS.GYM.z, 0);
+        await SectorBuilder.spawnPoi(ctx, PoiType.GYM, LOCATIONS.POIS.GYM.x, LOCATIONS.POIS.GYM.z, Math.PI);
         await SectorBuilder.spawnPoi(ctx, PoiType.PIZZERIA, LOCATIONS.POIS.PIZZERIA.x, LOCATIONS.POIS.PIZZERIA.z, 0);
         await yieldIfBudgetExceeded();
 
         const embankmentWest = [
             new THREE.Vector3(20, 5, 364),
             new THREE.Vector3(84, 5, 350),
-            new THREE.Vector3(129, 5, 345)
+            new THREE.Vector3(134.5, 5, 344)
         ];
         await SectorBuilder.createEmbankment(ctx, embankmentWest, 18, 5, MATERIALS.dirt);
 
         const embankmentEast = [
-            new THREE.Vector3(147, 5, 345),
+            new THREE.Vector3(141.5, 5, 344),
             new THREE.Vector3(264, 5, 345)
         ];
         await SectorBuilder.createEmbankment(ctx, embankmentEast, 18, 5, MATERIALS.dirt);
+
+        // Seal any residual gap between embankment flanks & tunnel walls so player cannot slip under the overpass
+        await SectorBuilder.addObstacle(ctx, {
+            position: new THREE.Vector3(131.5, 3, 344),
+            collider: { type: ColliderType.BOX, size: new THREE.Vector3(6.5, 6.5, 24) },
+            materialId: MaterialType.CONCRETE
+        });
+        await SectorBuilder.addObstacle(ctx, {
+            position: new THREE.Vector3(144.5, 3, 344),
+            collider: { type: ColliderType.BOX, size: new THREE.Vector3(6.5, 6.5, 24) },
+            materialId: MaterialType.CONCRETE
+        });
         await yieldIfBudgetExceeded();
 
         const overpassPoints = LOCATIONS.OVERPASS.map(p => p.clone());
@@ -996,14 +1096,15 @@ export const Sector0: SectorDef = {
             new THREE.Vector3(ty.x + 60, 0, ty.z + 40)
         ], 'mesh', fenceHeight, true);
 
+        // North train-yard fence terminating diagonally into both sides of the tunnel opening
         await SectorBuilder.createFence(ctx, [
             new THREE.Vector3(ty.x - 60, 0, ty.z - 40),
-            new THREE.Vector3(ty.x - 17, 0, ty.z - 40),
-            new THREE.Vector3(ty.x - 17, 0, ty.z - 43),
+            new THREE.Vector3(ty.x - 19, 0, ty.z - 40),
+            new THREE.Vector3(134.5, 0, 355.5),
         ], 'mesh', fenceHeight, true);
         await SectorBuilder.createFence(ctx, [
-            new THREE.Vector3(ty.x - 5, 0, ty.z - 43),
-            new THREE.Vector3(ty.x - 5, 0, ty.z - 40),
+            new THREE.Vector3(141.5, 0, 355.5),
+            new THREE.Vector3(ty.x - 3, 0, ty.z - 40),
             new THREE.Vector3(ty.x + 60, 0, ty.z - 40)
         ], 'mesh', fenceHeight, true);
 

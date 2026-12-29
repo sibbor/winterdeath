@@ -101,6 +101,9 @@ class CutsceneCameraController {
 
     // --- BOSS INTRO STATE ---
     private bossIntroActive = false;
+    public isBossIntroActive(): boolean {
+        return this.bossIntroActive;
+    }
     private bossIntroStartTime = 0;
     private bossIntroDuration = 4500;
     private bossNeedsSetup = false;
@@ -476,6 +479,12 @@ class CutsceneCameraController {
 
         if (this.bossNeedsSetup) {
             this.bossNeedsSetup = false;
+            this.bossIntroStartTime = renderTime;
+            this.bossStartPos.copy(cam.position);
+            if (cam.lookAtTarget) {
+                this.bossStartLook.copy(cam.lookAtTarget);
+            }
+            this.bossLastPos.copy(this.bossStartPos);
             this.setupPlayerFraming(playerGroup, by + this.bossFocusHeight);
             this.bossApproachAngle = this.approachAngle;
             const sector = session.systems.sector?.getCurrentSector?.();

@@ -86,10 +86,17 @@ for (const geo of Object.values(SHARED_GEO)) {
 // --- HELPERS ---
 const safeMerge = (geos: THREE.BufferGeometry[]): THREE.BufferGeometry => {
     if (geos.length === 0) return new THREE.BufferGeometry();
-    const merged = BufferGeometryUtils.mergeGeometries(geos);
+    // Normalize indexed/non-indexed so BoxGeometry + DodecahedronGeometry/IcosahedronGeometry always merge cleanly
+    const normalized: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < geos.length; i++) {
+        const g = geos[i];
+        normalized.push(g.index ? g.toNonIndexed() : g);
+    }
+    const merged = BufferGeometryUtils.mergeGeometries(normalized, false);
 
     // VINTERDOD OPTIMIZATION: Destroy the individual parts to free up RAM
     for (let i = 0; i < geos.length; i++) {
+        if (normalized[i] !== geos[i]) normalized[i].dispose();
         geos[i].dispose();
     }
 
@@ -249,39 +256,74 @@ const generateOakPrototype = (seed: number): TreePrototype => {
         return x - Math.floor(x);
     };
 
-    const trunkH = 2.5 + rng() * 0.8;
-    const trunkGeo = new THREE.CylinderGeometry(0.5, 0.8, trunkH, 7);
-    trunkGeo.translate(0, trunkH / 2, 0);
+    const trunkH = 3.2 + rng() * 0.9;
+    const leanX = (rng() - 0.5) * 0.12;
+    const leanZ = (rng() - 0.5) * 0.12;
 
+    // Flared sturdy oak trunk
+    const trunkGeo = new THREE.CylinderGeometry(0.42, 0.78, trunkH, 7);
+    trunkGeo.translate(0, trunkH / 2, 0);
     _v1.set(0, 0, 0);
-    _euler.set((rng() - 0.5) * 0.3, 0, (rng() - 0.5) * 0.3);
+    _euler.set(leanX, 0, leanZ);
     _scale.set(1, 1, 1);
     bakeGeo(trunkGeo, _v1, _euler, _scale);
     trunkGeos.push(trunkGeo);
 
-    const clusters = 12 + Math.floor(rng() * 6);
-    for (let i = 0; i < clusters; i++) {
-        const size = 1.8 + rng() * 1.2;
-        const sphere = new THREE.DodecahedronGeometry(size, 0);
+    // Compute exact trunk top in local space using the same Euler rotation
+    const trunkTop = new THREE.Vector3(0, trunkH * 0.88, 0).applyEuler(_euler);
 
-        const radius = 1.5 + rng() * 2.5;
-        const angle = rng() * PI2;
-        const y = trunkH * 0.8 + rng() * 2.0;
+    // Central crown core anchored directly onto the top of the trunk
+    const coreCrown = new THREE.IcosahedronGeometry(2.15 + rng() * 0.35, 1);
+    coreCrown.scale(1.15, 0.78, 1.15);
+    coreCrown.translate(trunkTop.x, trunkTop.y + 1.35, trunkTop.z);
+    leafGeos.push(coreCrown);
 
-        sphere.translate(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
+    // 5 sturdy angled branches radiating from upper trunk with overlapping foliage clusters seated directly on each branch tip
+    const numBranches = 5;
+    for (let i = 0; i < numBranches; i++) {
+        const angle = (i / numBranches) * PI2 + (rng() - 0.5) * 0.45;
+        const bLen = 1.9 + rng() * 0.9;
+        const bPitch = 0.55 + rng() * 0.32;
+        const bStartY = trunkH * (0.68 + rng() * 0.24);
+        const bStart = new THREE.Vector3(0, bStartY, 0).applyEuler(_euler);
 
-        _v1.set(0, 0, 0);
-        _euler.set(rng(), rng(), rng());
-        _scale.set(1, 0.7, 1);
-        bakeGeo(sphere, _v1, _euler, _scale);
-        leafGeos.push(sphere);
+        const bDir = new THREE.Vector3(
+            Math.cos(angle) * Math.sin(bPitch),
+            Math.cos(bPitch),
+            Math.sin(angle) * Math.sin(bPitch)
+        ).normalize();
+        const bEnd = bStart.clone().addScaledVector(bDir, bLen);
+
+        const branchGeo = new THREE.CylinderGeometry(0.14, 0.28, bLen, 5);
+        const bQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), bDir);
+        branchGeo.applyQuaternion(bQuat);
+        const bMid = bStart.clone().add(bEnd).multiplyScalar(0.5);
+        branchGeo.translate(bMid.x, bMid.y, bMid.z);
+        trunkGeos.push(branchGeo);
+
+        // Primary & secondary overlapping leaf clusters attached directly to the branch end
+        const cSize = 1.35 + rng() * 0.5;
+        const c1 = new THREE.IcosahedronGeometry(cSize, 1);
+        c1.scale(1.1, 0.74, 1.1);
+        c1.rotateY(rng() * PI2);
+        c1.translate(bEnd.x, bEnd.y + 0.35, bEnd.z);
+        leafGeos.push(c1);
+
+        const c2 = new THREE.IcosahedronGeometry(cSize * 0.78, 0);
+        c2.scale(1.05, 0.72, 1.05);
+        c2.translate(
+            bEnd.x + Math.cos(angle + 0.5) * 0.7,
+            bEnd.y + 0.85,
+            bEnd.z + Math.sin(angle + 0.5) * 0.7
+        );
+        leafGeos.push(c2);
     }
 
     return {
         trunkGeo: safeMerge(trunkGeos),
         leavesGeo: safeMerge(leafGeos),
-        height: trunkH + 3.0,
-        radius: 4.5
+        height: trunkH + 3.4,
+        radius: 4.2
     };
 };
 
@@ -355,44 +397,66 @@ const generateBirchPrototype = (seed: number): TreePrototype => {
         return x - Math.floor(x);
     };
 
-    const height = 5.0 + rng() * 2.5;
-    const trunkRadius = 0.12;
+    const height = 5.4 + rng() * 2.0;
+    const trunkRadius = 0.16;
+    const leanX = (rng() - 0.5) * 0.12;
+    const leanZ = (rng() - 0.5) * 0.12;
 
-    const trunk = new THREE.CylinderGeometry(trunkRadius * 0.6, trunkRadius, height, 5);
+    const trunk = new THREE.CylinderGeometry(trunkRadius * 0.45, trunkRadius, height, 6);
     trunk.translate(0, height / 2, 0);
-
-    const leanX = (rng() - 0.5) * 0.2;
-    const leanZ = (rng() - 0.5) * 0.2;
     _v1.set(0, 0, 0);
     _euler.set(leanX, 0, leanZ);
     _scale.set(1, 1, 1);
     bakeGeo(trunk, _v1, _euler, _scale);
     trunkGeos.push(trunk);
 
-    const clusters = 8 + Math.floor(rng() * 4);
-    for (let i = 0; i < clusters; i++) {
-        const y = height * 0.5 + rng() * height * 0.5;
-        const size = 0.6 + rng() * 0.5;
-        const sphere = new THREE.IcosahedronGeometry(size, 0);
+    // Exact helper to get a point along the leaned trunk (fixes detached leaves!)
+    const trunkPoint = (yFrac: number) => new THREE.Vector3(0, height * yFrac, 0).applyEuler(_euler);
 
-        const r = 0.4 + rng() * 1.2;
-        const a = rng() * PI2;
+    // Top crown cluster seated directly on the trunk apex
+    const apex = trunkPoint(0.95);
+    const topLeaf = new THREE.IcosahedronGeometry(1.15 + rng() * 0.25, 1);
+    topLeaf.scale(0.95, 1.15, 0.95);
+    topLeaf.translate(apex.x, apex.y + 0.4, apex.z);
+    leafGeos.push(topLeaf);
 
-        const lx = y * Math.sin(leanZ);
-        const lz = y * Math.sin(leanX);
+    // 6 upward-reaching slender birch branches with foliage clusters anchored directly to each branch
+    const numBranches = 6;
+    for (let i = 0; i < numBranches; i++) {
+        const yFrac = 0.48 + (i / numBranches) * 0.42;
+        const bStart = trunkPoint(yFrac);
+        const angle = i * 2.39996 + rng() * 0.4; // golden angle spiral
+        const bLen = (1.35 - (yFrac - 0.48) * 0.9) + rng() * 0.35;
+        const bPitch = 0.42 + rng() * 0.28;
 
-        _pos.set(lx + Math.cos(a) * r, y, lz + Math.sin(a) * r);
-        _euler.set(rng(), rng(), rng());
-        _scale.set(1, 0.8, 1);
-        bakeGeo(sphere, _pos, _euler, _scale);
-        leafGeos.push(sphere);
+        const bDir = new THREE.Vector3(
+            Math.cos(angle) * Math.sin(bPitch),
+            Math.cos(bPitch),
+            Math.sin(angle) * Math.sin(bPitch)
+        ).normalize();
+        const bEnd = bStart.clone().addScaledVector(bDir, bLen);
+
+        const branchGeo = new THREE.CylinderGeometry(0.035, 0.075, bLen, 4);
+        const bQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), bDir);
+        branchGeo.applyQuaternion(bQuat);
+        const bMid = bStart.clone().add(bEnd).multiplyScalar(0.5);
+        branchGeo.translate(bMid.x, bMid.y, bMid.z);
+        trunkGeos.push(branchGeo);
+
+        // Airy overlapping birch leaf clusters directly on branch end & mid-upper trunk
+        const cSize = 0.85 + rng() * 0.35;
+        const c1 = new THREE.IcosahedronGeometry(cSize, 0);
+        c1.scale(1.05, 0.85, 1.05);
+        c1.rotateY(rng() * PI2);
+        c1.translate(bEnd.x, bEnd.y + 0.15, bEnd.z);
+        leafGeos.push(c1);
     }
 
     return {
         trunkGeo: safeMerge(trunkGeos),
         leavesGeo: safeMerge(leafGeos),
-        height,
-        radius: 2.5
+        height: height + 1.2,
+        radius: 2.4
     };
 };
 
@@ -788,12 +852,40 @@ export const VegetationGenerator = {
             _v2.subVectors(p2, p1).normalize();
             _quat.setFromUnitVectors(_axisX, _v2);
 
-            // Use shifted box so we don't need manual Y-offsetting for the pivot.
-            const hedge = new THREE.Mesh(SHARED_GEO.hedgeBox, MATERIALS.hedge);
+            // Organic sculpted leafy hedge segment (rounded foliage clusters merged into 1 draw call!)
+            const hGeos: THREE.BufferGeometry[] = [];
+            const coreGeo = new THREE.BoxGeometry(dist, height * 0.72, thickness * 0.82);
+            coreGeo.translate(0, height * 0.36, 0);
+            hGeos.push(coreGeo);
+
+            const clusterStep = Math.max(0.9, thickness * 0.75);
+            const numClusters = Math.max(2, Math.ceil(dist / clusterStep));
+            for (let c = 0; c <= numClusters; c++) {
+                const frac = (c / numClusters) - 0.5;
+                const cx = frac * dist;
+                const jitter = Math.sin(i * 13.7 + c * 4.3);
+                const jitter2 = Math.cos(i * 7.1 + c * 6.9);
+
+                // Rounded upper foliage mound
+                const topBlob = new THREE.DodecahedronGeometry(thickness * 0.58 * (0.92 + jitter * 0.12), 0);
+                topBlob.scale(1.15, (height * 0.48) / (thickness * 0.58), 1.05);
+                topBlob.rotateY(jitter * 1.4);
+                topBlob.translate(cx, height * 0.68 + jitter2 * 0.12, jitter * 0.12);
+                hGeos.push(topBlob);
+
+                // Mid-side leafy fullness
+                const sideBlob = new THREE.DodecahedronGeometry(thickness * 0.48, 0);
+                sideBlob.scale(1.1, 1.15, 1.15);
+                sideBlob.translate(cx + jitter * 0.2, height * 0.36, jitter2 * thickness * 0.22);
+                hGeos.push(sideBlob);
+            }
+
+            const mergedHedge = safeMerge(hGeos);
+            const hedge = new THREE.Mesh(mergedHedge, MATERIALS.hedge);
             hedge.position.copy(_v1);
             hedge.quaternion.copy(_quat);
-            hedge.scale.set(dist, height, thickness);
             hedge.castShadow = true;
+            hedge.receiveShadow = true;
             GeneratorUtils.freeze(hedge);
             ctx.scene.add(hedge);
 

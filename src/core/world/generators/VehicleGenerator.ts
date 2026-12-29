@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MATERIALS } from '../../../utils/assets';
+import { patchWinterSnowMaterial } from '../../../utils/assets/materials_snow';
 import { MaterialType } from '../../../content/environment';
 import { VehicleID } from '../../../entities/vehicles/VehicleTypes';
 
@@ -556,7 +557,10 @@ export const VehicleGenerator = {
 
     _getVehicleMaterial: (color: number) => {
         if (!vehicleBodyCache[color]) {
-            const mat = (MATERIALS.vehicleBody as THREE.MeshStandardMaterial).clone();
+            const mat = patchWinterSnowMaterial(
+                (MATERIALS.vehicleBody as THREE.MeshStandardMaterial).clone(),
+                { threshold: 0.65, softness: 0.18, strength: 0.82 }
+            );
             mat.color.setHex(color);
             mat.userData.isSharedAsset = true;
             vehicleBodyCache[color] = mat;

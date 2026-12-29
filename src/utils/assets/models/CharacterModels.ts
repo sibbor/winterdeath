@@ -43,25 +43,25 @@ const getLaserAssets = () => {
         const ctx = canvas.getContext('2d')!;
         const grad = ctx.createLinearGradient(0, 0, 0, 256);
 
-        // Dead Nation crisp red tactical laser sight
-        grad.addColorStop(0, 'rgba(255, 60, 45, 0.95)');
-        grad.addColorStop(0.45, 'rgba(255, 35, 25, 0.75)');
-        grad.addColorStop(0.8, 'rgba(255, 20, 15, 0.22)');
-        grad.addColorStop(1, 'rgba(255, 10, 10, 0)');
+        // Dead Nation crisp red tactical laser sight (brightened slightly for clarity)
+        grad.addColorStop(0, 'rgba(255, 95, 75, 1.0)');
+        grad.addColorStop(0.5, 'rgba(255, 48, 36, 0.90)');
+        grad.addColorStop(0.85, 'rgba(255, 28, 20, 0.38)');
+        grad.addColorStop(1, 'rgba(255, 12, 12, 0)');
 
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, 4, 256);
         texture = new THREE.CanvasTexture(canvas);
     }
 
-    const geometry = new THREE.PlaneGeometry(0.045, 24);
+    const geometry = new THREE.PlaneGeometry(0.062, 24);
     geometry.rotateX(-Math.PI / 2);
     geometry.translate(0, 0, 12);
     geometry.userData.isSharedAsset = true;
 
     const material = new THREE.MeshBasicMaterial({
         map: texture,
-        color: 0xff3322,
+        color: 0xff4433,
         transparent: true,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
@@ -1513,6 +1513,7 @@ export const CharacterModels = {
         flashlight.shadow.camera.near = FLASHLIGHT.cameraNear;
         flashlight.shadow.camera.far = FLASHLIGHT.cameraFar;
         flashlight.shadow.bias = FLASHLIGHT.shadowBias;
+        flashlight.shadow.normalBias = FLASHLIGHT.shadowNormalBias;
         flashlight.shadow.mapSize.set(FLASHLIGHT.shadowMapSize, FLASHLIGHT.shadowMapSize);
 
         // Dead Nation volumetric flashlight beam cone (soft additive haze cutting through winter night)
@@ -1589,7 +1590,9 @@ export const CharacterModels = {
                 nodes.barrelTip.position.copy(activeEntry.muzzleOffset);
             }
             if (nodes?.laserSight) {
-                nodes.laserSight.position.copy(activeEntry.muzzleOffset);
+                if (!nodes.laserSight.userData.stabilizedOnRoot) {
+                    nodes.laserSight.position.copy(activeEntry.muzzleOffset);
+                }
                 const showLaser =
                     activeEntry.holdStyle === WeaponHoldStyle.TWO_HAND_RIFLE ||
                     activeEntry.holdStyle === WeaponHoldStyle.ONE_HAND_PISTOL ||

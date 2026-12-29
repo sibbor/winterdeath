@@ -1835,10 +1835,16 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                         EnemyStatusFX.applyBossDebuffTint(model, bFlags, now);
                     }
                 } else if (entry.category === 'pois') {
+                    if (model.userData?.rotatingHub) {
+                        model.userData.rotatingHub.rotation.y += delta * 2.8;
+                    }
                     if (model.userData?.pulsingBeaconMat) {
-                        const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.0055);
-                        const sharp = pulse * pulse;
-                        model.userData.pulsingBeaconMat.emissiveIntensity = 0.35 + sharp * 6.5;
+                        const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.008);
+                        const sharp = pulse * pulse * pulse;
+                        model.userData.pulsingBeaconMat.emissiveIntensity = 0.5 + sharp * 9.5;
+                        if (model.userData.pulsingBeamMat) {
+                            model.userData.pulsingBeamMat.opacity = 0.1 + sharp * 0.52;
+                        }
                         if (model.userData.pulsingBeaconLight) {
                             model.userData.pulsingBeaconLight.intensity = 1.5 + sharp * 22.0;
                         }

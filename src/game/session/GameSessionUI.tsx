@@ -99,6 +99,7 @@ export const GameSessionUI: React.FC<GameSessionUIProps> = memo(({ refs, uiState
                 <div className="absolute inset-0 pointer-events-none z-[120] animate-hudFadeIn">
                     <TouchController
                         inputState={refs.engineRef.current?.input.state}
+                        debugMode={gameProps.debugMode}
                         onPause={() => callbacks.onPauseToggle(true)}
                     />
                 </div>

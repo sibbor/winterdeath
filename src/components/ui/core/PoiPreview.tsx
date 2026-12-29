@@ -759,11 +759,17 @@ const PoiPreview: React.FC<PoiPreviewProps> = React.memo(({ poiType, isLocked = 
                 Math.sin(orb.pitch) * dist,
                 Math.cos(orb.yaw) * cosP * dist
             );
-            // Pulse warning beacons (e.g. Mountain Vault red light)
+            // Rotate & pulse warning beacons (e.g. Mast rotating aviation beacon, Mountain Vault red light)
+            if (model.userData.rotatingHub) {
+                model.userData.rotatingHub.rotation.y += dt * 2.8;
+            }
             if (model.userData.pulsingBeaconMat) {
-                const pulse = 0.5 + 0.5 * Math.sin(ts * 0.0055);
-                const sharp = Math.pow(pulse, 2.0);
-                model.userData.pulsingBeaconMat.emissiveIntensity = 0.35 + sharp * 6.5;
+                const pulse = 0.5 + 0.5 * Math.sin(ts * 0.008);
+                const sharp = pulse * pulse * pulse;
+                model.userData.pulsingBeaconMat.emissiveIntensity = 0.5 + sharp * 9.5;
+                if (model.userData.pulsingBeamMat) {
+                    model.userData.pulsingBeamMat.opacity = 0.1 + sharp * 0.52;
+                }
                 if (model.userData.pulsingBeaconLight) {
                     model.userData.pulsingBeaconLight.intensity = 1.5 + sharp * 22.0;
                 }

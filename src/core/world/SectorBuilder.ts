@@ -112,6 +112,9 @@ export const SectorBuilder = {
             return;
         }
 
+        if (!ctx?.engine?.systems?.worldStreamer) {
+            return;
+        }
         ctx.engine.systems.worldStreamer.registerObstacle(obstacle);
     },
 
@@ -685,8 +688,8 @@ export const SectorBuilder = {
         });
     },
 
-    spawnBuilding(ctx: SectorBuildContext, x: number, z: number, width: number, height: number, depth: number, rotation: number, color: number, createRoof: boolean = true, withLights: boolean = false, lightProbability: number = 0.5) {
-        const building = ObjectGenerator.createBuilding(width, height, depth, color, createRoof, withLights, lightProbability);
+    spawnBuilding(ctx: SectorBuildContext, x: number, z: number, width: number, height: number, depth: number, rotation: number, color: number, createRoof: boolean = true, withLights: boolean = false, lightProbability: number = 0.5, variantIndex?: number) {
+        const building = ObjectGenerator.createBuilding(width, height, depth, color, createRoof, withLights, lightProbability, variantIndex);
 
         building.position.set(x, 0, z);
         building.rotation.y = rotation;

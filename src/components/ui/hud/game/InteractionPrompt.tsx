@@ -171,7 +171,7 @@ const InteractionPrompt: React.FC<InteractionPromptProps> = ({ isMobileDevice })
             }}
         >
             <div
-                className={`flex flex-col items-center gap-2 pointer-events-auto z-[100] transition-transform duration-200 cursor-pointer select-none active:scale-90 ${isMobileDevice ? 'scale-50 origin-center' : 'scale-100'}`}
+                className={`flex flex-col items-center gap-2 pointer-events-auto z-[100] transition-transform duration-200 cursor-pointer select-none active:scale-90 ${isMobileDevice ? 'scale-[0.65] origin-center' : 'scale-100'}`}
                 onClick={handleClick}
                 onTouchStart={handleTouchStart}
                 onTouchEnd={handleTouchEnd}
@@ -192,7 +192,7 @@ const InteractionPrompt: React.FC<InteractionPromptProps> = ({ isMobileDevice })
                     <span ref={keyRef} className={DEFAULT_CONFIG.fullKeyClass}>
                         {inputKey}
                     </span>
-                    <span ref={labelRef} className="text-xs font-mono font-bold tracking-widest uppercase hud-text-glow">
+                    <span ref={labelRef} className="text-[15px] font-mono font-bold tracking-widest uppercase hud-text-glow">
                         {t(DEFAULT_CONFIG.key)}
                     </span>
                 </div>

@@ -4,6 +4,7 @@ import { SectorBuildContext, ChestType } from '../../game/session/SectorTypes';
 import { MATERIALS, ModelFactory } from '../../utils/assets';
 import { SectorBuilder } from '../../core/world/SectorBuilder';
 import { ColliderType } from '@/src/core/world/CollisionResolution';
+import { MaterialType } from '../environment';
 
 export const generateCaveSystem = async (ctx: SectorBuildContext, innerCave: THREE.Group) => {
     const { scene } = ctx;
@@ -368,6 +369,13 @@ export const generateCaveSystem = async (ctx: SectorBuildContext, innerCave: THR
                     rock.rotateY(randR() * Math.PI);
                     rock.translate(cx, sy * 0.45, cz);
                     rockOutcrops.push(rock);
+
+                    // Solid sphere collider matching each corner rock buttress so player & enemies cannot walk through them
+                    SectorBuilder.addObstacle(ctx, {
+                        position: new THREE.Vector3(cx, 0, cz),
+                        collider: { type: ColliderType.SPHERE, radius: Math.max(sx, sz) * 0.72 },
+                        materialId: MaterialType.STONE
+                    });
                 }
             }
             if (rockOutcrops.length > 0) {

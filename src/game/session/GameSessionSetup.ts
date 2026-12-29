@@ -451,6 +451,15 @@ export class GameSessionSetup {
         state.player.nodes.laserSight = bodyMesh.getObjectByName('laserSight') as THREE.Mesh || null;
         state.player.nodes.rig = bodyMesh.userData.rig || null;
 
+        // Reparent laserSight directly onto playerGroup so weapon/body recoil never shakes the laser beam
+        if (state.player.nodes.laserSight) {
+            const ls = state.player.nodes.laserSight;
+            playerGroup.add(ls);
+            ls.position.set(0, 1.38, 0.72);
+            ls.rotation.set(0, 0, 0);
+            ls.userData.stabilizedOnRoot = true;
+        }
+
         // Find or create barrel tip (Combat optimization)
         if (state.player.nodes.gun) {
             state.player.nodes.barrelTip = state.player.nodes.gun.getObjectByName('barrelTip') || null;

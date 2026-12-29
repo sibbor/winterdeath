@@ -189,7 +189,7 @@ const GameHUD: React.FC<GameHUDProps> = React.memo(({
                     const el = wavePanelRef.current;
                     el.style.display = 'flex';
                     requestAnimationFrame(() => {
-                        el.classList.remove('opacity-0', '-translate-y-4', 'blur-md', 'animate-wave-disappear');
+                        el.classList.remove('opacity-0', '-translate-y-4', 'blur-md', 'animate-wave-disappear', 'animate-boss-killed');
                         el.classList.add('animate-wave-appear');
                     });
                 }
@@ -215,9 +215,9 @@ const GameHUD: React.FC<GameHUDProps> = React.memo(({
             } else {
                 if (wavePanelRef.current && wavePanelRef.current.style.display !== 'none') {
                     wavePanelRef.current.classList.remove('animate-wave-appear');
-                    wavePanelRef.current.classList.add('animate-wave-disappear');
+                    wavePanelRef.current.classList.add('animate-boss-killed');
                     const ref = wavePanelRef.current;
-                    setTimeout(() => { if (!prevTelemetry.current.waveActive && ref) { ref.style.display = 'none'; ref.classList.remove('animate-wave-disappear'); } }, 1000);
+                    setTimeout(() => { if (!prevTelemetry.current.waveActive && ref) { ref.style.display = 'none'; ref.classList.remove('animate-boss-killed'); } }, 1500);
                 }
                 if (waveNameRef.current) waveNameRef.current.classList.remove('hud-wave-cleared-text');
                 if (waveBarRef.current) waveBarRef.current.classList.remove('hud-wave-cleared-bar');

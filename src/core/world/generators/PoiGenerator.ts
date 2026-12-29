@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { GEOMETRY as SHARED_GEO, MATERIALS } from '../../../utils/assets';
+import { patchWinterSnowMaterial } from '../../../utils/assets/materials_snow';
 import { ObjectGenerator } from './ObjectGenerator';
 import { MaterialType } from '../../../content/environment';
 import { EffectType, SubEffectType } from '../../../systems/EffectManager';
@@ -232,7 +233,7 @@ export const PoiGenerator = {
         // Warm red-brown brick, pale grey concrete basement plinth, dark slate shingled roofs, weathered dark timber belfry
         const brickMat = new THREE.MeshStandardMaterial({ color: 0xa6503b, roughness: 0.86, metalness: 0.04 });
         const plinthMat = new THREE.MeshStandardMaterial({ color: 0x9b9f9e, roughness: 0.9 });
-        const slateRoofMat = new THREE.MeshStandardMaterial({ color: 0x3f454b, roughness: 0.72, metalness: 0.18 });
+        const slateRoofMat = patchWinterSnowMaterial(new THREE.MeshStandardMaterial({ color: 0x3f454b, roughness: 0.72, metalness: 0.18 }), { threshold: 0.32, softness: 0.22, strength: 0.94 });
         const copperMat = new THREE.MeshStandardMaterial({ color: 0x5c8576, roughness: 0.45, metalness: 0.55 });
         const darkTimberMat = new THREE.MeshStandardMaterial({ color: 0x2f2b27, roughness: 0.9, metalness: 0.05 });
         const trimMat = new THREE.MeshStandardMaterial({ color: 0xeaeae6, roughness: 0.65 });
@@ -419,7 +420,7 @@ export const PoiGenerator = {
         // Pale warm-yellow Swedish plaster walls, bright terracotta-red clay tile roofs, white trim, dark glass
         const wallMat = new THREE.MeshStandardMaterial({ color: 0xdcc994, roughness: 0.88, metalness: 0.02 });
         const plinthMat = new THREE.MeshStandardMaterial({ color: 0x8f8c84, roughness: 0.92 });
-        const roofMat = new THREE.MeshStandardMaterial({ color: 0xb24134, roughness: 0.72, metalness: 0.08 });
+        const roofMat = patchWinterSnowMaterial(new THREE.MeshStandardMaterial({ color: 0xb24134, roughness: 0.72, metalness: 0.08 }), { threshold: 0.32, softness: 0.22, strength: 0.94 });
         const trimMat = new THREE.MeshStandardMaterial({ color: 0xefefeb, roughness: 0.68, metalness: 0.05 });
         const glassMat = new THREE.MeshStandardMaterial({ color: 0x20303b, emissive: 0x45351e, emissiveIntensity: 0.35, roughness: 0.18, metalness: 0.65 });
         const lawnMat = new THREE.MeshStandardMaterial({ color: 0x526b3c, roughness: 0.96 });
@@ -548,18 +549,52 @@ export const PoiGenerator = {
         const cDoor = new THREE.BoxGeometry(1.5, 2.3, 0.2); cDoor.translate(0, 1.2, -0.48); glassGeos.push(cDoor);
         const cDoorFrame = new THREE.BoxGeometry(1.8, 2.5, 0.16); cDoorFrame.translate(0, 1.25, -0.48); trimGeos.push(cDoorFrame);
 
-        // 3. Cozy central courtyard (green lawn + gravel walkway + small circular center bed)
-        const lawn = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.1, 7.6), lawnMat);
-        lawn.position.set(0, 0.05, 3.0);
+        // 3. Cozy central courtyard matching Bild 1 (lawn, gravel patio, diagonal walkways, circular bed & perimeter hedge)
+        const lawn = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.1, 8.8), lawnMat);
+        lawn.position.set(0, 0.05, 3.4);
         lawn.receiveShadow = true;
         group.add(lawn);
-        const walk = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.12, 7.6), pathMat);
-        walk.position.set(0, 0.06, 3.0);
-        walk.receiveShadow = true;
-        group.add(walk);
-        const centerRing = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.15, 0.22, 10), plinthMat);
-        centerRing.position.set(0, 0.11, 3.4);
+
+        // Left gravel courtyard patio & walkways (straight + diagonal path to center bed)
+        const pathGeos: THREE.BufferGeometry[] = [];
+        const patio = new THREE.BoxGeometry(3.2, 0.12, 5.2); patio.translate(-2.0, 0.06, 2.3); pathGeos.push(patio);
+        const mainWalk = new THREE.BoxGeometry(1.15, 0.13, 8.8); mainWalk.translate(2.55, 0.065, 3.4); pathGeos.push(mainWalk);
+        const diagWalk = new THREE.BoxGeometry(4.8, 0.13, 0.72);
+        diagWalk.rotateY(-0.34);
+        diagWalk.translate(0.5, 0.065, 4.9);
+        pathGeos.push(diagWalk);
+        const bedWalk = new THREE.BoxGeometry(0.68, 0.13, 2.6); bedWalk.translate(1.3, 0.065, 3.4); pathGeos.push(bedWalk);
+        const pathMesh = new THREE.Mesh(mergeNormalizedGeos(pathGeos), pathMat);
+        pathMesh.receiveShadow = true;
+        group.add(pathMesh);
+
+        // Circular stone planter bed in courtyard
+        const centerRing = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.12, 0.24, 10), plinthMat);
+        centerRing.position.set(1.3, 0.12, 2.3);
         group.add(centerRing);
+
+        // Low organic courtyard hedge along street edge (+Z) and bordering the gravel patio
+        const hedgeMat = MATERIALS.hedge || new THREE.MeshStandardMaterial({ color: 0x3b5930, roughness: 0.92 });
+        const hGeos: THREE.BufferGeometry[] = [];
+        const addHedgeRun = (x1: number, z1: number, x2: number, z2: number, radius = 0.52) => {
+            const dx = x2 - x1; const dz = z2 - z1;
+            const len = Math.hypot(dx, dz);
+            const steps = Math.max(2, Math.ceil(len / 0.75));
+            for (let i = 0; i <= steps; i++) {
+                const t = i / steps;
+                const b = new THREE.DodecahedronGeometry(radius * (0.9 + (i % 3) * 0.08), 0);
+                b.scale(1.05, 1.15, 1.05);
+                b.translate(x1 + dx * t, radius * 0.95, z1 + dz * t);
+                hGeos.push(b);
+            }
+        };
+        addHedgeRun(-3.6, 7.5, 1.5, 7.5, 0.5);   // Front street hedge along courtyard lawn
+        addHedgeRun(-3.6, 5.2, -3.6, 7.5, 0.48); // Left return beside entrance
+        addHedgeRun(-0.35, 1.2, -0.35, 4.4, 0.36); // Low divider shrubs between patio & lawn
+        const hedgeMesh = new THREE.Mesh(mergeNormalizedGeos(hGeos), hedgeMat);
+        hedgeMesh.castShadow = true;
+        hedgeMesh.receiveShadow = true;
+        group.add(hedgeMesh);
 
         // Built-in "CAFÉ 9:an" signs (courtyard +Z and street -Z)
         const cafeSignTex = getPoiTextSignTexture('cafe9an', 'CAFÉ 9:an', '#241c18', '#ffbb55', '#b24134', 512, 128, 64);
@@ -614,11 +649,11 @@ export const PoiGenerator = {
             roughness: 0.85,
             metalness: 0.08
         });
-        const roofMat = new THREE.MeshStandardMaterial({
+        const roofMat = patchWinterSnowMaterial(new THREE.MeshStandardMaterial({
             color: 0x202226,
             roughness: 0.62,
             metalness: 0.32
-        });
+        }), { threshold: 0.32, softness: 0.22, strength: 0.94 });
         const whiteTrimMat = new THREE.MeshStandardMaterial({ color: 0xeaeae6, roughness: 0.65, metalness: 0.1 });
         const blackMetalMat = new THREE.MeshStandardMaterial({ color: 0x1b1d20, roughness: 0.5, metalness: 0.45 });
         const postWoodMat = new THREE.MeshStandardMaterial({ color: 0x9c7b58, roughness: 0.88, metalness: 0.02 });
@@ -915,7 +950,7 @@ export const PoiGenerator = {
         // Pale cream-white long commercial hall, light silver-grey metal hipped roof, dark brown/charcoal east tower block
         const wallMat = new THREE.MeshStandardMaterial({ color: 0xe6e4da, roughness: 0.84, metalness: 0.05 });
         const plinthMat = new THREE.MeshStandardMaterial({ color: 0x7b7d7c, roughness: 0.92 });
-        const roofMat = new THREE.MeshStandardMaterial({ color: 0xbac0c4, roughness: 0.48, metalness: 0.42 });
+        const roofMat = patchWinterSnowMaterial(new THREE.MeshStandardMaterial({ color: 0xbac0c4, roughness: 0.48, metalness: 0.42 }), { threshold: 0.32, softness: 0.22, strength: 0.94 });
         const towerMat = new THREE.MeshStandardMaterial({ color: 0x3b2c27, roughness: 0.82, metalness: 0.12 });
         const darkMetalMat = new THREE.MeshStandardMaterial({ color: 0x1e2024, roughness: 0.52, metalness: 0.48 });
         const glassMat = new THREE.MeshStandardMaterial({ color: 0x1e2a34, emissive: 0x2c343d, emissiveIntensity: 0.25, roughness: 0.16, metalness: 0.68 });
@@ -1041,17 +1076,52 @@ export const PoiGenerator = {
         sDoor.translate(tX - tW * 0.5 + 1.2, 2.45, sZ + 0.04);
         redGeos.push(sDoor);
 
-        // Concrete access ramp & metal railing leading to the red stairwell door (+Z)
+        // Concrete access ramp & metal railing following the exact slope + platform return to facade (+Z)
+        const rPlatX = tX - tW * 0.5 + 1.2;
+        const rPlatZ = tD * 0.5 + 1.2;
+        const rFrontZ = tD * 0.5 + 2.25;
         const rampPlat = new THREE.BoxGeometry(3.2, 0.28, 2.4);
-        rampPlat.translate(tX - tW * 0.5 + 1.2, 1.22, tD * 0.5 + 1.2);
+        rampPlat.translate(rPlatX, 1.22, rPlatZ);
         plinthGeos.push(rampPlat);
-        const rampSlope = new THREE.BoxGeometry(6.2, 0.26, 2.0);
-        rampSlope.rotateZ(0.2);
-        rampSlope.translate(tX - tW * 0.5 - 3.3, 0.62, tD * 0.5 + 1.1);
+
+        const rampAngle = 0.2;
+        const rampSlopeLen = 6.2;
+        const rampSlopeX = tX - tW * 0.5 - 3.3;
+        const rampSlope = new THREE.BoxGeometry(rampSlopeLen, 0.26, 2.0);
+        rampSlope.rotateZ(rampAngle);
+        rampSlope.translate(rampSlopeX, 0.62, tD * 0.5 + 1.1);
         plinthGeos.push(rampSlope);
-        const rampRail = new THREE.BoxGeometry(9.2, 0.1, 0.1);
-        rampRail.translate(tX - tW * 0.5 - 1.6, 2.1, tD * 0.5 + 2.15);
-        metalGeos.push(rampRail);
+
+        // Sloped handrail along the ramp (+Z outer edge)
+        const slopedRail = new THREE.BoxGeometry(rampSlopeLen + 0.2, 0.09, 0.09);
+        slopedRail.rotateZ(rampAngle);
+        slopedRail.translate(rampSlopeX, 1.58, rFrontZ);
+        metalGeos.push(slopedRail);
+        // Sloped handrail vertical posts down into the ramp
+        for (let i = 0; i <= 3; i++) {
+            const frac = (i / 3) - 0.5;
+            const px = rampSlopeX + frac * rampSlopeLen * Math.cos(rampAngle);
+            const pyBase = 0.62 + frac * rampSlopeLen * Math.sin(rampAngle);
+            const post = new THREE.BoxGeometry(0.08, 0.96, 0.08);
+            post.translate(px, pyBase + 0.48, rFrontZ);
+            metalGeos.push(post);
+        }
+
+        // Horizontal handrail along the front edge of the platform (+Z)
+        const platFrontRail = new THREE.BoxGeometry(3.3, 0.09, 0.09);
+        platFrontRail.translate(rPlatX, 2.2, rFrontZ);
+        metalGeos.push(platFrontRail);
+        // Return handrail along the right side of the platform (+X edge) straight back into the facade!
+        const platReturnX = rPlatX + 1.55;
+        const platReturnRail = new THREE.BoxGeometry(0.09, 0.09, 2.35);
+        platReturnRail.translate(platReturnX, 2.2, rPlatZ - 0.05);
+        metalGeos.push(platReturnRail);
+        // Platform handrail vertical posts
+        for (const [px, pz] of [[rPlatX - 1.55, rFrontZ], [platReturnX, rFrontZ], [platReturnX, tD * 0.5 + 0.15]]) {
+            const post = new THREE.BoxGeometry(0.08, 1.0, 0.08);
+            post.translate(px, 1.72, pz);
+            metalGeos.push(post);
+        }
 
         // 4. Two rows of commercial/industrial windows along long facades (+Z street side & -Z rear)
         for (let wx = -17.5; wx <= 10.5; wx += 3.5) {
@@ -1071,23 +1141,42 @@ export const PoiGenerator = {
         const entGlass = new THREE.BoxGeometry(3.2, 2.75, 0.24); entGlass.translate(-3.5, 1.4, D / 2 + 0.04); glassGeos.push(entGlass);
         const entFrame = new THREE.BoxGeometry(3.55, 3.0, 0.18); entFrame.translate(-3.5, 1.5, D / 2 + 0.04); metalGeos.push(entFrame);
 
-        // 5. Exterior steel staircase on west gable end (-X, matches existing layout & aerial photo)
+        // 5. Exterior steel fire-escape staircase on west gable end (-X) properly connected to landing + adjacent window
         const stairLanding = new THREE.BoxGeometry(2.6, 0.22, 3.2);
         stairLanding.translate(-W / 2 - 1.3, 4.1, 1.2);
         metalGeos.push(stairLanding);
-        const stairRun = new THREE.BoxGeometry(1.4, 0.24, 6.4);
-        stairRun.rotateX(0.68);
-        stairRun.translate(-W / 2 - 1.3, 2.05, -2.6);
+        // Stair run descending from landing north edge (y = 4.1, z = -0.4) cleanly to ground (y = 0, z = -5.4)
+        const stairRun = new THREE.BoxGeometry(1.4, 0.24, 6.48);
+        stairRun.rotateX(-0.686);
+        stairRun.translate(-W / 2 - 1.3, 2.05, -2.9);
         metalGeos.push(stairRun);
-        for (const px of [-W / 2 - 2.4, -W / 2 - 0.2]) {
-            const leg = new THREE.BoxGeometry(0.18, 4.1, 0.18);
-            leg.translate(px, 2.05, 2.6);
+        // Outer stair handrail following the exact descent angle
+        const stairRail = new THREE.BoxGeometry(0.08, 0.08, 6.48);
+        stairRail.rotateX(-0.686);
+        stairRail.translate(-W / 2 - 2.05, 3.0, -2.9);
+        metalGeos.push(stairRail);
+        // Landing safety guardrails
+        const landRailW = new THREE.BoxGeometry(0.08, 0.08, 3.2);
+        landRailW.translate(-W / 2 - 2.55, 5.1, 1.2);
+        metalGeos.push(landRailW);
+        const landRailS = new THREE.BoxGeometry(2.6, 0.08, 0.08);
+        landRailS.translate(-W / 2 - 1.3, 5.1, 2.75);
+        metalGeos.push(landRailS);
+        for (const [px, pz] of [[-W / 2 - 2.5, 2.7], [-W / 2 - 0.2, 2.7], [-W / 2 - 2.5, -0.35]]) {
+            const leg = new THREE.BoxGeometry(0.16, 5.1, 0.16);
+            leg.translate(px, 2.55, pz);
             metalGeos.push(leg);
         }
-        // Upper balcony door on west gable
+        // Upper balcony door on west gable + adjacent window beside the door!
         const wDoor = new THREE.BoxGeometry(0.24, 2.25, 1.45);
         wDoor.translate(-W / 2 - 0.04, 5.25, 1.2);
         metalGeos.push(wDoor);
+        const wWinFrame = new THREE.BoxGeometry(0.18, 1.55, 1.7);
+        wWinFrame.translate(-W / 2 - 0.04, 5.55, -2.2);
+        metalGeos.push(wWinFrame);
+        const wWinGlass = new THREE.BoxGeometry(0.24, 1.3, 1.45);
+        wWinGlass.translate(-W / 2 - 0.04, 5.55, -2.2);
+        glassGeos.push(wWinGlass);
 
         // 6. Built-in "GÅNGHESTER GYM" sign on street-facing facade (+Z)
         const gymSignTex = getPoiTextSignTexture('ganghester_gym', 'GÅNGHESTER GYM', '#181b20', '#ffbb33', '#3b3f47', 640, 128, 52);
@@ -1128,7 +1217,7 @@ export const PoiGenerator = {
         // Crisp off-white plaster, terracotta-red tile roof, royal-blue awnings, corrugated grey-green balconies & fenced outdoor terrace
         const wallMat = new THREE.MeshStandardMaterial({ color: 0xeae9e2, roughness: 0.86, metalness: 0.02 });
         const plinthMat = new THREE.MeshStandardMaterial({ color: 0x8d8d87, roughness: 0.92 });
-        const roofMat = new THREE.MeshStandardMaterial({ color: 0xb04838, roughness: 0.72, metalness: 0.08 });
+        const roofMat = patchWinterSnowMaterial(new THREE.MeshStandardMaterial({ color: 0xb04838, roughness: 0.72, metalness: 0.08 }), { threshold: 0.32, softness: 0.22, strength: 0.94 });
         const awningMat = new THREE.MeshStandardMaterial({ color: 0x2663c4, roughness: 0.65, metalness: 0.08 });
         const balconyMat = new THREE.MeshStandardMaterial({ color: 0x9fa9a2, roughness: 0.55, metalness: 0.35 });
         const trimMat = new THREE.MeshStandardMaterial({ color: 0xf0f0ec, roughness: 0.62 });
@@ -1174,13 +1263,6 @@ export const PoiGenerator = {
             const cap = new THREE.BoxGeometry(1.3, 0.18, 1.3);
             cap.translate(cx, plinthH + wallH + 3.95, cx < 0 ? -0.8 : -0.4);
             ironGeos.push(cap);
-        }
-        // Subtle skylights on front roof slope
-        for (const sx of [1.4, 5.2]) {
-            const sky = new THREE.BoxGeometry(1.1, 0.18, 0.9);
-            sky.rotateX(0.45);
-            sky.translate(sx, plinthH + wallH + 1.35, 3.2);
-            trimGeos.push(sky);
         }
 
         // White gutters & corner downpipes
@@ -1347,7 +1429,7 @@ export const PoiGenerator = {
         // White/light-grey industrial cladding, dark charcoal roofs, blue-grey vertical bay steel
         const whiteWallMat = new THREE.MeshStandardMaterial({ color: 0xe2e4e6, roughness: 0.72, metalness: 0.18 });
         const bayWallMat = new THREE.MeshStandardMaterial({ color: 0x6b7b8c, roughness: 0.58, metalness: 0.35 });
-        const darkRoofMat = new THREE.MeshStandardMaterial({ color: 0x262a30, roughness: 0.65, metalness: 0.28 });
+        const darkRoofMat = patchWinterSnowMaterial(new THREE.MeshStandardMaterial({ color: 0x262a30, roughness: 0.65, metalness: 0.28 }), { threshold: 0.32, softness: 0.22, strength: 0.94 });
         const plinthMat = new THREE.MeshStandardMaterial({ color: 0x868a8e, roughness: 0.9 });
         const metalMat = new THREE.MeshStandardMaterial({ color: 0x1e2126, roughness: 0.48, metalness: 0.52 });
         const doorMat = new THREE.MeshStandardMaterial({ color: 0x3b424a, roughness: 0.55, metalness: 0.38 });
@@ -1867,22 +1949,43 @@ export const PoiGenerator = {
         lightHub.name = "mastWarningLights";
         lightHub.position.y = 68.2;
 
-        const topBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.5, 8, 8), lampMat);
+        // Single large rotating & strongly blinking top red aviation beacon (no small side lamps!)
+        const topBeaconMat = new THREE.MeshStandardMaterial({
+            color: 0xff2211,
+            emissive: 0xff1100,
+            emissiveIntensity: 6.5,
+            roughness: 0.2,
+            metalness: 0.1
+        });
+        const topBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.68, 10, 10), topBeaconMat);
         topBeacon.userData.needsLogicalLight = true;
         topBeacon.userData.lightColor = 0xff1100;
-        topBeacon.userData.lightIntensity = 180.0;
-        topBeacon.userData.lightDistance = 120.0;
+        topBeacon.userData.lightIntensity = 220.0;
+        topBeacon.userData.lightDistance = 140.0;
         lightHub.add(topBeacon);
 
-        const sideXs = [1.1, -1.1];
-        for (let i = 0; i < sideXs.length; i++) {
-            const lamp = new THREE.Mesh(tierLampGeo, lampMat);
-            lamp.position.set(sideXs[i], -1.0, 0);
-            lightHub.add(lamp);
+        // Twin opposite rotating red searchlight beams attached to the beacon hub so rotation is unmistakable
+        const beamMat = new THREE.MeshBasicMaterial({
+            color: 0xff2200,
+            transparent: true,
+            opacity: 0.42,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            side: THREE.DoubleSide
+        });
+        for (const dir of [-1, 1]) {
+            const beamGeo = new THREE.ConeGeometry(2.2, 11.0, 10, 1, true);
+            beamGeo.translate(0, -5.5, 0);
+            beamGeo.rotateZ(dir * Math.PI * 0.5);
+            const beam = new THREE.Mesh(beamGeo, beamMat);
+            lightHub.add(beam);
         }
 
         group.add(lightHub);
         group.userData.colliders = anchorColliders;
+        group.userData.pulsingBeaconMat = topBeaconMat;
+        group.userData.pulsingBeamMat = beamMat;
+        group.userData.rotatingHub = lightHub;
 
         return GeneratorUtils.freeze(group, ["mastWarningLights"]);
     },
@@ -1953,14 +2056,21 @@ export const PoiGenerator = {
             const zPos = zSign * (tunnelDepth * 0.5 + 0.15);
             const steps = 11;
             for (let i = 0; i <= steps; i++) {
+                // Front mouth (-Z) is partially collapsed: omit top-center arch stones (i = 4, 5, 6)
+                // and tilt adjacent broken voussoirs so rubble visibly came from the fallen arch crown!
+                const isFrontMouth = zPos < 0;
+                if (isFrontMouth && (i === 4 || i === 5 || i === 6)) continue;
+
                 const t = i / steps;
                 const mt = 1 - t;
                 const bx = mt * mt * (-halfWidthO + 1.0) + 2 * mt * t * 0 + t * t * (halfWidthO - 1.0);
                 const by = mt * mt * tunnelHeightWalls + 2 * mt * t * (controlPointY_O - 0.6) + t * t * tunnelHeightWalls;
                 const stone = new THREE.BoxGeometry(i === 5 ? 1.55 : 1.25, i === 5 ? 1.85 : 1.45, 0.75);
                 const ang = Math.atan2(by - tunnelHeightWalls, bx) - Math.PI / 2;
-                stone.rotateZ(ang * 0.7);
-                stone.translate(bx, by - 0.1, zPos);
+                const fractureTilt = isFrontMouth && (i === 3 || i === 7) ? (i === 3 ? -0.35 : 0.35) : 0;
+                const fractureDrop = isFrontMouth && (i === 3 || i === 7) ? -0.25 : 0;
+                stone.rotateZ(ang * 0.7 + fractureTilt);
+                stone.translate(bx, by - 0.1 + fractureDrop, zPos);
                 collarGeos.push(stone);
             }
         }
@@ -2039,11 +2149,11 @@ export const PoiGenerator = {
         // Materials: Classic Swedish Falu-red vertical planks, moss-green standing-seam roof, white trim, dark glass
         const wallMat = MATERIALS.redPlanks.clone();
         wallMat.color.setHex(0xb8332a);
-        const roofMat = new THREE.MeshStandardMaterial({
+        const roofMat = patchWinterSnowMaterial(new THREE.MeshStandardMaterial({
             color: 0x4f6d48, // Iconic moss-green metal roof from reference photo
             roughness: 0.58,
             metalness: 0.32
-        });
+        }), { threshold: 0.32, softness: 0.22, strength: 0.94 });
         const trimMat = new THREE.MeshStandardMaterial({ color: 0xeeefe9, roughness: 0.72, metalness: 0.05 });
         const glassMat = new THREE.MeshStandardMaterial({ color: 0x1a2630, roughness: 0.18, metalness: 0.65 });
         const doorMat = new THREE.MeshStandardMaterial({ color: 0x0e3b24, roughness: 0.6, metalness: 0.2 });

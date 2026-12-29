@@ -13,6 +13,7 @@ import { EnemyType } from '../entities/enemies/EnemyTypes';
 import { VEHICLES, VehicleType } from '../content/vehicles';
 import { VehicleID } from '../entities/vehicles/VehicleTypes';
 import { ObjectGenerator } from '../core/world/generators/ObjectGenerator';
+import { ResidentialGenerator } from '../core/world/generators/ResidentialGenerator';
 import { VehicleGenerator } from '../core/world/generators/VehicleGenerator';
 import { VegetationGenerator } from '../core/world/generators/VegetationGenerator';
 import { PoiGenerator } from '../core/world/generators/PoiGenerator';
@@ -826,9 +827,13 @@ export const AssetPreloader = {
         add(new THREE.InstancedMesh(GEOMETRY.scorchDecal, MATERIALS.scorchDecal, 1), false, false);
 
         // --- BUILDINGS & WINDOWS (Exact live castShadow/receiveShadow flags, deterministic lit + dark windows!) ---
-        // Do NOT pass forceShadow=true here: window InstancedMeshes intentionally have receiveShadow=false in gameplay!
-        add(ObjectGenerator.createBuilding(12, 10, 12, 0x888888, true, true, 1.0), false, false);
-        add(ObjectGenerator.createBuilding(12, 10, 12, 0x888888, true, true, 0.0), false, false);
+        // Pre-compile all 4 residential facade families (Mexitegel, wood planks, brick, plaster) + roof styles!
+        const resWarmup = ResidentialGenerator.getWarmupMeshes();
+        for (let r = 0; r < resWarmup.length; r++) {
+            add(resWarmup[r], true, true);
+        }
+        add(ObjectGenerator.createBuilding(12, 10, 12, 0x888888, true, true, 1.0, 0), false, false);
+        add(ObjectGenerator.createBuilding(12, 10, 12, 0x888888, true, true, 0.0, 1), false, false);
         add(ObjectGenerator.createStorefrontBuilding(12, 10, 12, { withRoof: true, withLights: false, shopWindows: true, upperWindows: true }), false, false);
 
         // Deterministic InstancedMesh window permutations (lit, dark, shop glass, upper window)

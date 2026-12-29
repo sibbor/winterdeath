@@ -302,6 +302,13 @@ export class DialogueSystem implements System {
             return;
         }
 
+        // If Boss Intro or POI showcase has taken over camera control, immediately yield closing lerp
+        // so dialogue close never fights CutsceneCameraSystem for camera position/lookAt!
+        if (cinematic.isClosing && (state.ui.bossIntroActive || CutsceneCameraSystem.isBossIntroActive() || CutsceneCameraSystem.poiActive)) {
+            cinematic.isClosing = false;
+            return;
+        }
+
         const now = renderTime;
         const totalElapsed = now - cinematic.startTime;
 

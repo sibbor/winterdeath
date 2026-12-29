@@ -176,21 +176,22 @@ export const LIGHT_SETTINGS = {
     SHADOW_RADIUS: 2,
 };
 
-// Flashlight (Dead Nation tactical beam: long throw, soft penumbra, no snow blowout)
+// Flashlight (Dead Nation tactical beam: long throw, soft penumbra, illuminates trees & upright props cleanly)
 export const FLASHLIGHT = {
     name: 'FLASHLIGHT',
-    color: 0xeef5ff,
-    intensity: 34.0,
-    distance: 52,
-    angle: Math.PI / 4.2,
-    penumbra: 0.78,
-    decay: 1.4,
-    position: { x: 0.22, y: 2.1, z: 0.6 },
-    targetPosition: { x: 0, y: 0.1, z: 16 },
+    color: 0xf0f6ff,
+    intensity: 58.0,
+    distance: 62,
+    angle: Math.PI / 4.0,
+    penumbra: 0.72,
+    decay: 1.18,
+    position: { x: 0, y: 2.35, z: 0.45 },
+    targetPosition: { x: 0, y: 1.2, z: 16 },
     castShadows: true,
-    cameraNear: 1.65,
-    cameraFar: 48,
-    shadowBias: -0.0005,
+    cameraNear: 1.5,
+    cameraFar: 56,
+    shadowBias: -0.0004,
+    shadowNormalBias: 0.04,
     shadowMapSize: 1024
 };
 

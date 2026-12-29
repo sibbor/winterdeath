@@ -5,6 +5,7 @@ import { HudStore } from '../../../../store/HudStore';
 
 interface TouchControllerProps {
     inputState: InputState;
+    debugMode?: boolean;
     onPause?: () => void;
     onOpenMap?: () => void;
 }
@@ -13,7 +14,19 @@ const STICK_RADIUS = 60;
 const MAX_DIST = 50;
 const HUD_GUTTER = '12%'; // Safe zone for Pause/HUD buttons
 
-const TouchController: React.FC<TouchControllerProps> = React.memo(({ inputState, onPause, onOpenMap }) => {
+const applyPressFX = (btn: HTMLButtonElement, pressed: boolean) => {
+    if (pressed) {
+        btn.style.transform = 'scale(0.86)';
+        btn.style.filter = 'brightness(1.45)';
+        btn.style.boxShadow = '0 0 18px rgba(255,255,255,0.45)';
+    } else {
+        btn.style.transform = '';
+        btn.style.filter = '';
+        btn.style.boxShadow = '';
+    }
+};
+
+const TouchController: React.FC<TouchControllerProps> = React.memo(({ inputState, debugMode = false, onPause, onOpenMap }) => {
     const { isLandscapeMode } = useOrientation();
 
     // --- REFS FOR DIRECT DOM MANIPULATION (Zero-GC) ---
@@ -22,6 +35,9 @@ const TouchController: React.FC<TouchControllerProps> = React.memo(({ inputState
     const rightZoneRef = useRef<HTMLDivElement>(null);
     const pauseZoneRef = useRef<HTMLDivElement>(null);
     const actionZoneRef = useRef<HTMLDivElement>(null);
+    const debugCamZoneRef = useRef<HTMLDivElement>(null);
+    const debugCamActionRef = useRef<'rotL' | 'rotR' | 'zoomIn' | 'zoomOut' | null>(null);
+    const debugCamRafRef = useRef<number | null>(null);
     const leftStickContainerRef = useRef<HTMLDivElement>(null);
     const leftStickKnobRef = useRef<HTMLDivElement>(null);
     const rightStickContainerRef = useRef<HTMLDivElement>(null);
@@ -66,6 +82,7 @@ const TouchController: React.FC<TouchControllerProps> = React.memo(({ inputState
             if (rightZoneRef.current) rightZoneRef.current.style.pointerEvents = pe;
             if (pauseZoneRef.current) pauseZoneRef.current.style.pointerEvents = pe;
             if (actionZoneRef.current) actionZoneRef.current.style.pointerEvents = pe;
+            if (debugCamZoneRef.current) debugCamZoneRef.current.style.pointerEvents = pe;
 
             // Reset inputs when HUD hides
             if (!visible) {
@@ -106,6 +123,7 @@ const TouchController: React.FC<TouchControllerProps> = React.memo(({ inputState
     const handleActionTouchStart = useCallback((e: React.TouchEvent<HTMLButtonElement>) => {
         e.stopPropagation();
         if (e.cancelable) e.preventDefault();
+        applyPressFX(e.currentTarget, true);
         const action = Number(e.currentTarget.dataset.action);
         if (!isNaN(action)) handleAction(action as InputAction, true);
     }, [handleAction]);
@@ -113,9 +131,51 @@ const TouchController: React.FC<TouchControllerProps> = React.memo(({ inputState
     const handleActionTouchEnd = useCallback((e: React.TouchEvent<HTMLButtonElement>) => {
         e.stopPropagation();
         if (e.cancelable) e.preventDefault();
+        applyPressFX(e.currentTarget, false);
         const action = Number(e.currentTarget.dataset.action);
         if (!isNaN(action)) handleAction(action as InputAction, false);
     }, [handleAction]);
+
+    const stopDebugCamLoop = useCallback(() => {
+        debugCamActionRef.current = null;
+        if (debugCamRafRef.current !== null) {
+            cancelAnimationFrame(debugCamRafRef.current);
+            debugCamRafRef.current = null;
+        }
+    }, []);
+
+    useEffect(() => stopDebugCamLoop, [stopDebugCamLoop]);
+
+    const handleDebugCamStart = useCallback((e: React.TouchEvent<HTMLButtonElement>) => {
+        e.stopPropagation();
+        if (e.cancelable) e.preventDefault();
+        applyPressFX(e.currentTarget, true);
+        const mode = e.currentTarget.dataset.cam as 'rotL' | 'rotR' | 'zoomIn' | 'zoomOut' | undefined;
+        if (!mode) return;
+        debugCamActionRef.current = mode;
+
+        const step = () => {
+            const act = debugCamActionRef.current;
+            if (!act) return;
+            const cam = (window as any).WinterEngineInstance?.camera;
+            if (cam) {
+                if (act === 'rotL') cam.adjustAngle(-0.045);
+                else if (act === 'rotR') cam.adjustAngle(0.045);
+                else if (act === 'zoomIn') cam.adjustPitch(-0.75);
+                else if (act === 'zoomOut') cam.adjustPitch(0.75);
+            }
+            debugCamRafRef.current = requestAnimationFrame(step);
+        };
+        if (debugCamRafRef.current !== null) cancelAnimationFrame(debugCamRafRef.current);
+        debugCamRafRef.current = requestAnimationFrame(step);
+    }, []);
+
+    const handleDebugCamEnd = useCallback((e: React.TouchEvent<HTMLButtonElement>) => {
+        e.stopPropagation();
+        if (e.cancelable) e.preventDefault();
+        applyPressFX(e.currentTarget, false);
+        stopDebugCamLoop();
+    }, [stopDebugCamLoop]);
 
     const handleTouchStart = useCallback((e: React.TouchEvent) => {
         if (e.cancelable) e.preventDefault();
@@ -317,26 +377,82 @@ const TouchController: React.FC<TouchControllerProps> = React.memo(({ inputState
             {/* PAUSE BUTTON — top-center, always accessible */}
             <div ref={pauseZoneRef} className="absolute top-3 left-1/2 -translate-x-1/2 z-40 pt-safe" style={{ pointerEvents: 'none' }}>
                 <button
-                    className="w-12 h-12 rounded-full border border-white/20 bg-black/75 text-white font-bold flex items-center justify-center active:scale-95 transition-transform"
-                    onTouchStart={(e) => { e.stopPropagation(); onPause?.(); }}
+                    className="w-12 h-12 rounded-full border border-white/20 bg-black/75 text-white font-bold flex items-center justify-center transition-all duration-75"
+                    onTouchStart={(e) => { e.stopPropagation(); applyPressFX(e.currentTarget, true); onPause?.(); }}
+                    onTouchEnd={(e) => { e.stopPropagation(); applyPressFX(e.currentTarget, false); }}
+                    onTouchCancel={(e) => { e.stopPropagation(); applyPressFX(e.currentTarget, false); }}
                 >
                     ||
                 </button>
             </div>
 
-            {/* Action Buttons — compact vertical strip along upper-right edge so both joysticks stay completely unobstructed */}
+            {/* DEBUG CAMERA CONTROLS — left side, styled identically to Dodge/Reload/Flashlight when Debug Mode is ON */}
+            {debugMode && (
+                <div
+                    ref={debugCamZoneRef}
+                    className={`absolute flex items-center gap-2.5 z-40 pl-safe ${
+                        isLandscapeMode
+                            ? 'flex-row bottom-4 left-4'
+                            : 'flex-col bottom-24 left-3'
+                    }`}
+                    style={{ pointerEvents: 'auto' }}
+                >
+                    <button
+                        data-cam="zoomIn"
+                        className="w-11 h-11 rounded-full border border-white/25 bg-black/65 text-white text-lg font-mono font-bold flex items-center justify-center opacity-85 transition-all duration-75"
+                        onTouchStart={handleDebugCamStart}
+                        onTouchEnd={handleDebugCamEnd}
+                        onTouchCancel={handleDebugCamEnd}
+                    >
+                        +
+                    </button>
+                    <button
+                        data-cam="zoomOut"
+                        className="w-11 h-11 rounded-full border border-white/25 bg-black/65 text-white text-lg font-mono font-bold flex items-center justify-center opacity-85 transition-all duration-75"
+                        onTouchStart={handleDebugCamStart}
+                        onTouchEnd={handleDebugCamEnd}
+                        onTouchCancel={handleDebugCamEnd}
+                    >
+                        −
+                    </button>
+                    <button
+                        data-cam="rotL"
+                        className="w-11 h-11 rounded-full border border-white/25 bg-black/65 text-white text-lg font-mono font-bold flex items-center justify-center opacity-85 transition-all duration-75"
+                        onTouchStart={handleDebugCamStart}
+                        onTouchEnd={handleDebugCamEnd}
+                        onTouchCancel={handleDebugCamEnd}
+                    >
+                        ↺
+                    </button>
+                    <button
+                        data-cam="rotR"
+                        className="w-11 h-11 rounded-full border border-white/25 bg-black/65 text-white text-lg font-mono font-bold flex items-center justify-center opacity-85 transition-all duration-75"
+                        onTouchStart={handleDebugCamStart}
+                        onTouchEnd={handleDebugCamEnd}
+                        onTouchCancel={handleDebugCamEnd}
+                    >
+                        ↻
+                    </button>
+                </div>
+            )}
+
+            {/* Action Buttons — anchored lower-right so they NEVER overlap Kills/Scrap/SP in top-right */}
             <div
                 ref={actionZoneRef}
-                className={`absolute flex flex-col items-end gap-2.5 z-40 pr-safe ${isLandscapeMode ? 'top-16 right-3' : 'top-24 right-3'}`}
+                className={`absolute flex items-center gap-2.5 z-40 pr-safe ${
+                    isLandscapeMode
+                        ? 'flex-row bottom-4 right-4'
+                        : 'flex-col bottom-24 right-3'
+                }`}
                 style={{ pointerEvents: 'none' }}
             >
-                <button data-action={InputAction.FLASHLIGHT} className="w-11 h-11 rounded-full border border-white/20 bg-black/60 flex items-center justify-center p-2 opacity-75 active:opacity-100 active:scale-95 transition-all" onTouchStart={handleActionTouchStart} onTouchEnd={handleActionTouchEnd} onTouchCancel={handleActionTouchEnd}>
+                <button data-action={InputAction.FLASHLIGHT} className="w-11 h-11 rounded-full border border-white/20 bg-black/60 flex items-center justify-center p-2 opacity-80 transition-all duration-75" onTouchStart={handleActionTouchStart} onTouchEnd={handleActionTouchEnd} onTouchCancel={handleActionTouchEnd}>
                     <img src="/assets/icons/ui/icon_flashlight.png" alt="F" className="w-full h-full object-contain pointer-events-none" />
                 </button>
-                <button data-action={InputAction.RELOAD} className="w-12 h-12 rounded-full border border-white/20 bg-black/60 flex items-center justify-center p-2.5 opacity-75 active:opacity-100 active:scale-95 transition-all" onTouchStart={handleActionTouchStart} onTouchEnd={handleActionTouchEnd} onTouchCancel={handleActionTouchEnd}>
+                <button data-action={InputAction.RELOAD} className="w-12 h-12 rounded-full border border-white/20 bg-black/60 flex items-center justify-center p-2.5 opacity-80 transition-all duration-75" onTouchStart={handleActionTouchStart} onTouchEnd={handleActionTouchEnd} onTouchCancel={handleActionTouchEnd}>
                     <img src="/assets/icons/ui/icon_reload.png" alt="R" className="w-full h-full object-contain pointer-events-none" />
                 </button>
-                <button data-action={InputAction.DODGE} className="w-14 h-14 rounded-full border border-red-400/35 bg-black/65 flex items-center justify-center p-3 shadow-[0_0_16px_rgba(255,0,0,0.35)] opacity-85 active:opacity-100 active:scale-95 transition-all" onTouchStart={handleActionTouchStart} onTouchEnd={handleActionTouchEnd} onTouchCancel={handleActionTouchEnd}>
+                <button data-action={InputAction.DODGE} className="w-14 h-14 rounded-full border border-red-400/35 bg-black/65 flex items-center justify-center p-3 shadow-[0_0_16px_rgba(255,0,0,0.35)] opacity-85 transition-all duration-75" onTouchStart={handleActionTouchStart} onTouchEnd={handleActionTouchEnd} onTouchCancel={handleActionTouchEnd}>
                     <img src="/assets/icons/ui/icon_dodge.png" alt="Dodge" className="w-full h-full object-contain pointer-events-none" />
                 </button>
             </div>

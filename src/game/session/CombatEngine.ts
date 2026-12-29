@@ -9,6 +9,7 @@ import { CareerStatsSystem } from '../../systems/CareerStatsSystem';
 import { StatID, PlayerStatusFlags, TelemetrySourceOffset } from '../../types/CareerStats';
 import { StatusEffectID } from '../../types/StatusEffects';
 import { VoiceSounds } from '../../utils/audio/AudioLib';
+import { haptic } from '../../utils/HapticManager';
 import { FXSystem } from '../../systems/FXSystem';
 import { FXParticleType } from '../../types/FXTypes';
 import { InputAction } from '../../core/engine/InputManager';
@@ -164,6 +165,9 @@ export class CombatEngine {
 
         const actualDmg = Math.max(0, damageAfterResist);
         state.player.statsBuffer[StatID.HP] -= actualDmg;
+        if (actualDmg > 0 && !isDoT) {
+            haptic.impact(Math.min(1.0, Math.max(0.35, actualDmg / 25)));
+        }
 
         const isBite = damageSource === DamageID.BITE;
         let attackIndex = isBite ? EnemyAttackType.BITE : EnemyAttackType.HIT;

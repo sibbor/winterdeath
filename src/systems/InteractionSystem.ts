@@ -49,6 +49,7 @@ interface ActiveAnimation {
 
 interface ActiveChestAnimation {
     lid: THREE.Object3D | null;
+    glowRing: THREE.Object3D | null;
     startR: number;
     targetR: number;
     progress: number;
@@ -90,7 +91,7 @@ export class InteractionSystem implements System {
         // Pre-allocate animation pools to keep GC at zero
         for (let i = 0; i < MAX_ANIMATIONS; i++) {
             this.animPool.push({ obj: null, startX: 0, startY: 0, startZ: 0, progress: 0, duration: 0, collectibleId: '' });
-            this.chestPool.push({ lid: null, startR: 0, targetR: 0, progress: 0, duration: 0 });
+            this.chestPool.push({ lid: null, glowRing: null, startR: 0, targetR: 0, progress: 0, duration: 0 });
         }
     }
 
@@ -332,6 +333,12 @@ export class InteractionSystem implements System {
             if (anim.progress >= 1) {
                 anim.lid.rotation.x = anim.targetR;
 
+                if (anim.glowRing) {
+                    anim.glowRing.visible = false;
+                    anim.glowRing.scale.setScalar(1.0);
+                    anim.glowRing = null;
+                }
+
                 anim.lid = null;
                 this.chestPool.push(anim);
 
@@ -340,6 +347,18 @@ export class InteractionSystem implements System {
             } else {
                 const easeOut = 1 - Math.pow(1 - anim.progress, 3);
                 anim.lid.rotation.x = anim.startR + (anim.targetR - anim.startR) * easeOut;
+
+                // Bright golden double-blink flash as scrap bursts out, before extinguishing completely
+                if (anim.glowRing) {
+                    const p = anim.progress;
+                    if (p < 0.78) {
+                        const blink = Math.sin(p * Math.PI * 6.0) > -0.25;
+                        anim.glowRing.visible = blink;
+                        anim.glowRing.scale.setScalar(1.0 + p * 1.45);
+                    } else {
+                        anim.glowRing.visible = false;
+                    }
+                }
             }
         }
     }
@@ -630,10 +649,12 @@ export class InteractionSystem implements System {
 
             const glowRing = chest.mesh.getObjectByName('chestGlow');
             if (glowRing) {
-                glowRing.visible = false;
+                glowRing.matrixAutoUpdate = true;
+                glowRing.visible = true;
+                glowRing.scale.setScalar(1.6);
             }
 
-            FXSystem.spawnParticle(session.engine.scene, state.combat.particles, chest.mesh.position.x, 1.0, chest.mesh.position.z, FXParticleType.SPARK, 15);
+            FXSystem.spawnParticle(session.engine.scene, state.combat.particles, chest.mesh.position.x, 1.0, chest.mesh.position.z, FXParticleType.SPARK, 18);
 
             const lid = chest.mesh.children[1];
             if (lid) {
@@ -643,12 +664,17 @@ export class InteractionSystem implements System {
                 if (this.chestPool.length > 0) {
                     const pooled = this.chestPool.pop()!;
                     pooled.lid = lid;
+                    pooled.glowRing = glowRing || null;
                     pooled.startR = lid.rotation.x;
                     pooled.targetR = -Math.PI * 0.6;
                     pooled.progress = 0;
-                    pooled.duration = 0.4;
+                    pooled.duration = 0.55;
                     this.activeChests.push(pooled);
+                } else if (glowRing) {
+                    glowRing.visible = false;
                 }
+            } else if (glowRing) {
+                glowRing.visible = false;
             }
 
             if (!state.world.isPlayground) {
@@ -680,6 +706,7 @@ export class InteractionSystem implements System {
         for (let i = 0; i < this.activeChests.length; i++) {
             const c = this.activeChests[i];
             c.lid = null;
+            c.glowRing = null;
             this.chestPool.push(c);
         }
         this.activeChests.length = 0;

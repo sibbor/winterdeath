@@ -9,6 +9,7 @@ import { EnemyType } from '../../../entities/enemies/EnemyTypes';
 import { MaterialType } from '../../../content/environment';
 import { GeneratorUtils } from './GeneratorUtils';
 import { ColliderType } from '../CollisionResolution';
+import { ResidentialGenerator } from './ResidentialGenerator';
 
 // --- PERFORMANCE SCRATCHPADS (Zero-GC) ---
 const _matrix = new THREE.Matrix4();
@@ -103,7 +104,7 @@ export const ObjectGenerator = {
 
         const chestGlow = new THREE.Mesh(glowGeo, glowMat);
         chestGlow.rotation.x = -Math.PI / 2;
-        chestGlow.position.y = 0.05;
+        chestGlow.position.y = 0.08;
         chestGlow.name = 'chestGlow';
         chest.add(chestGlow);
 
@@ -113,20 +114,154 @@ export const ObjectGenerator = {
 
     createLocomotive: () => {
         const group = new THREE.Group();
-        const chassis = new THREE.Mesh(new THREE.BoxGeometry(16, 1.5, 4), MATERIALS.blackMetal);
-        chassis.position.y = 1.5;
-        group.add(chassis);
 
-        const boilerGeo = new THREE.CylinderGeometry(1.8, 1.8, 10, 16);
-        boilerGeo.rotateZ(Math.PI / 2);
-        boilerGeo.translate(2, 4.0, 0);
+        // Classic Swedish heavy diesel freight locomotive (SJ T44 inspired):
+        // Dark steel undercarriage + bogies + wheels + snowplow, deep SJ-red/orange body with yellow safety stripe, raised cab with windows & headlights
+        const bodyMat = new THREE.MeshStandardMaterial({ color: 0xa82e24, roughness: 0.55, metalness: 0.25 });
+        const stripeMat = new THREE.MeshStandardMaterial({ color: 0xd9a426, roughness: 0.5, metalness: 0.2 });
+        const chassisMat = new THREE.MeshStandardMaterial({ color: 0x1e2024, roughness: 0.55, metalness: 0.65 });
+        const roofMat = new THREE.MeshStandardMaterial({ color: 0x3b3f46, roughness: 0.6, metalness: 0.45 });
+        const glassMat = new THREE.MeshStandardMaterial({ color: 0x17242e, emissive: 0x2a3d4d, emissiveIntensity: 0.35, roughness: 0.15, metalness: 0.7 });
+        const lightMat = new THREE.MeshBasicMaterial({ color: 0xfff0c2 });
 
-        const cabinBodyGeo = new THREE.BoxGeometry(5, 2, 4.2);
-        cabinBodyGeo.translate(-5, 2.3, 0);
+        const bodyGeos: THREE.BufferGeometry[] = [];
+        const stripeGeos: THREE.BufferGeometry[] = [];
+        const chassisGeos: THREE.BufferGeometry[] = [];
+        const roofGeos: THREE.BufferGeometry[] = [];
+        const glassGeos: THREE.BufferGeometry[] = [];
+        const lightGeos: THREE.BufferGeometry[] = [];
 
-        const mergedTrainGeo = BufferGeometryUtils.mergeGeometries([boilerGeo, cabinBodyGeo]);
-        const trainBody = new THREE.Mesh(mergedTrainGeo, MATERIALS.train);
-        group.add(trainBody);
+        const mergeNorm = (geos: THREE.BufferGeometry[]) =>
+            BufferGeometryUtils.mergeGeometries(geos.map(g => (g.index ? g.toNonIndexed() : g)), false);
+
+        // 1. Heavy steel chassis frame + walkways + end buffer beams + snowplows
+        const frame = new THREE.BoxGeometry(16.6, 0.75, 3.6);
+        frame.translate(0, 1.35, 0);
+        chassisGeos.push(frame);
+
+        // Front & rear snowplows + dual round buffers
+        for (const sx of [-1, 1]) {
+            const plow = new THREE.BoxGeometry(0.65, 0.75, 3.1);
+            plow.rotateZ(sx * 0.28);
+            plow.translate(sx * 8.45, 0.85, 0);
+            chassisGeos.push(plow);
+            for (const bz of [-0.95, 0.95]) {
+                const buf = new THREE.CylinderGeometry(0.22, 0.22, 0.65, 8);
+                buf.rotateZ(Math.PI / 2);
+                buf.translate(sx * 8.65, 1.35, bz);
+                chassisGeos.push(buf);
+            }
+            // End safety handrails
+            const endRail = new THREE.BoxGeometry(0.1, 1.15, 3.3);
+            endRail.translate(sx * 8.2, 2.25, 0);
+            stripeGeos.push(endRail);
+        }
+
+        // 2. Two bogie trucks with 4 heavy steel wheels + axles each (8 wheels total)
+        for (const bx of [-4.6, 4.6]) {
+            const bogie = new THREE.BoxGeometry(4.4, 0.65, 2.85);
+            bogie.translate(bx, 0.75, 0);
+            chassisGeos.push(bogie);
+            for (const wx of [-1.45, 1.45]) {
+                for (const wz of [-1.35, 1.35]) {
+                    const wheel = new THREE.CylinderGeometry(0.58, 0.58, 0.26, 12);
+                    wheel.rotateX(Math.PI / 2);
+                    wheel.translate(bx + wx, 0.58, wz);
+                    chassisGeos.push(wheel);
+                }
+            }
+        }
+        // Under-slung fuel tank between bogies
+        const fuelTank = new THREE.BoxGeometry(4.2, 0.85, 2.5);
+        fuelTank.translate(0, 0.72, 0);
+        chassisGeos.push(fuelTank);
+
+        // 3. Long front engine hood (+X) + short rear hood (-X) + raised driver's cab
+        const longHood = new THREE.BoxGeometry(8.6, 2.25, 2.35);
+        longHood.translate(2.6, 2.85, 0);
+        bodyGeos.push(longHood);
+        const longHoodTop = new THREE.BoxGeometry(8.7, 0.22, 2.42);
+        longHoodTop.translate(2.6, 4.05, 0);
+        roofGeos.push(longHoodTop);
+
+        // Engine exhaust stacks & cooling fan grilles on hood roof
+        for (const ex of [0.8, 3.6, 5.4]) {
+            const stack = new THREE.CylinderGeometry(0.24, 0.28, 0.55, 8);
+            stack.translate(ex, 4.4, 0);
+            chassisGeos.push(stack);
+        }
+
+        // Short rear hood (-X)
+        const shortHood = new THREE.BoxGeometry(2.8, 2.05, 2.35);
+        shortHood.translate(-5.8, 2.75, 0);
+        bodyGeos.push(shortHood);
+        const shortHoodTop = new THREE.BoxGeometry(2.9, 0.2, 2.42);
+        shortHoodTop.translate(-5.8, 3.85, 0);
+        roofGeos.push(shortHoodTop);
+
+        // Raised driver's cab (full width 3.3m, height 3.2m)
+        const cab = new THREE.BoxGeometry(3.4, 3.15, 3.3);
+        cab.translate(-2.7, 3.3, 0);
+        bodyGeos.push(cab);
+        const cabRoof = new THREE.BoxGeometry(3.7, 0.28, 3.55);
+        cabRoof.translate(-2.7, 4.98, 0);
+        roofGeos.push(cabRoof);
+
+        // Cab windows (front, rear, and both sides)
+        const cabWinF = new THREE.BoxGeometry(0.18, 1.05, 2.65);
+        cabWinF.translate(-0.98, 4.15, 0);
+        glassGeos.push(cabWinF);
+        const cabWinB = new THREE.BoxGeometry(0.18, 1.05, 2.65);
+        cabWinB.translate(-4.42, 4.15, 0);
+        glassGeos.push(cabWinB);
+        const cabWinSides = new THREE.BoxGeometry(2.4, 1.05, 3.38);
+        cabWinSides.translate(-2.7, 4.15, 0);
+        glassGeos.push(cabWinSides);
+
+        // Yellow safety visibility stripe running along chassis & nose ends
+        const sideStripe = new THREE.BoxGeometry(16.68, 0.26, 3.66);
+        sideStripe.translate(0, 1.58, 0);
+        stripeGeos.push(sideStripe);
+        // Side walkway handrails
+        for (const sz of [-1.72, 1.72]) {
+            const rail = new THREE.BoxGeometry(11.4, 0.08, 0.08);
+            rail.translate(1.8, 2.55, sz);
+            stripeGeos.push(rail);
+            for (let rx = -3.8; rx <= 7.6; rx += 1.9) {
+                const stanchion = new THREE.BoxGeometry(0.08, 1.0, 0.08);
+                stanchion.translate(rx, 2.08, sz);
+                stripeGeos.push(stanchion);
+            }
+        }
+
+        // Front & rear twin warm headlights + top marker lamp
+        for (const sx of [-1, 1]) {
+            const hx = sx > 0 ? 6.94 : -7.24;
+            for (const hz of [-0.65, 0.65]) {
+                const hl = new THREE.CylinderGeometry(0.22, 0.22, 0.14, 8);
+                hl.rotateZ(Math.PI / 2);
+                hl.translate(hx, 2.35, hz);
+                lightGeos.push(hl);
+            }
+            const topHl = new THREE.CylinderGeometry(0.18, 0.18, 0.14, 8);
+            topHl.rotateZ(Math.PI / 2);
+            topHl.translate(hx, 3.55, 0);
+            lightGeos.push(topHl);
+        }
+
+        const addMesh = (geos: THREE.BufferGeometry[], mat: THREE.Material, cast = true) => {
+            if (geos.length === 0) return;
+            const m = new THREE.Mesh(mergeNorm(geos), mat);
+            m.castShadow = cast;
+            m.receiveShadow = true;
+            group.add(m);
+        };
+        addMesh(bodyGeos, bodyMat);
+        addMesh(stripeGeos, stripeMat);
+        addMesh(chassisGeos, chassisMat);
+        addMesh(roofGeos, roofMat);
+        addMesh(glassGeos, glassMat, false);
+        addMesh(lightGeos, lightMat, false);
 
         group.userData.colliders = [{ type: ColliderType.BOX, size: new THREE.Vector3(18, 12, 6) }];
 
@@ -312,117 +447,8 @@ export const ObjectGenerator = {
         return GeneratorUtils.freeze(group);
     },
 
-    createBuilding: (width: number, height: number, depth: number, color: number, createRoof: boolean = true, withLights: boolean = false, lightProbability: number = 0.5) => {
-        const group = new THREE.Group();
-
-        if (!brickCache[color]) {
-            brickCache[color] = MATERIALS.brick.clone();
-            brickCache[color].color.setHex(color);
-            brickCache[color].userData.isSharedAsset = true;
-        }
-        const material = brickCache[color];
-
-        // 1. Skapa huskroppen som en separat mesh
-        const bodyGeo = new THREE.BoxGeometry(width, height, depth);
-
-        // Scale UV coordinates for correct brick bumpmap tiling (every 2.5 meters)
-        const uvAttr = bodyGeo.attributes.uv;
-        for (let face = 0; face < 6; face++) {
-            let rx = 1, ry = 1;
-            if (face === 0 || face === 1) { // Left/Right (depth x height)
-                rx = depth / 2.5; ry = height / 2.5;
-            } else if (face === 2 || face === 3) { // Top/Bottom (width x depth)
-                rx = width / 2.5; ry = depth / 2.5;
-            } else { // Front/Back (width x height)
-                rx = width / 2.5; ry = height / 2.5;
-            }
-            for (let v = 0; v < 4; v++) {
-                const i = face * 4 + v;
-                uvAttr.setXY(i, uvAttr.getX(i) * rx, uvAttr.getY(i) * ry);
-            }
-        }
-        bodyGeo.translate(0, height / 2, 0);
-
-        const bodyMesh = new THREE.Mesh(bodyGeo, material);
-        bodyMesh.castShadow = true;
-        bodyMesh.receiveShadow = true;
-        group.add(bodyMesh);
-
-        let actualRoofHeight = 0;
-
-        // 2. Skapa taket som en separat mesh (Undviker BufferGeometryUtils)
-        if (createRoof) {
-            actualRoofHeight = height * 0.5;
-            const shape = new THREE.Shape();
-            shape.moveTo(-width / 2, 0);
-            shape.lineTo(width / 2, 0);
-            shape.lineTo(0, actualRoofHeight);
-            shape.closePath();
-
-            const roofGeo = new THREE.ExtrudeGeometry(shape, { depth: depth, bevelEnabled: false });
-            roofGeo.translate(0, height, -depth / 2);
-
-            const roofMesh = new THREE.Mesh(roofGeo, MATERIALS.roofTiles);
-            roofMesh.castShadow = true;
-            roofMesh.receiveShadow = true;
-            group.add(roofMesh);
-        }
-
-        // 3. Fönster (InstancedMesh bibehålls för GPU-prestanda)
-        if (withLights) {
-            let litCount = 0;
-            let darkCount = 0;
-
-            const winStates: boolean[] = [];
-            for (let x = -width / 2 + 2; x < width / 2 - 1; x += 4) {
-                for (let y = 2; y < height - 1; y += 4) {
-                    const isLit = Math.random() < lightProbability;
-                    winStates.push(isLit);
-                    if (isLit) litCount++;
-                    else darkCount++;
-                }
-            }
-
-            if (litCount > 0 || darkCount > 0) {
-                const litWindows = litCount > 0 ? new THREE.InstancedMesh(SHARED_GEO.plane, MATERIALS.windowLit, litCount) : null;
-                if (litWindows) litWindows.frustumCulled = false;
-                const darkWindows = darkCount > 0 ? new THREE.InstancedMesh(SHARED_GEO.plane, MATERIALS.windowDark, darkCount) : null;
-                if (darkWindows) darkWindows.frustumCulled = false;
-
-                let idx = 0, litIdx = 0, darkIdx = 0;
-
-                for (let x = -width / 2 + 2; x < width / 2 - 1; x += 4) {
-                    for (let y = 2; y < height - 1; y += 4) {
-                        const isLit = winStates[idx++];
-                        _matrix.makeTranslation(x, y, depth / 2 + 0.05);
-                        _scale.set(1.2, 1.5, 1);
-                        _matrix.scale(_scale);
-
-                        if (isLit && litWindows) {
-                            litWindows.setMatrixAt(litIdx++, _matrix);
-                        } else if (!isLit && darkWindows) {
-                            darkWindows.setMatrixAt(darkIdx++, _matrix);
-                        }
-                    }
-                }
-
-                if (litWindows) {
-                    litWindows.instanceMatrix.needsUpdate = true;
-                    group.add(litWindows);
-                }
-                if (darkWindows) {
-                    darkWindows.instanceMatrix.needsUpdate = true;
-                    group.add(darkWindows);
-                }
-            }
-        }
-
-        group.userData = {
-            size: new THREE.Vector3(width, height + actualRoofHeight, depth),
-            material: MaterialType.CONCRETE
-        };
-
-        return GeneratorUtils.freeze(group);
+    createBuilding: (width: number, height: number, depth: number, color: number, createRoof: boolean = true, withLights: boolean = false, lightProbability: number = 0.5, variantIndex?: number) => {
+        return ResidentialGenerator.createVilla(width, height, depth, color, createRoof, withLights, lightProbability, variantIndex);
     },
 
     createScarecrow(x: number, z: number) {

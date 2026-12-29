@@ -42,9 +42,13 @@ export const haptic = {
         doVibrate([20, 45, 30]);
     },
 
-    /** Generic impact pulse with variable intensity (1.5 - 1.0). */
+    /** Generic impact pulse with variable intensity (0.0 - 1.0). */
     impact(intensity: number): void {
         const duration = Math.floor(30 + intensity * 40);
         doVibrate(duration);
     }
 };
+
+if (typeof window !== 'undefined') {
+    (window as any).haptic = haptic;
+}

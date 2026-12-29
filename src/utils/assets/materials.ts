@@ -3,6 +3,7 @@ import { TEXTURES } from './AssetLoader';
 import { createProceduralDiffuse } from './procedural'
 import { patchCutoutMaterial, patchWaterVegetationMaterial } from './materials_water';
 import { patchTreeWindMaterial, patchHedgeWindMaterial, patchGrassWindMaterial } from './materials_wind';
+import { patchWinterSnowMaterial } from './materials_snow';
 
 // --- HELPERS ---
 const createSmokeTexture = () => {
@@ -345,11 +346,14 @@ export const MATERIALS = {
         flatShading: true,
         side: THREE.DoubleSide
     })),
-    hedge: patchHedgeWindMaterial(new THREE.MeshStandardMaterial({
-        color: 0x2d4c1e,
-        roughness: 0.9,
+    hedge: patchWinterSnowMaterial(patchHedgeWindMaterial(new THREE.MeshStandardMaterial({
+        color: 0x3f692b,
+        map: DIFFUSE.treeLeaves,
+        bumpMap: DIFFUSE.treeLeaves,
+        bumpScale: 0.18,
+        roughness: 0.85,
         flatShading: true
-    })),
+    })), { threshold: 0.25, softness: 0.30, strength: 0.85, rimFrost: 0.35 }),
     // ---- NATURAL & VEGETATION ----
     waterLily: patchWaterVegetationMaterial(new THREE.MeshStandardMaterial({
         color: 0x4a7c59,
@@ -376,24 +380,24 @@ export const MATERIALS = {
         flatShading: true,
         side: THREE.DoubleSide
     })),
-    treeFirNeedles: patchTreeWindMaterial(new THREE.MeshStandardMaterial({
-        color: 0x2d4c1e, // Deep green base
-        roughness: 0.9,
+    treeFirNeedles: patchWinterSnowMaterial(patchTreeWindMaterial(new THREE.MeshStandardMaterial({
+        color: 0x3d6629, // Crisp evergreen readable under tactical flashlight + winter hoarfrost
+        roughness: 0.78,
         flatShading: true,
         side: THREE.DoubleSide
-    })),
-    treeLeavesOak: patchTreeWindMaterial(new THREE.MeshStandardMaterial({
-        color: 0x4a6b30, // Green for Oak
-        roughness: 0.9,
+    })), { threshold: 0.12, softness: 0.35, strength: 0.86, rimFrost: 0.45 }),
+    treeLeavesOak: patchWinterSnowMaterial(patchTreeWindMaterial(new THREE.MeshStandardMaterial({
+        color: 0x5c853b, // Green for Oak + winter hoarfrost
+        roughness: 0.8,
         flatShading: true,
         side: THREE.DoubleSide
-    })),
-    treeLeavesBirch: patchTreeWindMaterial(new THREE.MeshStandardMaterial({
-        color: 0x8DA331, // Yellowish-Green for Birch
-        roughness: 0.9,
+    })), { threshold: 0.10, softness: 0.35, strength: 0.88, rimFrost: 0.55 }),
+    treeLeavesBirch: patchWinterSnowMaterial(patchTreeWindMaterial(new THREE.MeshStandardMaterial({
+        color: 0x9eb53d, // Yellowish-Green for Birch + winter hoarfrost
+        roughness: 0.8,
         flatShading: true,
         side: THREE.DoubleSide
-    })),
+    })), { threshold: 0.10, softness: 0.35, strength: 0.88, rimFrost: 0.55 }),
     treeTrunk: patchTreeWindMaterial(new THREE.MeshStandardMaterial({
         color: 0x4a3c31, // Flat dark brown
         roughness: 1.0,
@@ -463,7 +467,7 @@ export const MATERIALS = {
     }),
     hay: new THREE.MeshStandardMaterial({ color: 0xedc05d, roughness: 1.0, bumpMap: DIFFUSE.gravel, bumpScale: 0.2 }),
     logEnd: new THREE.MeshStandardMaterial({ color: 0xbc8f8f, roughness: 0.8, bumpMap: DIFFUSE.stone, bumpScale: 0.1 }),
-    windowLit: new THREE.MeshStandardMaterial({ color: 0xffffaa, emissive: 0xffffaa, emissiveIntensity: 5 }),
+    windowLit: new THREE.MeshStandardMaterial({ color: 0xffd98a, emissive: 0xffb347, emissiveIntensity: 2.2 }),
     windowDark: new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.9, metalness: 0.1 }),
     upWindow: new THREE.MeshStandardMaterial({ color: 0xffffaa, emissive: 0xffffaa, emissiveIntensity: 0.5 }),
     caveLampBulb: new THREE.MeshBasicMaterial({ color: 0xffddaa }),
@@ -590,22 +594,35 @@ export const MATERIALS = {
         roughness: 0.2
     }),
 
-    // Chests
-    chestStandard: new THREE.MeshStandardMaterial({ color: 0x5c4033 }),
+    // Chests (natural wood chest body + bright golden glow ring around it)
+    chestStandard: new THREE.MeshStandardMaterial({
+        color: 0x7c4f2b,
+        map: DIFFUSE.wood,
+        emissive: 0x261408,
+        emissiveIntensity: 0.25,
+        roughness: 0.72,
+        metalness: 0.12
+    }),
     chestGlow: new THREE.MeshBasicMaterial({
         map: getSharedGlowTexture(),
-        color: 0xffcc00,
+        color: 0xffd24a,
         transparent: true,
-        opacity: 0.6,
+        opacity: 0.95,
         blending: THREE.AdditiveBlending,
         depthWrite: false
     }),
-    chestBig: new THREE.MeshStandardMaterial({ color: 0xffd700 }),
+    chestBig: new THREE.MeshStandardMaterial({
+        color: 0xffd700,
+        emissive: 0xffaa00,
+        emissiveIntensity: 0.65,
+        roughness: 0.35,
+        metalness: 0.55
+    }),
     chestBigGlow: new THREE.MeshBasicMaterial({
         map: getSharedGlowTexture(),
-        color: 0xffaa00,
+        color: 0xffaa22,
         transparent: true,
-        opacity: 0.6,
+        opacity: 0.95,
         blending: THREE.AdditiveBlending,
         depthWrite: false
     }),
@@ -940,12 +957,12 @@ export const MATERIALS = {
         bumpMap: DIFFUSE.planks_bump,
         bumpScale: 0.14
     }),
-    roofTiles: new THREE.MeshStandardMaterial({
-        color: 0x3a3a3a, // Charcoal grey tiles
+    roofTiles: patchWinterSnowMaterial(new THREE.MeshStandardMaterial({
+        color: 0x3a3a3a, // Charcoal grey tiles + snow cap in winter sectors
         bumpMap: DIFFUSE.roof_tiles_bump,
         bumpScale: 0.15,
         roughness: 0.8
-    }),
+    }), { threshold: 0.32, softness: 0.22, strength: 0.94 }),
     sheet_metal: new THREE.MeshStandardMaterial({
         color: 0x666666,
         map: DIFFUSE.containerMetal,

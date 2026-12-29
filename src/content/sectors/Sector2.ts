@@ -187,7 +187,8 @@ function createStoneWall(ctx: SectorBuildContext, points: THREE.Vector3[], wallH
     }
 
     if (geos.length > 0) {
-        const merged = BufferGeometryUtils.mergeGeometries(geos);
+        const normalized = geos.map(g => (g.index ? g.toNonIndexed() : g));
+        const merged = BufferGeometryUtils.mergeGeometries(normalized, false);
         const wallMesh = new THREE.Mesh(merged, MATERIALS.stone);
         wallMesh.castShadow = true;
         wallMesh.receiveShadow = true;
@@ -1093,10 +1094,18 @@ export const Sector2: SectorDef = {
 
     onSectorUpdate: ({ delta, simTime, renderTime, playerPos, gameState, sectorState, ctx, ...events }) => {
         // --- SECTOR 2: ESMERALDA MISSION LOGIC ---
-        // Rotating mast warning light (every frame, Zero-GC)
+        // Rotating & strongly blinking mast warning beacon (every frame, Zero-GC)
         const mastLightHub = (ctx as any).mastLightHub;
         if (mastLightHub) {
-            mastLightHub.rotation.y += delta * 2.0;
+            mastLightHub.rotation.y += delta * 2.8;
+            const mastRoot = mastLightHub.parent;
+            if (mastRoot?.userData?.pulsingBeaconMat) {
+                const blink = Math.pow(0.5 + 0.5 * Math.sin(renderTime * 0.008), 3.0);
+                mastRoot.userData.pulsingBeaconMat.emissiveIntensity = 0.6 + blink * 10.0;
+                if (mastRoot.userData.pulsingBeamMat) {
+                    mastRoot.userData.pulsingBeamMat.opacity = 0.1 + blink * 0.52;
+                }
+            }
         }
     },
 

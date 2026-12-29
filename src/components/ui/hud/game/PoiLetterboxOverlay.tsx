@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { CutsceneCameraSystem, PoiOverlaySnapshot } from '../../../../systems/CutsceneCameraSystem';
 import { useHudStore } from '../../../../hooks/useHudStore';
+import { DataResolver } from '../../../../core/data/DataResolver';
 import { t } from '../../../../utils/i18n';
 
 interface PoiLetterboxOverlayProps {
@@ -18,6 +19,7 @@ const PoiLetterboxOverlay: React.FC<PoiLetterboxOverlayProps> = ({ isBossIntro =
         titleKey: '',
         reactionKey: ''
     });
+    const currentSector = useHudStore(s => s.currentSector);
     const bossNameKey = useHudStore(s => s.bossName);
 
     useEffect(() => {
@@ -28,8 +30,11 @@ const PoiLetterboxOverlay: React.FC<PoiLetterboxOverlayProps> = ({ isBossIntro =
 
     const isBoss = isBossIntro && !snap.active;
     const badge = isBoss ? t('ui.boss_encounter') : t('ui.poi_discovered_badge');
+    const resolvedBossKey = bossNameKey && bossNameKey !== 'ui.boss'
+        ? bossNameKey
+        : DataResolver.getBossName(currentSector);
     const title = isBoss
-        ? (bossNameKey ? t(bossNameKey) : t('ui.boss'))
+        ? t(resolvedBossKey)
         : (snap.titleKey ? t(snap.titleKey) : '');
     const reaction = isBoss ? '' : (snap.reactionKey ? t(snap.reactionKey) : '');
     const accentDot = isBoss

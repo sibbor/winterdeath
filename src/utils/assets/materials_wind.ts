@@ -99,10 +99,10 @@ export const patchTreeWindMaterial = <T extends THREE.Material>(material: T): T 
                 }
             }
 
-            // Combine Wind + Interaction + High-frequency Sway (Noise)
-            // We use uTime to create a natural fluttering effect even when base wind is static.
-            float sway = sin(uTime * 1.5 + wPos.x * 0.5 + wPos.z * 0.5) * 0.1;
-            float flutter = cos(uTime * 3.2 + wPos.x * 1.2) * 0.05;
+            // Combine Wind + Interaction + Cohesive Tree Sway (anchored to tree root so leaves stay locked to branches!)
+            vec2 treeRoot = iMat[3].xz;
+            float sway = sin(uTime * 1.5 + treeRoot.x * 0.35 + treeRoot.y * 0.35) * 0.1;
+            float flutter = cos(uTime * 3.2 + wPos.x * 1.2 + wPos.z * 0.9) * 0.025;
             
             float windStrength = length(uWind);
             vec2 windDir = windStrength > 0.001 ? normalize(uWind) : vec2(0.0, 1.0);

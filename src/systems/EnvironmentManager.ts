@@ -7,8 +7,9 @@ import { WaterSystem } from './WaterSystem';
 import { LightSystem } from './LightSystem';
 import { WindSystem } from './WindSystem';
 import { GroundSystem } from './GroundSystem';
-import { EnvironmentConfig } from '../core/engine/EnvironmentalTypes';
+import { EnvironmentConfig, GroundType, WeatherType } from '../core/engine/EnvironmentalTypes';
 import { GameSessionLogic } from '../game/session/GameSessionLogic';
+import { WINTER_SNOW_UNIFORMS } from '../utils/assets/materials_snow';
 
 // --- ZERO-GC SCRATCHPADS ---
 const _c1 = new THREE.Color();
@@ -85,8 +86,10 @@ export class EnvironmentManager implements System {
             this.weather.sync(env.weather.type, count, env.weather.areaSize || 100);
         }
 
-        // 5. Ground System (Infinite Plane/Materials)
+        // 5. Ground System (Infinite Plane/Materials) + Global Snow/Hoarfrost Shader Sync
         this.ground.sync(groundType, _c1);
+        const isSnowEnv = groundType === GroundType.SNOW || env?.weather?.type === WeatherType.SNOW;
+        WINTER_SNOW_UNIFORMS.uSnowAmount.value = isSnowEnv ? 1.0 : 0.0;
 
         // 6. Water System (Lakes/Buoyancy/Vegetation)
         // Water bodies are registered during sector building; 
