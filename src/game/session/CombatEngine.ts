@@ -245,7 +245,7 @@ export class CombatEngine {
             return true;
         }
 
-        return false;
+        return true;
     }
 
     public static executePlayerDeath(

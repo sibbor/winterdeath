@@ -147,8 +147,9 @@ export const patchTreeWindMaterial = <T extends THREE.Material>(material: T): T 
 };
 
 /**
- * Specialized wind patch for highly flexible ground flora (Grass, Flowers, Wheat).
- * Implements an exponential bend curve and dramatic interactor parting.
+ * Specialized wind patch for ground flora (Grass, Flowers, Wheat).
+ * Root-anchored so every vertex of a tuft/cluster shares the same wind & interactor direction,
+ * preventing twisting or "dancing" when the player runs through foliage.
  */
 export const patchGrassWindMaterial = <T extends THREE.Material>(material: T): T => {
     // Assign pre-allocated shared struct — zero allocation per patch call
@@ -168,70 +169,155 @@ export const patchGrassWindMaterial = <T extends THREE.Material>(material: T): T
             '#include <begin_vertex>',
             `
             #include <begin_vertex>
-            
+
             #ifdef USE_INSTANCING
                 mat4 iMat = modelMatrix * instanceMatrix;
             #else
                 mat4 iMat = modelMatrix;
             #endif
 
-            vec4 wPos = iMat * vec4(position, 1.0);
-            
-            // Exponential Grass Bend.
-            // Anchored at base (y=0), highly reactive at tips (including shorter grass tufts h=0.3..0.7).
+            // Anchor wind & repulsion strictly to the plant's world-space ROOT so blades/stalks
+            // bend coherently in one direction instead of twisting/spinning around the player!
+            vec2 rootPos = iMat[3].xz;
             float h = max(0.0, position.y);
-            float bendFactor = pow(h, 1.15) * 1.35;
+            float hNorm = clamp(h / 1.5, 0.0, 1.35);
+            float bendFactor = pow(hNorm, 1.45) * 0.72;
 
-            // Calculate AGGRESSIVE repulsion from interactors (Players/Vehicles)
+            // Smooth parting away from nearby players/vehicles (clamped to prevent extreme stretch)
             vec2 bendVec = vec2(0.0);
             for (int i = 0; i < 8; i++) {
                 vec4 interactor = uInteractors[i];
                 if (interactor.w <= 0.01) continue;
-                
-                vec2 diff = wPos.xz - interactor.xz;
+
+                vec2 diff = rootPos - interactor.xz;
                 float d = length(diff);
                 if (d < interactor.w) {
-                    // Dramatic parting effect
-                    float push = (1.0 - (d / interactor.w)) * 1.8; 
-                    vec2 dir = d > 0.001 ? normalize(diff) : vec2(0.0, 1.0);
+                    float t = 1.0 - (d / interactor.w);
+                    float push = t * t * 1.15;
+                    vec2 dir = d > 0.001 ? (diff / d) : vec2(0.0, 1.0);
                     bendVec += dir * push;
                 }
             }
+            float bendLen = length(bendVec);
+            if (bendLen > 1.2) bendVec *= (1.2 / bendLen);
 
-            // Combine Wind + High Interaction + Grass Flutter
-            float sway = sin(uTime * 2.2 + wPos.x * 0.8) * 0.08;
-            float flutter = cos(uTime * 4.5 + wPos.z * 1.5) * 0.04;
-
+            // Cohesive wave rolling across the field along the wind direction
             float windStrength = length(uWind);
-            vec2 windDir = windStrength > 0.001 ? normalize(uWind) : vec2(0.0, 1.0);
+            vec2 windDir = windStrength > 0.001 ? (uWind / windStrength) : vec2(0.0, 1.0);
+            float wavePhase = dot(rootPos, windDir) * 0.22 - uTime * (1.8 + windStrength * 1.6);
+            float sway = sin(wavePhase) * 0.14 + sin(wavePhase * 2.1 + rootPos.x * 0.15) * 0.04;
 
-            // Scale wind displacement dynamically. If wind is stormy (large windStrength),
-            // allow stronger bending, but keep it very low during calm/moderate weather.
-            float windScale = 0.3 + pow(windStrength, 2.0) * 1.5;
-            vec3 vWind = vec3(uWind.x, 0.0, uWind.y) * windScale; 
-            vWind += vec3(windDir.x * sway, 0.0, windDir.y * sway) * (0.2 + bendFactor * 0.3);
-            vWind += vec3(flutter, 0.0, -flutter) * (0.1 + bendFactor * 0.1);
-            
+            float windScale = 0.25 + pow(windStrength, 1.6) * 0.85;
+            vec3 vWind = vec3(uWind.x, 0.0, uWind.y) * windScale;
+            vWind += vec3(windDir.x * sway, 0.0, windDir.y * sway) * (0.35 + windStrength * 0.55);
+
             vec3 vBend = vec3(bendVec.x, 0.0, bendVec.y);
 
-            // Transform to Local Space
+            // Transform world displacement to instance local space (rotation only)
             mat3 basis = mat3(iMat);
             mat3 normalMatrix = mat3(normalize(basis[0]), normalize(basis[1]), normalize(basis[2]));
             mat3 invRot = transpose(normalMatrix);
 
-            vec3 localWind = invRot * vWind;
-            vec3 localBend = invRot * vBend;
+            vec3 localDisp = (invRot * (vWind + vBend)) * bendFactor;
+            transformed.xyz += localDisp;
 
-            // Apply displacement
-            transformed.xyz += (localWind + localBend) * bendFactor;
-            
-            // Volume preservation
-            transformed.y -= length(localWind.xz + localBend.xz) * bendFactor * 0.25;
+            // Arc-length height preservation (subtle dip as stalk bends)
+            float dispXZ = length(localDisp.xz);
+            transformed.y -= min(h * 0.35, dispXZ * dispXZ * 0.22);
             `
         );
     };
 
     material.customProgramCacheKey = () => 'grass_wind_patched_' + material.uuid;
+    material.needsUpdate = true;
+
+    return material;
+};
+
+/**
+ * Stiff, root-anchored wind patch for tall Sunflowers.
+ * Stem, leaves, petals, and seed head share the exact same root phase & bend cap at crown height (y >= 2.05)
+ * so the flower head stays rigidly locked to the stem tip, leans gently with the wind, and parts smoothly
+ * without dancing or rotating when the player runs past.
+ */
+export const patchSunflowerWindMaterial = <T extends THREE.Material>(material: T): T => {
+    material.userData.windUniforms = GRASS_WIND_UNIFORMS;
+
+    material.onBeforeCompile = (shader) => {
+        shader.uniforms.uTime = GRASS_WIND_UNIFORMS.uTime;
+        shader.uniforms.uWind = GRASS_WIND_UNIFORMS.uWind;
+        shader.uniforms.uInteractors = GRASS_WIND_UNIFORMS.uInteractors;
+
+        shader.vertexShader = `
+            uniform float uTime;
+            uniform vec2 uWind;
+            uniform vec4 uInteractors[8];
+            ${shader.vertexShader}
+        `.replace(
+            '#include <begin_vertex>',
+            `
+            #include <begin_vertex>
+
+            #ifdef USE_INSTANCING
+                mat4 iMat = modelMatrix * instanceMatrix;
+            #else
+                mat4 iMat = modelMatrix;
+            #endif
+
+            // Strictly root-anchored so stem, petals & center move as one cohesive plant
+            vec2 rootPos = iMat[3].xz;
+
+            // Clamp effective bend height at stem crown (y = 2.05) so the entire flower head
+            // translates uniformly with the stem tip and NEVER shears or separates from the stalk!
+            float h = clamp(position.y, 0.0, 2.05);
+            float hNorm = h / 2.05;
+            float bendFactor = hNorm * hNorm;
+
+            // Gentle, dignified lean in the wind direction
+            float windStrength = length(uWind);
+            vec2 windDir = windStrength > 0.001 ? (uWind / windStrength) : vec2(0.0, 1.0);
+            float sway = sin(uTime * 1.35 + rootPos.x * 0.18 + rootPos.y * 0.16) * 0.055;
+            vec2 windDisp = uWind * (0.22 + windStrength * 0.25) + windDir * sway * (0.4 + windStrength * 0.5);
+
+            // Clamp max wind lean so sunflowers never flop horizontally
+            float wLen = length(windDisp);
+            if (wLen > 0.42) windDisp *= (0.42 / wLen);
+
+            // Smooth, non-rotating parting when player/vehicle brushes past
+            vec2 pushDisp = vec2(0.0);
+            for (int i = 0; i < 8; i++) {
+                vec4 interactor = uInteractors[i];
+                if (interactor.w <= 0.01) continue;
+
+                vec2 diff = rootPos - interactor.xz;
+                float d = length(diff);
+                if (d < interactor.w) {
+                    float t = 1.0 - (d / interactor.w);
+                    float push = t * t * 0.72;
+                    vec2 dir = d > 0.001 ? (diff / d) : vec2(0.0, 1.0);
+                    pushDisp += dir * push;
+                }
+            }
+            float pLen = length(pushDisp);
+            if (pLen > 0.78) pushDisp *= (0.78 / pLen);
+
+            vec3 worldDisp = vec3(windDisp.x + pushDisp.x, 0.0, windDisp.y + pushDisp.y) * bendFactor;
+
+            mat3 basis = mat3(iMat);
+            mat3 normalMatrix = mat3(normalize(basis[0]), normalize(basis[1]), normalize(basis[2]));
+            mat3 invRot = transpose(normalMatrix);
+
+            vec3 localDisp = invRot * worldDisp;
+            transformed.xyz += localDisp;
+
+            // Rigid arc-dip at crown height so head stays locked onto stem tip
+            float dispXZ = length(localDisp.xz);
+            transformed.y -= min(0.32, dispXZ * dispXZ * 0.14);
+            `
+        );
+    };
+
+    material.customProgramCacheKey = () => 'sunflower_wind_patched_' + material.uuid;
     material.needsUpdate = true;
 
     return material;

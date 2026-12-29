@@ -183,7 +183,7 @@ class CutsceneCameraController {
         this.returnDur = 1000;
         this.skipping = false;
         this.needsPlayerSetup = true;
-        this.startRenderTime = state.renderTime || performance.now();
+        this.startRenderTime = engine.renderTime;
 
         _targetPos.set(worldPos.x, worldPos.y || 0, worldPos.z);
         _camStartPos.copy(cam.position);
@@ -222,7 +222,7 @@ class CutsceneCameraController {
 
     public requestPoiSkip(engine: any) {
         if (!this.poiActive || this.skipping) return;
-        const now = performance.now();
+        const now = engine.renderTime;
         if (now - this.startRenderTime < 300) return;
 
         this.skipping = true;
@@ -265,7 +265,7 @@ class CutsceneCameraController {
         _returnLook.set(px, py, pz);
 
         if (this.skipping) {
-            const skipElapsed = performance.now() - this.skipStartTime;
+            const skipElapsed = Math.max(0, renderTime - this.skipStartTime);
             const p = Math.min(1, skipElapsed / 320);
             const ease = THREE.MathUtils.smoothstep(p, 0, 1);
 

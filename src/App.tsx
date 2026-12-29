@@ -1176,6 +1176,7 @@ const App: React.FC = () => {
                             onOpenAdventureLog={handleOpenAdventureLogAction}
                             onOpenStatistics={handleOpenStatisticsAction}
                             stats={gameState.screen === GameScreen.SECTOR ? mergedStats : throttledStats}
+                            isBossDefeated={gameState.screen === GameScreen.SECTOR && !!gameCanvasRef.current && StatsBridge.isSectorBossDefeated(gameCanvasRef.current.getSectorStats(false, false))}
                             isMobileDevice={isMobileDevice}
                         />
                     )}

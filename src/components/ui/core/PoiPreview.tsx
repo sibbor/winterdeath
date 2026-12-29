@@ -311,6 +311,218 @@ export function buildCaveEntranceModel(openInterior = false): THREE.Group {
             return g;
 }
 
+export function buildMountainVaultModel(liveCaveMode: boolean = false): THREE.Group {
+    const g = new THREE.Group();
+
+    // 1. Multi-faceted low-poly granite cliff formation (preview only — live cave has its own rock walls)
+    if (!liveCaveMode) {
+        const rockGeos: THREE.BufferGeometry[] = [];
+        const rockSpecs: Array<[number, number, number, number, number, number, number]> = [
+            [0, 5.2, -3.4, 8.8, 6.2, 4.6, 0.2],
+            [-6.8, 3.6, -1.6, 4.6, 4.8, 4.2, -0.35],
+            [6.8, 3.8, -1.4, 4.8, 5.0, 4.0, 0.4],
+            [-3.8, 7.2, -2.8, 4.8, 3.4, 3.6, 0.15],
+            [4.0, 7.0, -3.0, 4.6, 3.2, 3.8, -0.25],
+            [-8.8, 1.8, 0.6, 2.8, 2.4, 2.6, 0.5],
+            [8.8, 1.9, 0.4, 2.6, 2.5, 2.8, -0.4],
+        ];
+        for (let i = 0; i < rockSpecs.length; i++) {
+            const [rx, ry, rz, sx, sy, sz, rotY] = rockSpecs[i];
+            const rg = new THREE.DodecahedronGeometry(1.0, 0);
+            rg.scale(sx, sy, sz);
+            rg.rotateY(rotY);
+            rg.translate(rx, ry, rz);
+            rockGeos.push(rg);
+        }
+        const rockMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(rockGeos), MATERIALS.stone);
+        rockMesh.castShadow = true;
+        rockMesh.receiveShadow = true;
+        g.add(rockMesh);
+    }
+
+    // 2. Heavy reinforced concrete bunker portal with angled blast wings & threshold
+    const concreteGeos: THREE.BufferGeometry[] = [];
+    const lintel = new THREE.BoxGeometry(8.6, 1.5, 2.6);
+    lintel.translate(0, 6.1, 0.9);
+    concreteGeos.push(lintel);
+
+    const wingL = new THREE.BoxGeometry(1.8, 6.8, 3.4);
+    wingL.rotateY(0.18);
+    wingL.translate(-4.1, 3.4, 1.15);
+    concreteGeos.push(wingL);
+
+    const wingR = new THREE.BoxGeometry(1.8, 6.8, 3.4);
+    wingR.rotateY(-0.18);
+    wingR.translate(4.1, 3.4, 1.15);
+    concreteGeos.push(wingR);
+
+    const apron = new THREE.BoxGeometry(10.8, 0.35, 3.6);
+    apron.translate(0, 0.17, 2.0);
+    concreteGeos.push(apron);
+
+    if (!liveCaveMode) {
+        const backing = new THREE.BoxGeometry(7.2, 5.8, 1.6);
+        backing.translate(0, 2.9, 0.1);
+        concreteGeos.push(backing);
+    }
+
+    const concreteMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(concreteGeos), MATERIALS.concrete);
+    concreteMesh.castShadow = true;
+    concreteMesh.receiveShadow = true;
+    g.add(concreteMesh);
+
+    // 3. Yellow/black hazard warning stripe bar across the lower lintel
+    const hazardTex = getHazardStripeTexture();
+    const hazardMat = new THREE.MeshStandardMaterial({
+        map: hazardTex || undefined,
+        color: hazardTex ? 0xffffff : 0xc89b1e,
+        roughness: 0.72,
+        metalness: 0.15
+    });
+    const hazardBar = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.42, 0.12), hazardMat);
+    hazardBar.position.set(0, 5.45, 2.22);
+    g.add(hazardBar);
+
+    // 4. Two clearly separated heavy steel blast doors with rusted & flaking paint texture + attached hardware
+    const doorTex = getRustedVaultDoorTexture();
+    const doorMat = new THREE.MeshStandardMaterial({
+        map: doorTex || undefined,
+        bumpMap: doorTex || undefined,
+        bumpScale: 0.08,
+        color: doorTex ? 0xffffff : 0x3c4642,
+        roughness: 0.78,
+        metalness: 0.58
+    });
+    const ironMat = new THREE.MeshStandardMaterial({ color: 0x22201f, roughness: 0.65, metalness: 0.78 });
+
+    const doorW = 3.05;
+    const doorH = 4.95;
+    const doorGap = 0.22;
+    const boltRadius = 0.085;
+    const halfW = doorW * 0.5 - 0.18;
+    const doorCenterY = 0.35 + doorH * 0.5;
+    const yBotLocal = -doorH * 0.5 + 0.2;
+    const yTopLocal = doorH * 0.5 - 0.18;
+
+    const buildDoorLeaf = (isLeft: boolean) => {
+        const leafGroup = new THREE.Group();
+        const closedX = isLeft ? -(doorW * 0.5 + doorGap * 0.5) : (doorW * 0.5 + doorGap * 0.5);
+        leafGroup.name = isLeft ? 's1_shelter_port_left' : 's1_shelter_port_right';
+        leafGroup.position.set(closedX, doorCenterY, 1.15);
+        leafGroup.userData.closedX = closedX;
+        leafGroup.userData.openSlide = 3.3;
+
+        const panel = new THREE.Mesh(new THREE.BoxGeometry(doorW, doorH, 0.38), doorMat);
+        panel.castShadow = true;
+        panel.receiveShadow = true;
+        leafGroup.add(panel);
+
+        const leafIronGeos: THREE.BufferGeometry[] = [];
+        // Top & bottom bolt rows
+        for (let b = 0; b < 5; b++) {
+            const bx = -halfW + (b / 4) * (halfW * 2);
+            const bTop = new THREE.CylinderGeometry(boltRadius, boltRadius, 0.12, 6);
+            bTop.rotateX(Math.PI / 2);
+            bTop.translate(bx, yTopLocal, 0.23);
+            leafIronGeos.push(bTop);
+            const bBot = new THREE.CylinderGeometry(boltRadius, boltRadius, 0.12, 6);
+            bBot.rotateX(Math.PI / 2);
+            bBot.translate(bx, yBotLocal, 0.23);
+            leafIronGeos.push(bBot);
+        }
+        // Vertical bolt columns along left & right edges
+        for (let b = 1; b < 5; b++) {
+            const by = yBotLocal + (b / 5) * (yTopLocal - yBotLocal);
+            const bL = new THREE.CylinderGeometry(boltRadius, boltRadius, 0.12, 6);
+            bL.rotateX(Math.PI / 2);
+            bL.translate(-halfW, by, 0.23);
+            leafIronGeos.push(bL);
+            const bR = new THREE.CylinderGeometry(boltRadius, boltRadius, 0.12, 6);
+            bR.rotateX(Math.PI / 2);
+            bR.translate(halfW, by, 0.23);
+            leafIronGeos.push(bR);
+        }
+        // Heavy exterior hinge blocks on outer edge
+        const hingeX = isLeft ? (-doorW * 0.5 + 0.08) : (doorW * 0.5 - 0.08);
+        for (const hy of [-1.42, 0.03, 1.48]) {
+            const hBlock = new THREE.BoxGeometry(0.32, 0.45, 0.24);
+            hBlock.translate(hingeX, hy, 0.23);
+            leafIronGeos.push(hBlock);
+        }
+        // Heavy locking wheel near the center seam
+        const wheelX = isLeft ? (doorW * 0.5 - 0.68) : -(doorW * 0.5 - 0.68);
+        const wheelY = 2.55 - doorCenterY;
+        const wheelRing = new THREE.TorusGeometry(0.36, 0.055, 6, 12);
+        wheelRing.translate(wheelX, wheelY, 0.31);
+        leafIronGeos.push(wheelRing);
+        const hub = new THREE.CylinderGeometry(0.11, 0.11, 0.2, 8);
+        hub.rotateX(Math.PI / 2);
+        hub.translate(wheelX, wheelY, 0.27);
+        leafIronGeos.push(hub);
+        for (let sp = 0; sp < 4; sp++) {
+            const spoke = new THREE.BoxGeometry(0.05, 0.72, 0.04);
+            spoke.rotateZ((sp * Math.PI) / 4);
+            spoke.translate(wheelX, wheelY, 0.31);
+            leafIronGeos.push(spoke);
+        }
+
+        const leafIron = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(leafIronGeos), ironMat);
+        leafIron.castShadow = true;
+        leafGroup.add(leafIron);
+        return leafGroup;
+    };
+
+    g.add(buildDoorLeaf(true));
+    g.add(buildDoorLeaf(false));
+
+    if (!liveCaveMode) {
+        const seamMat = new THREE.MeshBasicMaterial({ color: 0x050607 });
+        const seam = new THREE.Mesh(new THREE.BoxGeometry(doorGap + 0.16, doorH + 0.08, 0.2), seamMat);
+        seam.position.set(0, doorCenterY, 1.02);
+        g.add(seam);
+    }
+
+    // 5. Frame ironwork: overhead ventilation louver grille & protective beacon cage
+    const frameIronGeos: THREE.BufferGeometry[] = [];
+    const ventFrame = new THREE.BoxGeometry(2.6, 0.72, 0.18);
+    ventFrame.translate(0, 6.28, 2.22);
+    frameIronGeos.push(ventFrame);
+    for (let s = 0; s < 4; s++) {
+        const slat = new THREE.BoxGeometry(2.3, 0.07, 0.24);
+        slat.translate(0, 6.02 + s * 0.17, 2.25);
+        frameIronGeos.push(slat);
+    }
+    const cageRing = new THREE.TorusGeometry(0.42, 0.04, 6, 10);
+    cageRing.rotateX(Math.PI / 2);
+    cageRing.translate(0, 7.12, 2.0);
+    frameIronGeos.push(cageRing);
+
+    const frameIronMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(frameIronGeos), ironMat);
+    frameIronMesh.castShadow = true;
+    g.add(frameIronMesh);
+
+    // 6. Pulsing red warning beacon above the vault portal + red glow light
+    const beaconMat = new THREE.MeshStandardMaterial({
+        color: 0xff2211,
+        emissive: 0xff1100,
+        emissiveIntensity: 3.5,
+        roughness: 0.25,
+        metalness: 0.1
+    });
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 10), beaconMat);
+    beacon.position.set(0, 7.15, 2.0);
+    beacon.name = 'vaultWarningBeacon';
+    g.add(beacon);
+
+    const beaconGlow = new THREE.PointLight(0xff2200, 18, 24, 1.4);
+    beaconGlow.position.set(0, 7.0, 3.0);
+    g.add(beaconGlow);
+
+    g.userData.pulsingBeaconMat = beaconMat;
+    g.userData.pulsingBeaconLight = beaconGlow;
+    return g;
+}
+
 export function buildPoiPreviewModel(poiType: PoiType): THREE.Object3D {
     switch (poiType) {
         case PoiType.SMU:
@@ -428,203 +640,8 @@ export function buildPoiPreviewModel(poiType: PoiType): THREE.Object3D {
         case PoiType.CAVE_ENTRANCE:
             return buildCaveEntranceModel(false);
 
-        case PoiType.MOUNTAIN_VAULT: {
-            const g = new THREE.Group();
-
-            // 1. Multi-faceted low-poly granite cliff formation wrapping around the recessed bunker
-            const rockGeos: THREE.BufferGeometry[] = [];
-            const rockSpecs: Array<[number, number, number, number, number, number, number]> = [
-                [0, 5.2, -3.4, 8.8, 6.2, 4.6, 0.2],
-                [-6.8, 3.6, -1.6, 4.6, 4.8, 4.2, -0.35],
-                [6.8, 3.8, -1.4, 4.8, 5.0, 4.0, 0.4],
-                [-3.8, 7.2, -2.8, 4.8, 3.4, 3.6, 0.15],
-                [4.0, 7.0, -3.0, 4.6, 3.2, 3.8, -0.25],
-                [-8.8, 1.8, 0.6, 2.8, 2.4, 2.6, 0.5],
-                [8.8, 1.9, 0.4, 2.6, 2.5, 2.8, -0.4],
-            ];
-            for (let i = 0; i < rockSpecs.length; i++) {
-                const [rx, ry, rz, sx, sy, sz, rotY] = rockSpecs[i];
-                const rg = new THREE.DodecahedronGeometry(1.0, 0);
-                rg.scale(sx, sy, sz);
-                rg.rotateY(rotY);
-                rg.translate(rx, ry, rz);
-                rockGeos.push(rg);
-            }
-            const rockMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(rockGeos), MATERIALS.stone);
-            rockMesh.castShadow = true;
-            rockMesh.receiveShadow = true;
-            g.add(rockMesh);
-
-            // 2. Heavy reinforced concrete bunker portal with angled blast wings & recessed doorway
-            const concreteGeos: THREE.BufferGeometry[] = [];
-            // Top lintel beam
-            const lintel = new THREE.BoxGeometry(8.6, 1.5, 2.6);
-            lintel.translate(0, 6.1, 0.9);
-            concreteGeos.push(lintel);
-            // Left & right angled wing walls
-            const wingL = new THREE.BoxGeometry(1.8, 6.8, 3.4);
-            wingL.rotateY(0.18);
-            wingL.translate(-4.1, 3.4, 1.15);
-            concreteGeos.push(wingL);
-            const wingR = new THREE.BoxGeometry(1.8, 6.8, 3.4);
-            wingR.rotateY(-0.18);
-            wingR.translate(4.1, 3.4, 1.15);
-            concreteGeos.push(wingR);
-            // Ground concrete apron/threshold
-            const apron = new THREE.BoxGeometry(10.8, 0.35, 3.6);
-            apron.translate(0, 0.17, 2.0);
-            concreteGeos.push(apron);
-            // Recessed inner frame backing
-            const backing = new THREE.BoxGeometry(7.2, 5.8, 1.6);
-            backing.translate(0, 2.9, 0.1);
-            concreteGeos.push(backing);
-            const concreteMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(concreteGeos), MATERIALS.concrete);
-            concreteMesh.castShadow = true;
-            concreteMesh.receiveShadow = true;
-            g.add(concreteMesh);
-
-            // 3. Yellow/black hazard warning stripe bar across the lower lintel
-            const hazardTex = getHazardStripeTexture();
-            const hazardMat = new THREE.MeshStandardMaterial({
-                map: hazardTex || undefined,
-                color: hazardTex ? 0xffffff : 0xc89b1e,
-                roughness: 0.72,
-                metalness: 0.15
-            });
-            const hazardBar = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.42, 0.12), hazardMat);
-            hazardBar.position.set(0, 5.45, 2.22);
-            g.add(hazardBar);
-
-            // 4. Two clearly separated heavy steel blast doors with rusted & flaking paint texture
-            const doorTex = getRustedVaultDoorTexture();
-            const doorMat = new THREE.MeshStandardMaterial({
-                map: doorTex || undefined,
-                bumpMap: doorTex || undefined,
-                bumpScale: 0.08,
-                color: doorTex ? 0xffffff : 0x3c4642,
-                roughness: 0.78,
-                metalness: 0.58
-            });
-            const doorW = 3.05;
-            const doorH = 4.95;
-            const doorGap = 0.22; // Clear dark vertical seam between the two separate gates
-
-            const leftDoor = new THREE.Mesh(new THREE.BoxGeometry(doorW, doorH, 0.38), doorMat);
-            leftDoor.position.set(-(doorW * 0.5 + doorGap * 0.5), 0.35 + doorH * 0.5, 1.15);
-            leftDoor.castShadow = true;
-            leftDoor.receiveShadow = true;
-            g.add(leftDoor);
-
-            const rightDoor = new THREE.Mesh(new THREE.BoxGeometry(doorW, doorH, 0.38), doorMat);
-            rightDoor.position.set(doorW * 0.5 + doorGap * 0.5, 0.35 + doorH * 0.5, 1.15);
-            rightDoor.castShadow = true;
-            rightDoor.receiveShadow = true;
-            g.add(rightDoor);
-
-            // Dark recessed seam backing behind the split between doors
-            const seamMat = new THREE.MeshBasicMaterial({ color: 0x050607 });
-            const seam = new THREE.Mesh(new THREE.BoxGeometry(doorGap + 0.16, doorH + 0.08, 0.2), seamMat);
-            seam.position.set(0, 0.35 + doorH * 0.5, 1.02);
-            g.add(seam);
-
-            // 5. Perimeter bolts, heavy hinges, wheel locks & overhead ventilation slats (merged dark iron)
-            const ironGeos: THREE.BufferGeometry[] = [];
-            const boltRadius = 0.085;
-            const doorCenters = [-(doorW * 0.5 + doorGap * 0.5), doorW * 0.5 + doorGap * 0.5];
-            for (let d = 0; d < 2; d++) {
-                const cx = doorCenters[d];
-                const halfW = doorW * 0.5 - 0.18;
-                const yBot = 0.55;
-                const yTop = 0.35 + doorH - 0.18;
-                // Top & bottom bolt rows
-                for (let b = 0; b < 5; b++) {
-                    const bx = cx - halfW + (b / 4) * (halfW * 2);
-                    const bTop = new THREE.CylinderGeometry(boltRadius, boltRadius, 0.12, 6);
-                    bTop.rotateX(Math.PI / 2);
-                    bTop.translate(bx, yTop, 1.38);
-                    ironGeos.push(bTop);
-                    const bBot = new THREE.CylinderGeometry(boltRadius, boltRadius, 0.12, 6);
-                    bBot.rotateX(Math.PI / 2);
-                    bBot.translate(bx, yBot, 1.38);
-                    ironGeos.push(bBot);
-                }
-                // Left & right vertical bolt columns along outer edges of each door
-                for (let b = 1; b < 5; b++) {
-                    const by = yBot + (b / 5) * (yTop - yBot);
-                    const bL = new THREE.CylinderGeometry(boltRadius, boltRadius, 0.12, 6);
-                    bL.rotateX(Math.PI / 2);
-                    bL.translate(cx - halfW, by, 1.38);
-                    ironGeos.push(bL);
-                    const bR = new THREE.CylinderGeometry(boltRadius, boltRadius, 0.12, 6);
-                    bR.rotateX(Math.PI / 2);
-                    bR.translate(cx + halfW, by, 1.38);
-                    ironGeos.push(bR);
-                }
-                // Heavy exterior hinge blocks on outer edge
-                const hingeX = d === 0 ? cx - doorW * 0.5 + 0.08 : cx + doorW * 0.5 - 0.08;
-                for (const hy of [1.4, 2.85, 4.3]) {
-                    const hBlock = new THREE.BoxGeometry(0.32, 0.45, 0.24);
-                    hBlock.translate(hingeX, hy, 1.38);
-                    ironGeos.push(hBlock);
-                }
-                // Heavy locking wheel near the center seam on each door
-                const wheelX = d === 0 ? -0.68 : 0.68;
-                const wheelRing = new THREE.TorusGeometry(0.36, 0.055, 6, 12);
-                wheelRing.translate(wheelX, 2.55, 1.46);
-                ironGeos.push(wheelRing);
-                const hub = new THREE.CylinderGeometry(0.11, 0.11, 0.2, 8);
-                hub.rotateX(Math.PI / 2);
-                hub.translate(wheelX, 2.55, 1.42);
-                ironGeos.push(hub);
-                for (let sp = 0; sp < 4; sp++) {
-                    const spoke = new THREE.BoxGeometry(0.05, 0.72, 0.04);
-                    spoke.rotateZ((sp * Math.PI) / 4);
-                    spoke.translate(wheelX, 2.55, 1.46);
-                    ironGeos.push(spoke);
-                }
-            }
-            // Overhead ventilation louver grille
-            const ventFrame = new THREE.BoxGeometry(2.6, 0.72, 0.18);
-            ventFrame.translate(0, 6.28, 2.22);
-            ironGeos.push(ventFrame);
-            for (let s = 0; s < 4; s++) {
-                const slat = new THREE.BoxGeometry(2.3, 0.07, 0.24);
-                slat.translate(0, 6.02 + s * 0.17, 2.25);
-                ironGeos.push(slat);
-            }
-            // Protective steel cage around the red warning beacon
-            const cageRing = new THREE.TorusGeometry(0.42, 0.04, 6, 10);
-            cageRing.rotateX(Math.PI / 2);
-            cageRing.translate(0, 7.12, 2.0);
-            ironGeos.push(cageRing);
-
-            const ironMat = new THREE.MeshStandardMaterial({ color: 0x22201f, roughness: 0.65, metalness: 0.78 });
-            const ironMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(ironGeos), ironMat);
-            ironMesh.castShadow = true;
-            g.add(ironMesh);
-
-            // 6. Pulsing red warning beacon above the vault portal + subtle red glow light
-            const beaconMat = new THREE.MeshStandardMaterial({
-                color: 0xff2211,
-                emissive: 0xff1100,
-                emissiveIntensity: 3.5,
-                roughness: 0.25,
-                metalness: 0.1
-            });
-            const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 10), beaconMat);
-            beacon.position.set(0, 7.15, 2.0);
-            beacon.name = 'vaultWarningBeacon';
-            g.add(beacon);
-
-            const beaconGlow = new THREE.PointLight(0xff2200, 14, 16, 1.5);
-            beaconGlow.position.set(0, 7.0, 3.0);
-            g.add(beaconGlow);
-
-            // Register animation hook so BOTH PoiPreview and ScreenModelViewer pulse the red warning lamp
-            g.userData.pulsingBeaconMat = beaconMat;
-            g.userData.pulsingBeaconLight = beaconGlow;
-            return g;
-        }
+        case PoiType.MOUNTAIN_VAULT:
+            return buildMountainVaultModel(false);
 
         case PoiType.SCRAPYARD: {
             const g = new THREE.Group();

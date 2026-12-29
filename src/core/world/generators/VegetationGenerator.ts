@@ -64,6 +64,202 @@ const _createGrassTuftGeo = () => {
     return merged ? merged : new THREE.BufferGeometry();
 };
 
+/**
+ * Multi-stalk golden wheat sheaf (7 slender tapered stalks + sculpted grain ears at top).
+ * Replaces flat intersecting ribbon planes ("bandpasta") with authentic 3D wheat tufts.
+ */
+const _createWheatClusterGeo = () => {
+    const parts: THREE.BufferGeometry[] = [];
+    const stalkCount = 7;
+    for (let i = 0; i < stalkCount; i++) {
+        const ang = (i / stalkCount) * Math.PI * 2 + (i % 2) * 0.35;
+        const rad = i === 0 ? 0.0 : 0.14 + (i % 3) * 0.06;
+        const h = 1.05 + (i % 3) * 0.16;
+        const lean = i === 0 ? 0.04 : 0.12 + (i % 2) * 0.06;
+
+        // Slender tapered straw stalk
+        const stalk = new THREE.CylinderGeometry(0.012, 0.024, h, 4, 1);
+        stalk.translate(0, h * 0.5, 0);
+        stalk.rotateZ(lean);
+        stalk.rotateY(ang);
+        stalk.translate(Math.cos(ang) * rad, 0, Math.sin(ang) * rad);
+        parts.push(stalk.index ? stalk.toNonIndexed() : stalk);
+        if (stalk.index) stalk.dispose();
+
+        // Sculpted wheat grain ear (plump tapered seed head leaning gently at tip)
+        const earLen = 0.28 + (i % 2) * 0.06;
+        const ear = new THREE.ConeGeometry(0.052, earLen, 5);
+        ear.scale(1.0, 1.0, 0.72);
+        ear.translate(0, earLen * 0.45, 0);
+        ear.rotateZ(lean + 0.16);
+        ear.rotateY(ang);
+        const tipX = Math.cos(ang) * rad - Math.sin(lean) * h * Math.cos(ang);
+        const tipZ = Math.sin(ang) * rad - Math.sin(lean) * h * Math.sin(ang);
+        ear.translate(tipX, Math.cos(lean) * h, tipZ);
+        parts.push(ear.index ? ear.toNonIndexed() : ear);
+        if (ear.index) ear.dispose();
+    }
+    const merged = BufferGeometryUtils.mergeGeometries(parts, false);
+    for (let i = 0; i < parts.length; i++) parts[i].dispose();
+    return merged || new THREE.BufferGeometry();
+};
+
+/**
+ * Authentic sunflower stem with 3 broad leaves and green calyx backing the flower head.
+ * Crown attaches strictly at y = 2.05 to match patchSunflowerWindMaterial's crown lock.
+ */
+const _createSunflowerStemGeo = () => {
+    const parts: THREE.BufferGeometry[] = [];
+    const stemH = 2.05;
+    const stalk = new THREE.CylinderGeometry(0.045, 0.075, stemH, 6, 4);
+    stalk.translate(0, stemH * 0.5, 0);
+    parts.push(stalk.index ? stalk.toNonIndexed() : stalk);
+    if (stalk.index) stalk.dispose();
+
+    // 3 broad alternate leaves along the stalk
+    const leafSpecs: Array<[number, number, number]> = [
+        [0.65, 0.4, 0.36],
+        [1.15, 2.5, 0.34],
+        [1.58, 4.4, 0.28]
+    ];
+    for (let i = 0; i < leafSpecs.length; i++) {
+        const [ly, lAng, lSize] = leafSpecs[i];
+        const leaf = new THREE.DodecahedronGeometry(lSize, 0);
+        leaf.scale(1.25, 0.16, 0.85);
+        leaf.rotateZ(-0.28);
+        leaf.translate(lSize * 0.85, 0, 0);
+        leaf.rotateY(lAng);
+        leaf.translate(0, ly, 0);
+        parts.push(leaf.index ? leaf.toNonIndexed() : leaf);
+        if (leaf.index) leaf.dispose();
+    }
+
+    // Green calyx cup directly behind the flower face (tilted slightly forward +Z)
+    const calyx = new THREE.ConeGeometry(0.26, 0.22, 8);
+    calyx.rotateX(-Math.PI / 2 + 0.32);
+    calyx.translate(0, 2.06, -0.04);
+    parts.push(calyx.index ? calyx.toNonIndexed() : calyx);
+    if (calyx.index) calyx.dispose();
+
+    const merged = BufferGeometryUtils.mergeGeometries(parts, false);
+    for (let i = 0; i < parts.length; i++) parts[i].dispose();
+    return merged || new THREE.BufferGeometry();
+};
+
+/**
+ * Radiating double-ring of 14 sculpted yellow sunflower petals around the tilted flower face.
+ */
+const _createSunflowerPetalsGeo = () => {
+    const parts: THREE.BufferGeometry[] = [];
+    const tiltMat = new THREE.Matrix4().makeRotationX(0.32);
+    const petalCount = 14;
+    for (let i = 0; i < petalCount; i++) {
+        const ang = (i / petalCount) * Math.PI * 2;
+        const isOuter = i % 2 === 0;
+        const pLen = isOuter ? 0.34 : 0.28;
+        const pW = isOuter ? 0.11 : 0.095;
+        const petal = new THREE.ConeGeometry(pW, pLen, 4);
+        petal.scale(1.0, 1.0, 0.24);
+        // Point radially outward in XY plane
+        petal.translate(0, 0.24 + pLen * 0.44, isOuter ? 0.02 : 0.055);
+        petal.rotateZ(ang);
+        petal.applyMatrix4(tiltMat);
+        petal.translate(0, 2.08, 0.06);
+        parts.push(petal.index ? petal.toNonIndexed() : petal);
+        if (petal.index) petal.dispose();
+    }
+    const merged = BufferGeometryUtils.mergeGeometries(parts, false);
+    for (let i = 0; i < parts.length; i++) parts[i].dispose();
+    return merged || new THREE.BufferGeometry();
+};
+
+/**
+ * Domed dark-brown seed disk sitting snugly inside the sunflower petal ring.
+ */
+const _createSunflowerCenterGeo = () => {
+    const disk = new THREE.CylinderGeometry(0.24, 0.26, 0.12, 10);
+    disk.rotateX(Math.PI / 2 + 0.32);
+    disk.translate(0, 2.08, 0.09);
+    const nonIdx = disk.index ? disk.toNonIndexed() : disk;
+    if (disk.index) disk.dispose();
+    return nonIdx;
+};
+
+let _ploughedSoilMat: THREE.MeshStandardMaterial | null = null;
+const _getPloughedSoilMaterial = (): THREE.MeshStandardMaterial => {
+    if (_ploughedSoilMat) return _ploughedSoilMat;
+    let tex: THREE.CanvasTexture | null = null;
+    if (typeof document !== 'undefined') {
+        const c = document.createElement('canvas');
+        c.width = 256; c.height = 256;
+        const ctx = c.getContext('2d');
+        if (ctx) {
+            ctx.fillStyle = '#3b2c1e';
+            ctx.fillRect(0, 0, 256, 256);
+            // Straight ploughed soil furrows running along Z (vertical on texture)
+            const stripes = 8;
+            const sw = 256 / stripes;
+            for (let i = 0; i < stripes; i++) {
+                const x0 = i * sw;
+                const grad = ctx.createLinearGradient(x0, 0, x0 + sw, 0);
+                grad.addColorStop(0.0, '#241910');
+                grad.addColorStop(0.35, '#4c3826');
+                grad.addColorStop(0.55, '#59422d');
+                grad.addColorStop(1.0, '#241910');
+                ctx.fillStyle = grad;
+                ctx.fillRect(x0, 0, sw, 256);
+            }
+            // Subtle organic soil clods
+            let s = 1337;
+            const rnd = () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; };
+            for (let k = 0; k < 420; k++) {
+                ctx.fillStyle = rnd() > 0.5 ? 'rgba(20,14,8,0.28)' : 'rgba(115,90,65,0.22)';
+                ctx.fillRect(rnd() * 256, rnd() * 256, 2 + rnd() * 4, 2 + rnd() * 5);
+            }
+            tex = new THREE.CanvasTexture(c);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(0.18, 0.18);
+            tex.colorSpace = THREE.SRGBColorSpace;
+        }
+    }
+    _ploughedSoilMat = new THREE.MeshStandardMaterial({
+        map: tex || undefined,
+        bumpMap: tex || undefined,
+        bumpScale: 0.35,
+        color: tex ? 0xffffff : 0x3b2c1e,
+        roughness: 0.96,
+        metalness: 0.02
+    });
+    _ploughedSoilMat.userData.isSharedAsset = true;
+    return _ploughedSoilMat;
+};
+
+const _addPloughedFieldSoil = (ctx: SectorBuildContext, region: Region) => {
+    const shape = new THREE.Shape();
+    if (Array.isArray(region)) {
+        if (region.length < 3) return;
+        shape.moveTo(region[0].x, -region[0].z);
+        for (let i = 1; i < region.length; i++) {
+            shape.lineTo(region[i].x, -region[i].z);
+        }
+        shape.closePath();
+    } else {
+        shape.moveTo(region.x, -region.z);
+        shape.lineTo(region.x + region.w, -region.z);
+        shape.lineTo(region.x + region.w, -(region.z + region.d));
+        shape.lineTo(region.x, -(region.z + region.d));
+        shape.closePath();
+    }
+    const geo = new THREE.ShapeGeometry(shape);
+    geo.rotateX(-Math.PI / 2);
+    const mesh = new THREE.Mesh(geo, _getPloughedSoilMaterial());
+    mesh.position.y = 0.035;
+    mesh.receiveShadow = true;
+    GeneratorUtils.freeze(mesh);
+    ctx.scene.add(mesh);
+};
+
 const SHARED_GEO = {
     box: new THREE.BoxGeometry(1, 1, 1), // Standard centered box for general props
     hedgeBox: new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), // Bottom-anchored pivot for wind-sway hedges
@@ -71,9 +267,10 @@ const SHARED_GEO = {
     plane: new THREE.PlaneGeometry(1, 1),
     grass: _createCrossGeo(),
     grassTuft: _createGrassTuftGeo(),
-    sunflowerStem: new THREE.CylinderGeometry(0.05, 0.05, 3.0, 4).translate(0, 1.5, 0),
-    sunflowerHead: new THREE.SphereGeometry(0.4, 8, 8).scale(1, 1, 0.2).translate(0, 3.0, 0.05),
-    sunflowerCenter: new THREE.CylinderGeometry(0.2, 0.2, 0.1, 8).rotateX(Math.PI / 2).translate(0, 3.0, 0.1),
+    wheatCluster: _createWheatClusterGeo(),
+    sunflowerStem: _createSunflowerStemGeo(),
+    sunflowerHead: _createSunflowerPetalsGeo(),
+    sunflowerCenter: _createSunflowerCenterGeo(),
     lilyPad: new THREE.CylinderGeometry(0.5, 0.5, 0.05, 8).scale(1, 1, 0.8),
     lilyStem: new THREE.CylinderGeometry(0.03, 0.03, 1.5, 4).translate(0, -0.75, 0),
     lilyFlower: new THREE.ConeGeometry(0.15, 0.2, 5),
@@ -605,45 +802,123 @@ const _placeGroundCover = async (
     }
 };
 
-const _placeSunflowers = async (ctx: SectorBuildContext, region: Region, density: number, excludeArea?: THREE.Vector3[]) => {
+const _placeWheatField = async (ctx: SectorBuildContext, region: Region, density: number, excludeArea?: THREE.Vector3[]) => {
     const bounds = _getBounds(region);
-    const count = Math.floor(bounds.w * bounds.d * density);
-    if (count <= 0) return;
+    if (bounds.w <= 0 || bounds.d <= 0) return;
+
+    // Lay ploughed dark soil bed with straight furrows underneath the crop rows
+    _addPloughedFieldSoil(ctx, region);
 
     const chunkBuckets = new Map<number, THREE.Matrix4[]>();
     const rand = () => Math.random();
     const isPolygon = Array.isArray(region);
     let startTime = performance.now();
 
-    for (let i = 0; i < count; i++) {
+    // Plant in neat straight agricultural rows (furrow spacing ~1.45m, cluster spacing along row ~0.95m)
+    const rowSpacing = Math.max(1.15, Math.min(1.8, 1.45 / Math.sqrt(Math.max(0.25, density) / 0.4)));
+    const stalkSpacing = 0.92;
+
+    for (let x = bounds.x + 0.6; x < bounds.x + bounds.w - 0.4; x += rowSpacing) {
         if (performance.now() - startTime > 12) {
             if (ctx.yield) await ctx.yield();
             startTime = performance.now();
         }
+        for (let z = bounds.z + 0.5; z < bounds.z + bounds.d - 0.4; z += stalkSpacing) {
+            const jx = x + (rand() - 0.5) * 0.24;
+            const jz = z + (rand() - 0.5) * 0.28;
+            if (isPolygon && !GeneratorUtils.isPointInPolygon(jx, jz, region as THREE.Vector3[])) continue;
+            if (excludeArea && GeneratorUtils.isPointInPolygon(jx, jz, excludeArea)) continue;
 
-        const x = bounds.x + rand() * bounds.w;
-        const z = bounds.z + rand() * bounds.d;
-        if (isPolygon && !GeneratorUtils.isPointInPolygon(x, z, region as THREE.Vector3[])) continue;
-        if (excludeArea && GeneratorUtils.isPointInPolygon(x, z, excludeArea)) continue;
+            _pos.set(jx, 0.03, jz);
+            _euler.set(0, rand() * PI2, 0);
+            _quat.setFromEuler(_euler);
+            const sXZ = 0.9 + rand() * 0.32;
+            const sY = 0.88 + rand() * 0.28;
+            _scale.set(sXZ, sY, sXZ);
+            _mat.compose(_pos, _quat, _scale);
 
-        _pos.set(x, 0, z);
-        _euler.set(0, rand() * PI2, 0);
-        _quat.setFromEuler(_euler);
-        _scale.setScalar(0.8 + rand() * 0.5);
-        _mat.compose(_pos, _quat, _scale);
+            const ix = ChunkManager.getCoordIndex(jx);
+            const iz = ChunkManager.getCoordIndex(jz);
+            const key = ChunkManager.getSmiKey(ix, iz);
 
-        const ix = ChunkManager.getCoordIndex(x);
-        const iz = ChunkManager.getCoordIndex(z);
-        const key = ChunkManager.getSmiKey(ix, iz);
+            let bucket = chunkBuckets.get(key);
+            if (!bucket) {
+                bucket = [];
+                chunkBuckets.set(key, bucket);
+            }
+            bucket.push(_mat.clone());
 
-        let bucket = chunkBuckets.get(key);
-        if (!bucket) {
-            bucket = [];
-            chunkBuckets.set(key, bucket);
+            ctx.engine?.systems.worldStreamer?.registerVegetation(jx, jz, 1.0, MaterialType.PLANT);
         }
-        bucket.push(_mat.clone());
+    }
 
-        ctx.engine?.systems.worldStreamer?.registerVegetation(x, z, 1.5, MaterialType.PLANT);
+    for (const [key, matrices] of chunkBuckets) {
+        const ix = key >> 8;
+        const iz = key & 0xFF;
+
+        const mesh = new THREE.InstancedMesh(SHARED_GEO.wheatCluster, MATERIALS.wheat, matrices.length);
+        mesh.frustumCulled = true;
+        mesh.receiveShadow = true;
+
+        for (let i = 0; i < matrices.length; i++) {
+            mesh.setMatrixAt(i, matrices[i]);
+        }
+
+        mesh.userData.windAffected = true;
+        mesh.instanceMatrix.needsUpdate = true;
+        GeneratorUtils.freeze(mesh);
+        ChunkManager.registerMesh(ix, iz, mesh);
+    }
+};
+
+const _placeSunflowers = async (ctx: SectorBuildContext, region: Region, density: number, excludeArea?: THREE.Vector3[]) => {
+    const bounds = _getBounds(region);
+    if (bounds.w <= 0 || bounds.d <= 0) return;
+
+    // Lay ploughed dark soil bed underneath the sunflower rows
+    _addPloughedFieldSoil(ctx, region);
+
+    const chunkBuckets = new Map<number, THREE.Matrix4[]>();
+    const rand = () => Math.random();
+    const isPolygon = Array.isArray(region);
+    let startTime = performance.now();
+
+    // Straight agricultural rows (row spacing ~1.85m, plant spacing ~1.45m); all flowers face roughly South-East toward the sun
+    const rowSpacing = Math.max(1.5, Math.min(2.3, 1.85 / Math.sqrt(Math.max(0.25, density) / 0.4)));
+    const plantSpacing = 1.45;
+    const sunYaw = 0.45;
+
+    for (let x = bounds.x + 0.8; x < bounds.x + bounds.w - 0.6; x += rowSpacing) {
+        if (performance.now() - startTime > 12) {
+            if (ctx.yield) await ctx.yield();
+            startTime = performance.now();
+        }
+        for (let z = bounds.z + 0.8; z < bounds.z + bounds.d - 0.6; z += plantSpacing) {
+            const jx = x + (rand() - 0.5) * 0.26;
+            const jz = z + (rand() - 0.5) * 0.26;
+            if (isPolygon && !GeneratorUtils.isPointInPolygon(jx, jz, region as THREE.Vector3[])) continue;
+            if (excludeArea && GeneratorUtils.isPointInPolygon(jx, jz, excludeArea)) continue;
+
+            _pos.set(jx, 0.03, jz);
+            _euler.set(0, sunYaw + (rand() - 0.5) * 0.45, 0);
+            _quat.setFromEuler(_euler);
+            const s = 0.86 + rand() * 0.26;
+            _scale.setScalar(s);
+            _mat.compose(_pos, _quat, _scale);
+
+            const ix = ChunkManager.getCoordIndex(jx);
+            const iz = ChunkManager.getCoordIndex(jz);
+            const key = ChunkManager.getSmiKey(ix, iz);
+
+            let bucket = chunkBuckets.get(key);
+            if (!bucket) {
+                bucket = [];
+                chunkBuckets.set(key, bucket);
+            }
+            bucket.push(_mat.clone());
+
+            ctx.engine?.systems.worldStreamer?.registerVegetation(jx, jz, 1.35, MaterialType.PLANT);
+        }
     }
 
     for (const [key, matrices] of chunkBuckets) {
@@ -1120,7 +1395,7 @@ export const VegetationGenerator = {
         }
 
         switch (firstType) {
-            case VEGETATION_TYPE.WHEAT: await _placeGroundCover(ctx, region, density, SHARED_GEO.grass, MATERIALS.wheat, true, excludeArea); break;
+            case VEGETATION_TYPE.WHEAT: await _placeWheatField(ctx, region, density, excludeArea); break;
             case VEGETATION_TYPE.GRASS: await _placeGroundCover(ctx, region, density, SHARED_GEO.grassTuft, MATERIALS.grassTuft, false, excludeArea); break;
             case VEGETATION_TYPE.FLOWER: await _placeGroundCover(ctx, region, density, SHARED_GEO.grass, MATERIALS.flower, false, excludeArea); break;
             case VEGETATION_TYPE.SUNFLOWER: await _placeSunflowers(ctx, region, density, excludeArea); break;

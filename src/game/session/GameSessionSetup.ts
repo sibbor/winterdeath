@@ -300,6 +300,8 @@ export class GameSessionSetup {
             // If we are building LIVE (not warmup), activate systems immediately.
             if (!props.isWarmup) {
                 await this.activateSector(sectorBuildContext, currentSector);
+                // Pre-compile scene shaders & prime POI FBO while loading screen is still up
+                engine.precompileSceneForCutscenes();
             }
 
             // Handshake: Tell App.tsx to release the loading screen

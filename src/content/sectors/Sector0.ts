@@ -52,7 +52,7 @@ const LOCATIONS = {
         TRAIN_YARD: { x: 150, z: 400 },
     },
     COLLECTIBLES: {
-        C1: { x: 190, z: 90 },
+        C1: { x: 174, z: 94 },
         C2: { x: 142, z: 298 }
     },
     TRIGGERS: {
@@ -797,21 +797,22 @@ export const Sector0: SectorDef = {
 
         await PathGenerator.createDecalPath(ctx, [
             new THREE.Vector3(9, 0, 4),
-            new THREE.Vector3(14, 0, 10),
-            new THREE.Vector3(22, 0, 26),
-            new THREE.Vector3(27, 0, 31)
+            new THREE.Vector3(14, 0, 14),
+            new THREE.Vector3(18, 0, 28),
+            new THREE.Vector3(20, 0, 37),
+            new THREE.Vector3(28, 0, 43),
+            new THREE.Vector3(38, 0, 48)
         ], { spacing: 0.6, size: 0.4, material: MATERIALS.footprintDecal, variance: 0.2 });
         await yieldIfBudgetExceeded();
 
         await PathGenerator.createDecalPath(ctx, [
-            new THREE.Vector3(181, 0, 81),
-            new THREE.Vector3(189, 0, 89),
-            new THREE.Vector3(192, 0, 99),
-            new THREE.Vector3(192, 0, 112),
-            new THREE.Vector3(186, 0, 117),
-            new THREE.Vector3(180, 0, 121),
-            new THREE.Vector3(181, 0, 128),
-            new THREE.Vector3(201, 0, 148)
+            new THREE.Vector3(168, 0, 86),
+            new THREE.Vector3(174, 0, 94),
+            new THREE.Vector3(176, 0, 104),
+            new THREE.Vector3(175, 0, 114),
+            new THREE.Vector3(172, 0, 122),
+            new THREE.Vector3(180, 0, 134),
+            new THREE.Vector3(194, 0, 148)
         ], { spacing: 0.6, size: 0.4, material: MATERIALS.footprintDecal, variance: 0.2 });
         await yieldIfBudgetExceeded();
 
@@ -843,8 +844,7 @@ export const Sector0: SectorDef = {
 
         // Garden perimeter hedges:
         // - North hedge shifted north (-3.5) leaving walkable gravel passage behind garage
-        // - East hedge wraps around greenhouse (30, 1) and woodshed (30, 29)
-        // - Clean opening centered at (19, 37) where stepping stones meet the forest path
+        // - East hedge stops before the apple tree (30, 26) & woodshed (30, 36); no hedge east of the forest path
         await SectorBuilder.createHedgePath(ctx, [
             new THREE.Vector3(-19, 0, 8),
             new THREE.Vector3(-29, 0, 8),
@@ -856,8 +856,7 @@ export const Sector0: SectorDef = {
         await SectorBuilder.createHedgePath(ctx, [
             new THREE.Vector3(-6, 0, -3.5),
             new THREE.Vector3(37, 0, -3.5),
-            new THREE.Vector3(37, 0, 37),
-            new THREE.Vector3(22.5, 0, 37)
+            new THREE.Vector3(37, 0, 22)
         ]);
         await yieldIfBudgetExceeded();
 
@@ -954,10 +953,50 @@ export const Sector0: SectorDef = {
         const carColors = [0x3355ff, 0xcccccc, 0xcc2222];
         const carType = [VehicleID.SEDAN, VehicleID.STATION_WAGON, VehicleID.SEDAN] as const;
         for (let i = 0; i < 3; i++) {
-            const rotation = Math.random() * Math.PI;
-            const carPos = { x: LOCATIONS.POIS.SMU.x + 35, z: LOCATIONS.POIS.SMU.z + (i * 12) - 10 };
+            const rotation = (i === 0 ? 0.45 : i === 1 ? -0.35 : 1.15);
+            const carPos = { x: LOCATIONS.POIS.SMU.x + 22, z: LOCATIONS.POIS.SMU.z + (i * 12) - 12 };
             const car = await SectorBuilder.spawnVehicle(ctx, carPos.x, carPos.z, rotation, carType[i], carColors[i]);
             await SectorBuilder.setOnFire(ctx, car, { smoke: true, intensity: 80, distance: 25, onRoof: true });
+            await yieldIfBudgetExceeded();
+        }
+
+        // 5 parked cars lined up along the SMU stone wall with alternating front/trunk orientation & spacing
+        const smuParkedCars: Array<{ x: number; z: number; rot: number; type: VehicleID; color: number }> = [
+            { x: 197.5, z: 84,  rot:  Math.PI * 0.5 + 0.04, type: VehicleID.SEDAN,         color: 0x2c3e50 },
+            { x: 197.5, z: 96,  rot: -Math.PI * 0.5 - 0.05, type: VehicleID.STATION_WAGON, color: 0x8b2e2e },
+            { x: 197.5, z: 108, rot:  Math.PI * 0.5 - 0.03, type: VehicleID.SEDAN,         color: 0xc2c8cc },
+            { x: 197.5, z: 120, rot: -Math.PI * 0.5 + 0.06, type: VehicleID.STATION_WAGON, color: 0x354d38 },
+            { x: 197.5, z: 132, rot:  Math.PI * 0.5 + 0.02, type: VehicleID.SEDAN,         color: 0x475569 }
+        ];
+        for (let i = 0; i < smuParkedCars.length; i++) {
+            const p = smuParkedCars[i];
+            await SectorBuilder.spawnVehicle(ctx, p.x, p.z, p.rot, p.type, p.color, false);
+            await yieldIfBudgetExceeded();
+        }
+
+        // Burning street wrecks along main roads, behind Gym, at ICA and at Pizzeria
+        const burningStreetCars: Array<{ x: number; z: number; rot: number; type: VehicleID; color: number }> = [
+            // Main road from SMU toward town center
+            { x: 198, z: 158, rot: 0.72,  type: VehicleID.STATION_WAGON, color: 0x3b444f },
+            { x: 155, z: 178, rot: -1.15, type: VehicleID.SEDAN,         color: 0x7c2d2d },
+            { x: 110, z: 196, rot: 1.95,  type: VehicleID.SEDAN,         color: 0x9ca3af },
+            // Town center main street
+            { x: 132, z: 268, rot: 0.35,  type: VehicleID.STATION_WAGON, color: 0x2f3b4c },
+            { x: 186, z: 273, rot: -0.58, type: VehicleID.SEDAN,         color: 0x5c4738 },
+            // Behind Gym
+            { x: 94,  z: 316, rot: 2.35,  type: VehicleID.STATION_WAGON, color: 0x374151 },
+            // At ICA Hjärtat
+            { x: 156, z: 290, rot: 0.85,  type: VehicleID.SEDAN,         color: 0x991b1b },
+            { x: 184, z: 286, rot: -1.42, type: VehicleID.STATION_WAGON, color: 0x4b5563 },
+            // At Gånghester Pizzeria
+            { x: 212, z: 260, rot: 1.25,  type: VehicleID.SEDAN,         color: 0x2b4560 }
+        ];
+        for (let i = 0; i < burningStreetCars.length; i++) {
+            const bc = burningStreetCars[i];
+            const bCar = await SectorBuilder.spawnVehicle(ctx, bc.x, bc.z, bc.rot, bc.type, bc.color, false);
+            if (bCar) {
+                await SectorBuilder.setOnFire(ctx, bCar, { smoke: true, intensity: 70, distance: 24, onRoof: true });
+            }
             await yieldIfBudgetExceeded();
         }
 
@@ -1302,6 +1341,27 @@ export const Sector0: SectorDef = {
         await yieldIfBudgetExceeded();
 
         SectorBuilder.spawnDeadBody(ctx, 37, 44, EnemyType.WALKER, 0, true);
+
+        // Dead civilian bodies with blood pools: 2 at SMU + scattered around town center
+        const civilianCorpses: Array<[number, number, number]> = [
+            // SMU
+            [164, 104, 0.6],
+            [170, 118, 2.3],
+            // Town center (Church, Café, Pizzeria, Gym, ICA, main street)
+            [154, 246, 1.1],
+            [122, 256, 3.8],
+            [191, 258, 0.4],
+            [144, 274, 2.9],
+            [164, 282, 4.7],
+            [116, 286, 1.8],
+            [178, 294, 5.2],
+            [102, 312, 0.9]
+        ];
+        for (let i = 0; i < civilianCorpses.length; i++) {
+            const [cx, cz, crot] = civilianCorpses[i];
+            SectorBuilder.spawnDeadBody(ctx, cx, cz, 'HUMAN', crot, true);
+        }
+
         SectorBuilder.spawnChest(ctx, 45, 45, ChestType.STANDARD);
         SectorBuilder.spawnChest(ctx, 110, 80, ChestType.STANDARD);
         SectorBuilder.spawnChest(ctx, LOCATIONS.POIS.CAFE.x, LOCATIONS.POIS.CAFE.z + 5, ChestType.STANDARD);
@@ -1361,6 +1421,26 @@ export const Sector0: SectorDef = {
                 const offZ = (Math.random() - 0.5) * 30;
                 _spawnScratch.set(_forestHomeSMU.x + offX, 0, _forestHomeSMU.z + offZ);
                 if (events.spawnZombie) events.spawnZombie(type, _spawnScratch);
+            }
+        }
+
+        // SMU zombies: 1 Tank + 4 Runners + 3 Walkers guarding the courtyard
+        _v1.set(LOCATIONS.POIS.SMU.x, 0, LOCATIONS.POIS.SMU.z);
+        if (!sectorState.spawns.smu && playerPos.distanceToSquared(_v1) < 5625) {
+            sectorState.spawns.smu = true;
+            if (events.spawnZombie) {
+                _spawnScratch.set(LOCATIONS.POIS.SMU.x + 16, 0, LOCATIONS.POIS.SMU.z - 2);
+                events.spawnZombie(EnemyType.TANK, _spawnScratch);
+                for (let i = 0; i < 4; i++) {
+                    const ang = (i / 4) * Math.PI * 2 + 0.4;
+                    _spawnScratch.set(LOCATIONS.POIS.SMU.x + 14 + Math.cos(ang) * 14, 0, LOCATIONS.POIS.SMU.z + Math.sin(ang) * 16);
+                    events.spawnZombie(EnemyType.RUNNER, _spawnScratch);
+                }
+                for (let i = 0; i < 3; i++) {
+                    const ang = (i / 3) * Math.PI * 2;
+                    _spawnScratch.set(LOCATIONS.POIS.SMU.x + 10 + Math.cos(ang) * 18, 0, LOCATIONS.POIS.SMU.z + Math.sin(ang) * 18);
+                    events.spawnZombie(EnemyType.WALKER, _spawnScratch);
+                }
             }
         }
 

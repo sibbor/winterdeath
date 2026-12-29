@@ -65,7 +65,7 @@ export const BOSSES: Record<number, { id: number; name: string; story: string; d
         story: 'enemies.bosses.1.story',
         deathStory: 'enemies.bosses.1.deathStory',
         hp: 800,
-        speed: 20.0,
+        speed: 22.5,
         bodyMass: 6.75,
         bodyWeight: 250,
         color: ENEMY_COLORS.BOSS_1,
@@ -75,17 +75,18 @@ export const BOSSES: Record<number, { id: number; name: string; story: string; d
             {
                 type: EnemyAttackType.HIT,
                 damage: 30,
-                chargeTime: 280,
+                range: 5.5,
+                chargeTime: 220,
                 activeTime: 340,
                 cooldown: 500
             },
             {
                 type: EnemyAttackType.SCREECH,
-                damage: 10,
-                radius: 10,
-                chargeTime: 500,
-                activeTime: 3000,
-                cooldown: 15000,
+                damage: 15,
+                radius: 13,
+                chargeTime: 450,
+                activeTime: 2600,
+                cooldown: 14000,
                 effect: StatusEffectID.DISORIENTED,
             },
         ]

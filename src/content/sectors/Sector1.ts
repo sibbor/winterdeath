@@ -104,7 +104,7 @@ const LOCATIONS = {
     SPAWN: {
         PLAYER: { x: 0, z: 200, rot: Math.PI },
         FAMILY: { x: 25, z: -193, y: 0 },
-        BOSS: { x: 74, z: -210 }
+        BOSS: { x: 70, z: -204 }
     },
     CINEMATIC: {
         OFFSET: { x: -8, y: 5, z: -25 },
@@ -116,7 +116,7 @@ const LOCATIONS = {
         TUNNEL: { x: 165, z: -54 },
         CAMPFIRE: { x: 0, z: 12 },
         TRAIN_TUNNEL: { x: 165, z: -55 },
-        BOSS_ROOM: { x: 61, z: -193 }
+        BOSS_ROOM: { x: 41, z: -193 }
     },
     COLLECTIBLES: {
         C1: { x: 133, z: -75 },
@@ -301,9 +301,12 @@ const jordanRescueEvent: SectorEvent = {
                 }
             }
             else if (jcState === 3) {
-                const openDist = Math.max(0, Math.min(10, elapsed * 0.005));
-                if (doorL) { doorL.position.x = -5 - openDist; doorL.matrixAutoUpdate = true; }
-                if (doorR) { doorR.position.x = 5 + openDist; doorR.matrixAutoUpdate = true; }
+                const openProgress = Math.max(0, Math.min(1, elapsed / 2000));
+                const closedL = doorL?.userData?.closedX ?? -5;
+                const closedR = doorR?.userData?.closedX ?? 5;
+                const slideDist = doorL?.userData?.openSlide ?? 10;
+                if (doorL) { doorL.position.x = closedL - slideDist * openProgress; doorL.matrixAutoUpdate = true; }
+                if (doorR) { doorR.position.x = closedR + slideDist * openProgress; doorR.matrixAutoUpdate = true; }
 
                 if (sectorState.doorObstacleL) sectorState.doorObstacleL.isMutated = true;
                 if (sectorState.doorObstacleR) sectorState.doorObstacleR.isMutated = true;
@@ -382,8 +385,11 @@ const jordanRescueEvent: SectorEvent = {
             }
             else if (jcState === 6) {
                 const closeProgress = Math.max(0, Math.min(1, elapsed / 800));
-                if (doorL) { doorL.position.x = -15 + (closeProgress * 10); doorL.matrixAutoUpdate = true; }
-                if (doorR) { doorR.position.x = 15 - (closeProgress * 10); doorR.matrixAutoUpdate = true; }
+                const closedL = doorL?.userData?.closedX ?? -5;
+                const closedR = doorR?.userData?.closedX ?? 5;
+                const slideDist = doorL?.userData?.openSlide ?? 10;
+                if (doorL) { doorL.position.x = (closedL - slideDist) + (closeProgress * slideDist); doorL.matrixAutoUpdate = true; }
+                if (doorR) { doorR.position.x = (closedR + slideDist) - (closeProgress * slideDist); doorR.matrixAutoUpdate = true; }
 
                 if (elapsed >= 800 && !eventState[KEYS.doorCloseSoundPlayed]) {
                     audioEngine.playSound(SoundID.DOOR_SHUT, 0.6);
@@ -516,8 +522,8 @@ const jordanRescueEvent: SectorEvent = {
             // Keep doors closed!
             const doorL = state.sectorState.doorL;
             const doorR = state.sectorState.doorR;
-            if (doorL) doorL.position.x = -5;
-            if (doorR) doorR.position.x = 5;
+            if (doorL) doorL.position.x = doorL.userData?.closedX ?? -5;
+            if (doorR) doorR.position.x = doorR.userData?.closedX ?? 5;
 
             // Disable doors interactable
             const doorFrame = state.sectorState.doorFrame;
@@ -556,8 +562,8 @@ const jordanRescueEvent: SectorEvent = {
 
         const doorL = state.sectorState.doorL;
         const doorR = state.sectorState.doorR;
-        if (doorL) doorL.position.x = -5;
-        if (doorR) doorR.position.x = 5;
+        if (doorL) doorL.position.x = doorL.userData?.closedX ?? -5;
+        if (doorR) doorR.position.x = doorR.userData?.closedX ?? 5;
 
         // Reset doors interactable
         const doorFrame = state.sectorState.doorFrame;
@@ -625,7 +631,7 @@ export const Sector1: SectorDef = {
             }
         };
 
-        await SectorBuilder.spawnChest(ctx, LOCATIONS.SPAWN.BOSS.x, LOCATIONS.SPAWN.BOSS.z, ChestType.BIG, 0, undefined, 0.06);
+        await SectorBuilder.spawnChest(ctx, 76, -212, ChestType.BIG, 0, undefined, 0.06);
         await yieldIfBudgetExceeded();
 
         // --- RAILWAY ---
@@ -865,7 +871,7 @@ export const Sector1: SectorDef = {
                 { id: PoiID.S1_CAMPFIRE, position: LOCATIONS.POIS.CAMPFIRE, radius: 10, type: TriggerType.POI, content: "pois.1.0.reaction", statusFlags: TriggerStatus.ACTIVE, actions: [{ type: TriggerActionType.GIVE_REWARD, payload: { xp: 500 } }] },
                 { id: PoiID.S1_TRAIN_TUNNEL, position: LOCATIONS.POIS.TRAIN_TUNNEL, radius: 15, type: TriggerType.POI, content: "pois.1.1.reaction", statusFlags: TriggerStatus.ACTIVE, actions: [{ type: TriggerActionType.GIVE_REWARD, payload: { xp: 500 } }] },
                 { id: PoiID.S1_CAVE_ENTRANCE, position: LOCATIONS.POIS.CAVE_ENTRANCE, radius: 12, type: TriggerType.POI, content: "pois.1.2.reaction", statusFlags: TriggerStatus.ACTIVE, actions: [{ type: TriggerActionType.GIVE_REWARD, payload: { xp: 500 } }] },
-                { id: PoiID.S1_MOUNTAIN_VAULT, position: LOCATIONS.POIS.BOSS_ROOM, radius: 30, type: TriggerType.POI, content: "pois.1.3.reaction", statusFlags: TriggerStatus.ACTIVE, actions: [{ type: TriggerActionType.GIVE_REWARD, payload: { xp: 500 } }] }
+                { id: PoiID.S1_MOUNTAIN_VAULT, position: LOCATIONS.POIS.BOSS_ROOM, radius: 28, type: TriggerType.POI, content: "pois.1.3.reaction", statusFlags: TriggerStatus.ACTIVE, actions: [{ type: TriggerActionType.GIVE_REWARD, payload: { xp: 500 } }] }
             ]);
         }
 
@@ -940,6 +946,16 @@ export const Sector1: SectorDef = {
                         sectorState.envOverride = null;
                     }
                 }
+            }
+        }
+
+        // Pulse the Mountain Vault red warning beacon smoothly (Zero-GC)
+        const vaultFrame = sectorState.doorFrame;
+        if (vaultFrame && vaultFrame.userData?.pulsingBeaconMat) {
+            const pulse = 0.5 + 0.5 * Math.sin(renderTime * 0.0055);
+            vaultFrame.userData.pulsingBeaconMat.emissiveIntensity = 1.4 + pulse * 3.8;
+            if (vaultFrame.userData.pulsingBeaconLight) {
+                vaultFrame.userData.pulsingBeaconLight.intensity = 6 + pulse * 16;
             }
         }
 

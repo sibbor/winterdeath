@@ -1200,10 +1200,10 @@ export const ResidentialGenerator = {
         aluGeos.push(ghRidge);
 
         // =====================================================================
-        // 6. BLACK WOODEN WOODSHED (Black square: SE beside stepping stones) + STONE BORDER + STEPPING STONES
+        // 6. BLACK WOODEN WOODSHED [world (30, 36) -> local (32, 22)] + STONE BORDER + STEPPING STONES + UPLIT APPLE TREE
         // =====================================================================
-        const wsX = 21.5; // Right beside the east side of the diagonal stepping stones (matches black square!)
-        const wsZ = 16.5;
+        const wsX = 32.0; // World x = 30
+        const wsZ = 22.0; // World z = 36
         const wsW = 4.2;
         const wsD = 2.8;
         const wsH = 2.45;
@@ -1216,17 +1216,94 @@ export const ResidentialGenerator = {
         wsRoof.translate(wsX, wsH + 0.12, wsZ);
         metalGeos.push(wsRoof);
 
-        // Low rustic fieldstone border wall curving beside woodshed & forest opening
-        for (let i = 0; i < 14; i++) {
-            const frac = i / 13;
-            const sx = wsX - 4.5 + frac * 9.5;
-            const sz = wsZ + 2.4 - frac * 1.6 + Math.sin(frac * 2.2) * 0.7;
-            const st = new THREE.DodecahedronGeometry(0.42 + (i % 3) * 0.08, 0);
-            st.scale(1.15, 0.58, 0.95);
-            st.rotateY(i * 0.9);
-            st.translate(sx, 0.24, sz);
+        // Rustic fieldstone border wall running along the forest path from world (22, 36) to (30, 42) [local (24, 22) -> (32, 28)]
+        for (let i = 0; i < 16; i++) {
+            const frac = i / 15;
+            const sx = THREE.MathUtils.lerp(24.0, 32.0, frac);
+            const sz = THREE.MathUtils.lerp(22.0, 28.0, frac) + Math.sin(frac * 3.1) * 0.25;
+            const st = new THREE.DodecahedronGeometry(0.46 + (i % 3) * 0.08, 0);
+            st.scale(1.18, 0.62, 0.96);
+            st.rotateY(i * 0.85);
+            st.translate(sx, 0.26, sz);
             stoneGeos.push(st);
         }
+
+        // Large uplit apple tree at world (30, 26) -> local (32, 12)
+        const apX = 32.0;
+        const apZ = 12.0;
+        const appleTrunkMat = new THREE.MeshStandardMaterial({ color: 0x4b382a, roughness: 0.94 });
+        const appleLeafMat = new THREE.MeshStandardMaterial({
+            color: 0x3b5c34,
+            emissive: 0x6b4d1a,
+            emissiveIntensity: 0.28,
+            roughness: 0.85,
+            flatShading: true
+        });
+        const appleFruitMat = new THREE.MeshStandardMaterial({ color: 0xc22b23, roughness: 0.55 });
+
+        const apTrunkGeos: THREE.BufferGeometry[] = [];
+        const apMainTrunk = new THREE.CylinderGeometry(0.28, 0.44, 2.7, 7);
+        apMainTrunk.translate(apX, 1.35, apZ);
+        apTrunkGeos.push(apMainTrunk);
+        const apBranchSpecs: Array<[number, number, number, number, number]> = [
+            [0.65, 2.75, 0.35, 0.55, -0.55],
+            [-0.72, 2.85, 0.25, -0.6, 0.48],
+            [0.2, 2.9, -0.7, 0.5, 0.55],
+            [-0.3, 2.7, -0.55, -0.45, -0.5]
+        ];
+        for (let b = 0; b < apBranchSpecs.length; b++) {
+            const [bx, by, bz, rx, rz] = apBranchSpecs[b];
+            const br = new THREE.CylinderGeometry(0.11, 0.2, 2.2, 6);
+            br.rotateX(rx);
+            br.rotateZ(rz);
+            br.translate(apX + bx, by, apZ + bz);
+            apTrunkGeos.push(br);
+        }
+        const apTrunkMesh = new THREE.Mesh(mergeNormalized(apTrunkGeos), appleTrunkMat);
+        apTrunkMesh.castShadow = true;
+        apTrunkMesh.receiveShadow = true;
+        group.add(apTrunkMesh);
+
+        const apCanopyGeos: THREE.BufferGeometry[] = [];
+        const apCanopyBlobs: Array<[number, number, number, number]> = [
+            [0, 4.5, 0, 2.25],
+            [1.65, 3.85, 0.9, 1.65],
+            [-1.7, 3.95, 0.65, 1.7],
+            [0.8, 3.9, -1.65, 1.6],
+            [-1.1, 3.8, -1.35, 1.55],
+            [0.3, 5.15, -0.25, 1.5]
+        ];
+        for (let c = 0; c < apCanopyBlobs.length; c++) {
+            const [cx, cy, cz, r] = apCanopyBlobs[c];
+            const blob = new THREE.IcosahedronGeometry(r, 1);
+            blob.scale(1.12, 0.82, 1.08);
+            blob.translate(apX + cx, cy, apZ + cz);
+            apCanopyGeos.push(blob);
+        }
+        const apCanopyMesh = new THREE.Mesh(mergeNormalized(apCanopyGeos), appleLeafMat);
+        apCanopyMesh.castShadow = true;
+        apCanopyMesh.receiveShadow = true;
+        group.add(apCanopyMesh);
+
+        const appleGeos: THREE.BufferGeometry[] = [];
+        for (let a = 0; a < 14; a++) {
+            const ang = (a / 14) * Math.PI * 2;
+            const rad = 1.6 + (a % 3) * 0.55;
+            const ay = 3.25 + (a % 4) * 0.42;
+            const ap = new THREE.DodecahedronGeometry(0.14, 0);
+            ap.translate(apX + Math.cos(ang) * rad, ay, apZ + Math.sin(ang) * rad);
+            appleGeos.push(ap);
+        }
+        const appleMesh = new THREE.Mesh(mergeNormalized(appleGeos), appleFruitMat);
+        group.add(appleMesh);
+
+        // Warm ground uplight spotlighting the apple tree from below
+        const apBulb = new THREE.SphereGeometry(0.14, 6, 6);
+        apBulb.translate(apX - 0.85, 0.16, apZ + 0.75);
+        glowGeos.push(apBulb);
+        const apLight = new THREE.PointLight(0xffd27d, 22, 16, 1.45);
+        apLight.position.set(apX - 0.6, 1.6, apZ + 0.5);
+        group.add(apLight);
 
         // Blue line: stepping stones starting right at the southernmost altan stairs [local (5.0, 11.8)]
         // running straight diagonally SE to the hedge opening at world (19, 37) [local (21, 23)]!
@@ -1409,8 +1486,10 @@ export const ResidentialGenerator = {
                 { type: 'box', size: new THREE.Vector3(eaWideW, 2.5, eaWideD), offset: new THREE.Vector3(eaWideX, 0, eaWideZ) },
                 // Raised greenhouse terrace
                 { type: 'box', size: new THREE.Vector3(terrW, 3, terrD), offset: new THREE.Vector3(ghX, 0, ghZ) },
-                // Black woodshed
-                { type: 'box', size: new THREE.Vector3(wsW, 3, wsD), offset: new THREE.Vector3(wsX, 0, wsZ) }
+                // Black woodshed [world (30, 36)]
+                { type: 'box', size: new THREE.Vector3(wsW, 3, wsD), offset: new THREE.Vector3(wsX, 0, wsZ) },
+                // Large apple tree trunk [world (30, 26)]
+                { type: 'box', size: new THREE.Vector3(1.1, 4, 1.1), offset: new THREE.Vector3(apX, 0, apZ) }
             ]
         };
 

@@ -12,9 +12,9 @@ import { Obstacle, ColliderType } from '../core/world/CollisionResolution';
  */
 
 const GRID_SIZE = 200;
-const CELL_SIZE = 2.0;
+const CELL_SIZE = 2.5;
 const INV_CELL_SIZE = 1.0 / CELL_SIZE;
-const WORLD_HALF = (GRID_SIZE * CELL_SIZE) * 0.5; // 200m
+const WORLD_HALF = (GRID_SIZE * CELL_SIZE) * 0.5; // 250m (covers Sector 1 boss arena down to z = -218)
 const TOTAL_CELLS = GRID_SIZE * GRID_SIZE;
 const MAX_BFS_STEPS = 48; // 48 * 2m = 96m radius around player (cuts BFS cost ~75%)
 

@@ -962,7 +962,9 @@ export const EnemyAI = {
                     const att = enemy.attacks[enemy.currentAttackIndex!];
 
                     if (!isTier4 && !isKnockedBackH) {
-                        moveEntity(enemy, playerPos, delta, enemy.speed * 0.25, streamer, ground, session, _v4, simTime, renderTime, true, isTier1, isTier2, frameOffset);
+                        const isBossMeleeCharge = (enemy.statusFlags & EnemyFlags.BOSS) !== 0 && att && att.type === EnemyAttackType.HIT;
+                        const chargeMoveScale = isBossMeleeCharge ? 0.65 : 0.25;
+                        moveEntity(enemy, playerPos, delta, enemy.speed * chargeMoveScale, streamer, ground, session, _v4, simTime, renderTime, true, isTier1, isTier2, frameOffset);
 
                         const dx = enemy.mesh.position.x - playerPos.x;
                         const dz = enemy.mesh.position.z - playerPos.z;

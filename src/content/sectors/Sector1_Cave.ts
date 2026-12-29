@@ -5,6 +5,7 @@ import { MATERIALS, ModelFactory } from '../../utils/assets';
 import { SectorBuilder } from '../../core/world/SectorBuilder';
 import { ColliderType } from '@/src/core/world/CollisionResolution';
 import { MaterialType } from '../environment';
+import { buildMountainVaultModel } from '../../components/ui/core/PoiPreview';
 
 export const generateCaveSystem = async (ctx: SectorBuildContext, innerCave: THREE.Group) => {
     const { scene } = ctx;
@@ -611,30 +612,17 @@ export const generateCaveSystem = async (ctx: SectorBuildContext, innerCave: THR
     finalizeProps(propLedGreen, new THREE.MeshBasicMaterial({ color: 0x33ff88 }), false);
     finalizeProps(propLedAmber, new THREE.MeshBasicMaterial({ color: 0xffaa22 }), false);
 
-    // --- PART 3: THE SHELTER PORT ---
-    // 1. Frame - Hollow construction to allow seeing through
-    const frameGroup = new THREE.Group();
+    // --- PART 3: THE SHELTER PORT (1:1 SSoT Mountain Vault POI 3D Model with animated steel blast doors!) ---
+    const frameGroup = buildMountainVaultModel(true);
     frameGroup.name = 's1_shelter_port_frame';
-    frameGroup.position.set(41, 8.5, -193); // Centered on the boss room West wall
-    frameGroup.rotation.y = Math.PI / 2; // Rotate 90 deg to face East/West
+    frameGroup.position.set(39.5, 0.06, -193); // Seated on boss room West wall facing East (+X)
+    frameGroup.rotation.y = Math.PI / 2;
+    frameGroup.scale.set(2.35, 2.1, 1.75); // Fits the 24m bunker opening cleanly
 
-    const frameMat = MATERIALS.concrete;
-    // Top cap
-    const topFrame = new THREE.Mesh(new THREE.BoxGeometry(22, 1, 4), frameMat);
-    topFrame.position.y = 7.5;
-    frameGroup.add(topFrame);
-    // Left post
-    const leftPost = new THREE.Mesh(new THREE.BoxGeometry(2, 16, 4), frameMat);
-    leftPost.position.x = -10;
-    frameGroup.add(leftPost);
-    // Right post
-    const rightPost = new THREE.Mesh(new THREE.BoxGeometry(2, 16, 4), frameMat);
-    rightPost.position.x = 10;
-    frameGroup.add(rightPost);
     const frameObstacle = {
         mesh: frameGroup,
-        position: frameGroup.position,
-        quaternion: frameGroup.quaternion,
+        position: new THREE.Vector3(41, 7.5, -193),
+        quaternion: frameGroup.quaternion.clone(),
         collider: { type: ColliderType.BOX, size: new THREE.Vector3(22, 17, 4) }
     };
     SectorBuilder.addObstacle(ctx, frameObstacle);
@@ -642,40 +630,37 @@ export const generateCaveSystem = async (ctx: SectorBuildContext, innerCave: THR
 
     scene.add(frameGroup);
 
-    const doorL = new THREE.Mesh(new THREE.BoxGeometry(10, 17, 1), MATERIALS.metalPanel);
-    doorL.name = 's1_shelter_port_left';
-    doorL.position.set(-5, -1, 0); // Relative to frame, positioned to close gap
-    frameGroup.add(doorL);
-
-    const doorR = new THREE.Mesh(new THREE.BoxGeometry(10, 17, 1), MATERIALS.metalPanel);
-    doorR.name = 's1_shelter_port_right';
-    doorR.position.set(5, -1, 0); // Relative to frame, positioned to close gap
-    frameGroup.add(doorR);
+    const doorL = frameGroup.getObjectByName('s1_shelter_port_left') as THREE.Object3D;
+    const doorR = frameGroup.getObjectByName('s1_shelter_port_right') as THREE.Object3D;
 
     // Compute correct world matrix for parent group so we can extract exact world positions/rotations
     frameGroup.updateMatrix();
     frameGroup.updateMatrixWorld(true);
 
-    const doorObstacleL = {
-        mesh: doorL,
-        position: new THREE.Vector3(),
-        quaternion: new THREE.Quaternion(),
-        collider: { type: ColliderType.BOX, size: new THREE.Vector3(10, 17, 1) }
-    };
-    doorL.getWorldPosition(doorObstacleL.position);
-    doorL.getWorldQuaternion(doorObstacleL.quaternion);
-    SectorBuilder.addObstacle(ctx, doorObstacleL);
-    (ctx as any).sectorState.doorObstacleL = doorObstacleL;
+    if (doorL) {
+        const doorObstacleL = {
+            mesh: doorL,
+            position: new THREE.Vector3(),
+            quaternion: new THREE.Quaternion(),
+            collider: { type: ColliderType.BOX, size: new THREE.Vector3(10, 17, 2) }
+        };
+        doorL.getWorldPosition(doorObstacleL.position);
+        doorL.getWorldQuaternion(doorObstacleL.quaternion);
+        SectorBuilder.addObstacle(ctx, doorObstacleL);
+        (ctx as any).sectorState.doorObstacleL = doorObstacleL;
+    }
 
-    const doorObstacleR = {
-        mesh: doorR,
-        position: new THREE.Vector3(),
-        quaternion: new THREE.Quaternion(),
-        collider: { type: ColliderType.BOX, size: new THREE.Vector3(10, 17, 1) }
-    };
-    doorR.getWorldPosition(doorObstacleR.position);
-    doorR.getWorldQuaternion(doorObstacleR.quaternion);
-    SectorBuilder.addObstacle(ctx, doorObstacleR);
-    (ctx as any).sectorState.doorObstacleR = doorObstacleR;
+    if (doorR) {
+        const doorObstacleR = {
+            mesh: doorR,
+            position: new THREE.Vector3(),
+            quaternion: new THREE.Quaternion(),
+            collider: { type: ColliderType.BOX, size: new THREE.Vector3(10, 17, 2) }
+        };
+        doorR.getWorldPosition(doorObstacleR.position);
+        doorR.getWorldQuaternion(doorObstacleR.quaternion);
+        SectorBuilder.addObstacle(ctx, doorObstacleR);
+        (ctx as any).sectorState.doorObstacleR = doorObstacleR;
+    }
 
 };

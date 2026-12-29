@@ -328,6 +328,7 @@ export const en = {
         speed: "Speed",
         speed_unit: "km/h",
         end_game: "ABORT SECTOR",
+        proceed_sector: "PROCEED",
         delete_save_data: "DELETE SAVE DATA",
         end_conversation: "END CONVERSATION",
         located: "LOCATED",

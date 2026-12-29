@@ -15,6 +15,7 @@ interface ScreenPauseProps {
     onOpenAdventureLog: () => void;
     onOpenStatistics: () => void;
     stats: CareerStats;
+    isBossDefeated?: boolean;
     isMobileDevice?: boolean;
 }
 
@@ -26,7 +27,7 @@ const CHALLENGE_CATEGORY_COLORS: Record<number, ColorPair> = {
     4: COLORS.YELLOW,
 };
 
-const ScreenPause: React.FC<ScreenPauseProps> = ({ onResume, onAbort, onOpenMap, onOpenSettings, onOpenAdventureLog, onOpenStatistics, stats, isMobileDevice }) => {
+const ScreenPause: React.FC<ScreenPauseProps> = ({ onResume, onAbort, onOpenMap, onOpenSettings, onOpenAdventureLog, onOpenStatistics, stats, isBossDefeated = false, isMobileDevice }) => {
     const [tooltipContent, setTooltipContent] = React.useState<string | null>(null);
     const tooltipTimeout = React.useRef<any>(null);
 
@@ -114,8 +115,8 @@ const ScreenPause: React.FC<ScreenPauseProps> = ({ onResume, onAbort, onOpenMap,
                         </TacticalButton>
                     </div>
 
-                    <TacticalButton onClick={onAbort} variant="danger" className="w-full mt-2">
-                        {t('ui.end_game')}
+                    <TacticalButton onClick={onAbort} variant={isBossDefeated ? "success" : "danger"} className="w-full mt-2">
+                        {isBossDefeated ? t('ui.proceed_sector') : t('ui.end_game')}
                     </TacticalButton>
                 </div>
 

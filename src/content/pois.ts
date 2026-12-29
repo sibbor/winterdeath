@@ -130,7 +130,7 @@ export const POIS: Record<PoiID, PoiDefinition> = {
     [PoiID.S1_MOUNTAIN_VAULT]: {
         id: PoiID.S1_MOUNTAIN_VAULT, sector: 1, index: 3, type: PoiType.MOUNTAIN_VAULT,
         displayNameKey: 'pois.1.3.title', descriptionKey: 'pois.1.3.description', reactionKey: 'pois.1.3.reaction',
-        cameraProfile: { preset: PoiCameraPreset.LARGE_BUILDING, heroYaw: 0, focusHeight: 5.5, orbitRadius: 28, droneHeight: 15 }
+        cameraProfile: { preset: PoiCameraPreset.WALL_PORTAL, heroYaw: Math.PI * 0.5, focusHeight: 4.5, orbitRadius: 22, droneHeight: 7.5 }
     },
 
     // Sector 2

@@ -438,6 +438,28 @@ export class WinterEngine {
         }
     }
 
+    /**
+     * Pre-compiles all scene shaders and primes the POI off-screen FBO pipeline during
+     * sector loading so teleporting to a POI or triggering a cutscene never freezes WebGL.
+     */
+    public precompileSceneForCutscenes() {
+        try {
+            this.ensurePoiPostPass();
+            this.renderer.compile(this.scene, this.camera.threeCamera);
+            if (this._poiTarget && this._poiQuad && this._poiUniforms) {
+                const prevFocus = this._poiUniforms.uFocus.value;
+                this._poiUniforms.uFocus.value = 0.5;
+                this.renderer.setRenderTarget(this._poiTarget);
+                this.renderer.render(this.scene, this.camera.threeCamera);
+                this.renderer.setRenderTarget(null);
+                this.renderer.render(this._poiQuad as any, _screenQuadCamera);
+                this._poiUniforms.uFocus.value = prevFocus;
+            }
+        } catch (e) {
+            this.renderer.setRenderTarget(null);
+        }
+    }
+
     private ensurePoiPostPass() {
         if (this._poiTarget && this._poiQuad && this._poiUniforms) return;
         const size = this.renderer.getDrawingBufferSize(this._poiResizeScratch);

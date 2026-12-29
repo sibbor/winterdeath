@@ -281,6 +281,7 @@ export const sv = {
         speed: "Hastighet",
         speed_unit: "km/t",
         end_game: "AVBRYT SEKTOR",
+        proceed_sector: "GÅ VIDARE",
         delete_save_data: "RADERA SPARDATA",
         end_conversation: "AVSLUTA SAMTAL",
         located: "LOKALISERAD",

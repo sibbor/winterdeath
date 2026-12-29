@@ -372,7 +372,7 @@ export const TacticalButton: React.FC<{
     onClick: () => void;
     children: React.ReactNode;
     className?: string;
-    variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
+    variant?: 'primary' | 'secondary' | 'danger' | 'success' | 'ghost';
     disabled?: boolean;
     style?: React.CSSProperties;
     showHatching?: boolean;
@@ -393,6 +393,9 @@ export const TacticalButton: React.FC<{
             break;
         case 'danger':
             variantClasses = "bg-black text-red-600 border-red-800 hover:bg-red-900/10 shadow-[0_0_20px_rgba(220,38,38,0.2)]";
+            break;
+        case 'success':
+            variantClasses = "bg-emerald-700/90 text-white border-emerald-400 hover:bg-emerald-600 hover:border-emerald-300 shadow-[0_0_22px_rgba(16,185,129,0.35)]";
             break;
         case 'ghost':
             variantClasses = "bg-transparent text-zinc-500 border-transparent hover:text-zinc-300";

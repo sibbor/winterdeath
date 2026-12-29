@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { TEXTURES } from './AssetLoader';
 import { createProceduralDiffuse } from './procedural'
 import { patchCutoutMaterial, patchWaterVegetationMaterial } from './materials_water';
-import { patchTreeWindMaterial, patchHedgeWindMaterial, patchGrassWindMaterial } from './materials_wind';
+import { patchTreeWindMaterial, patchHedgeWindMaterial, patchGrassWindMaterial, patchSunflowerWindMaterial } from './materials_wind';
 import { patchWinterSnowMaterial } from './materials_snow';
 
 // --- HELPERS ---
@@ -518,9 +518,9 @@ export const MATERIALS = {
     vehicleSign: new THREE.MeshBasicMaterial({ transparent: true }),
 
     // ---- VEGETATION ----
-    sunflowerStem: patchGrassWindMaterial(new THREE.MeshStandardMaterial({ color: 0x228B22 })),
-    sunflowerHead: patchGrassWindMaterial(new THREE.MeshStandardMaterial({ color: 0xFFD700, roughness: 0.8 })),
-    sunflowerCenter: patchGrassWindMaterial(new THREE.MeshStandardMaterial({ color: 0x3E2723, roughness: 1.0 })),
+    sunflowerStem: patchSunflowerWindMaterial(new THREE.MeshStandardMaterial({ color: 0x2f6b28, roughness: 0.88, flatShading: true })),
+    sunflowerHead: patchSunflowerWindMaterial(new THREE.MeshStandardMaterial({ color: 0xf4c418, roughness: 0.72, flatShading: true, side: THREE.DoubleSide })),
+    sunflowerCenter: patchSunflowerWindMaterial(new THREE.MeshStandardMaterial({ color: 0x2e1a12, roughness: 0.96, flatShading: true })),
 
     // ---- SPECIAL ----
     textSprite: new THREE.SpriteMaterial({ transparent: true, depthWrite: false, depthTest: true }),

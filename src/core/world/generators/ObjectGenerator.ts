@@ -586,15 +586,47 @@ export const ObjectGenerator = {
             const bloodPool = new THREE.Mesh(GEOMETRY.decal, MATERIALS.bloodDecal);
             bloodPool.rotation.x = -Math.PI / 2;
             bloodPool.position.set(0, 0.02, 0);
-            bloodPool.scale.set(5, 5, 1);
+            const bloodScale = 4.2 + Math.random() * 2.2;
+            bloodPool.scale.set(bloodScale, bloodScale * (0.85 + Math.random() * 0.3), 1);
+            bloodPool.rotation.z = Math.random() * Math.PI * 2;
             group.add(bloodPool);
         }
 
-        const typeData = (ZOMBIE_TYPES as any)[type] || { color: 0x445544 };
-        const baseZomb = ModelFactory.createZombie(type, typeData);
-        const corpse = ModelFactory.createCorpse(baseZomb);
-        corpse.position.set(0, 0.1, 0);
-        group.add(corpse);
+        if (type === 'HUMAN') {
+            const jacketPalette = [
+                0x2b3e56, // Navy winter parka
+                0x6b262a, // Burgundy coat
+                0x3b4d38, // Forest green jacket
+                0x8c6d2c, // Mustard parka
+                0x3f434a, // Charcoal coat
+                0x6e5a48, // Tan/camel winter jacket
+                0x523454, // Plum jacket
+                0x8a3a26  // Rust winter coat
+            ];
+            const isFemale = Math.random() > 0.5;
+            const scale = isFemale ? (0.84 + Math.random() * 0.14) : (0.94 + Math.random() * 0.16);
+            const colorHex = jacketPalette[Math.floor(Math.random() * jacketPalette.length)];
+            const human = ModelFactory.createFamilyMember({
+                id: 'dead_civilian',
+                name: 'Civilian',
+                race: 'human',
+                gender: isFemale ? 'female' : 'male',
+                color: { num: colorHex },
+                scale
+            });
+            const gun = human.getObjectByName('gun');
+            if (gun && gun.parent) gun.parent.remove(gun);
+            const corpse = ModelFactory.createCorpse(human);
+            corpse.position.set(0, 0.1, 0);
+            group.add(corpse);
+        } else {
+            const typeData = (ZOMBIE_TYPES as any)[type] || { color: 0x445544 };
+            const baseZomb = ModelFactory.createZombie(type, typeData);
+            const corpse = ModelFactory.createCorpse(baseZomb);
+            corpse.position.set(0, 0.1, 0);
+            group.add(corpse);
+        }
+
         group.userData.material = MaterialType.FLESH;
         return GeneratorUtils.freeze(group);
     },
