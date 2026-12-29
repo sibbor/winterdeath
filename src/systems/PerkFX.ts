@@ -786,25 +786,6 @@ export const PerkFX = {
                     );
                 }
 
-                if (ctx.isMoving && Math.random() < 0.25) {
-                    const playerRotY = ctx.playerRotY;
-                    _velScratch.set((Math.random() - 0.5) * 0.4, 0.15, (Math.random() - 0.5) * 0.4);
-                    FXSystem.spawnParticle(
-                        scene,
-                        particlesList,
-                        playerPos.x - Math.cos(playerRotY) * 0.4,
-                        baseY + 0.1,
-                        playerPos.z + Math.sin(playerRotY) * 0.4,
-                        FXParticleType.SMOKE,
-                        2,
-                        null,
-                        _velScratch,
-                        0xbbbbbb,
-                        2.2,
-                        0.9
-                    );
-                }
-
                 if (hasAdrenaline) {
                     if (_nextAdrenalineAudioMs === 0) {
                         _nextAdrenalineAudioMs = renderTime + 560;

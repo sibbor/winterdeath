@@ -193,7 +193,6 @@ const initTypedArrays = () => {
     PHYSICS_FLAGS[FXParticleType.GORE] = 1;
     PHYSICS_FLAGS[FXParticleType.SPLASH] = 1;
     PHYSICS_FLAGS[FXParticleType.BLOOD_SPLATTER] = 1;
-    PHYSICS_FLAGS[FXParticleType.BLACK_SMOKE] = 1;
     PHYSICS_FLAGS[FXParticleType.SCRAP] = 1;
 
     // --- INSTANCED FLAGS ---
@@ -201,6 +200,7 @@ const initTypedArrays = () => {
     INSTANCED_FLAGS[FXParticleType.FLAME] = 1;
     INSTANCED_FLAGS[FXParticleType.LARGE_FIRE] = 1;
     INSTANCED_FLAGS[FXParticleType.SMOKE] = 1;
+    INSTANCED_FLAGS[FXParticleType.LARGE_SMOKE] = 1;
     INSTANCED_FLAGS[FXParticleType.SPARK] = 1;
     INSTANCED_FLAGS[FXParticleType.MUZZLE] = 1;
     INSTANCED_FLAGS[FXParticleType.ENEMY_EFFECT_STUN] = 1;
@@ -234,6 +234,9 @@ const initTypedArrays = () => {
     ESSENTIAL_FLAGS[FXParticleType.FIRE] = 1;
     ESSENTIAL_FLAGS[FXParticleType.FLAME] = 1;
     ESSENTIAL_FLAGS[FXParticleType.LARGE_FIRE] = 1;
+    ESSENTIAL_FLAGS[FXParticleType.SMOKE] = 1;
+    ESSENTIAL_FLAGS[FXParticleType.BLACK_SMOKE] = 1;
+    ESSENTIAL_FLAGS[FXParticleType.LARGE_SMOKE] = 1;
     ESSENTIAL_FLAGS[FXParticleType.ENEMY_EFFECT_FLAME] = 1;
     ESSENTIAL_FLAGS[FXParticleType.ENEMY_EFFECT_SPARK] = 1;
     ESSENTIAL_FLAGS[FXParticleType.SNOW_PUFF] = 1;
@@ -876,15 +879,15 @@ export const FXSystem = {
                 }
                 break;
             case FXParticleType.LARGE_FIRE:
-                fs = (1.5 + Math.random() * 1.1) * s;
+                fs = (1.15 + Math.random() * 0.55) * s;
                 p.scaleVec.set(fs, fs, fs);
                 break;
             case FXParticleType.LARGE_SMOKE:
-                fs = (2.0 + Math.random() * 1.2) * s;
+                fs = (1.65 + Math.random() * 0.75) * s;
                 p.scaleVec.set(fs, fs, fs);
                 break;
             case FXParticleType.BLACK_SMOKE:
-                fs = (1.8 + Math.random() * 1.0) * s;
+                fs = (1.15 + Math.random() * 0.45) * s;
                 p.scaleVec.set(fs, fs, fs);
                 break;
             case FXParticleType.FLAME:
@@ -892,7 +895,7 @@ export const FXSystem = {
             case FXParticleType.CAMPFIRE_FLAME:
             case FXParticleType.ENEMY_EFFECT_FLAME:
             case FXParticleType.FLAMETHROWER_FIRE:
-                fs = (0.95 + Math.random() * 0.55) * s;
+                fs = (0.78 + Math.random() * 0.34) * s;
                 p.scaleVec.set(fs, fs, fs);
                 break;
             case FXParticleType.SMOKE:
@@ -1339,10 +1342,10 @@ export const FXSystem = {
                         imesh.setMatrixAt(idx, _dummyMatrix);
                         const alphaAttr = FXSystem._instancedAlphaAttrs[meshKey];
                         if (alphaAttr) {
-                            const maxAlpha = isSnowPuff ? 0.30 : (pt === FXParticleType.BLACK_SMOKE ? 0.46 : 0.34);
+                            const maxAlpha = isSnowPuff ? 0.30 : (pt === FXParticleType.BLACK_SMOKE || pt === FXParticleType.LARGE_SMOKE ? 0.42 : 0.34);
                             alphaAttr.setX(idx, lifeRatio * maxAlpha);
                         }
-                        _tempColor.setHex(isSnowPuff ? (p.color ?? 0xe2eef8) : (pt === FXParticleType.BLACK_SMOKE ? 0x22252a : 0x484c54));
+                        _tempColor.setHex(isSnowPuff ? (p.color ?? 0xe2eef8) : (pt === FXParticleType.BLACK_SMOKE ? 0x464a52 : 0x52565e));
                         imesh.setColorAt(idx, _tempColor);
                     } else if (pt === FXParticleType.SCREECH_WAVE || pt === FXParticleType.SHOCKWAVE || pt === FXParticleType.FROST_NOVA) {
                         // Ground-level expanding ring (SCREECH_WAVE pulses violently & flashes white/magenta — 1:1 Studio & Gameplay!)

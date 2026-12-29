@@ -127,32 +127,32 @@ export class EffectManager {
         switch (type) {
             case EffectType.FIRE: {
                 const areaSize = areaX * areaZ;
-                const isBuildingRoof = areaSize > 25;
-                const isLarge = opts?.onRoof || isBuildingRoof;
+                const isBuildingRoof = areaSize > 45;
                 const firePart = isBuildingRoof ? FXParticleType.LARGE_FIRE : FXParticleType.FLAME;
                 const smokePart = isBuildingRoof ? FXParticleType.LARGE_SMOKE : FXParticleType.BLACK_SMOKE;
 
-                // Scale spawn rates so both burning cars (compact roaring flames) and massive roofs (multi-point fires)
-                // look like the Camp campfire
-                const fireCount = isBuildingRoof ? Math.max(3, Math.min(10, Math.floor(areaSize / 28))) : (isLarge ? 2 : 1);
+                // Match Camp campfire density: compact roaring core flames + rising embers + visible smoke plume
+                const fireCount = isBuildingRoof ? Math.max(3, Math.min(9, Math.floor(areaSize / 32))) : 2;
+                const sparkCount = isBuildingRoof ? Math.max(2, Math.floor(fireCount * 0.6)) : 2;
+                const smokeCount = isBuildingRoof ? Math.max(2, Math.floor(fireCount * 0.5)) : 1;
                 const fireInterval = isBuildingRoof ? 35 : 32;
-                const sparkInterval = isBuildingRoof ? 70 : 95;
-                const smokeInterval = isBuildingRoof ? 85 : 150;
+                const sparkInterval = isBuildingRoof ? 70 : 65;
+                const smokeInterval = isBuildingRoof ? 85 : 110;
 
                 // Light: Base offset Y + 1.0
                 const lightIntensity = opts?.intensity || (isBuildingRoof ? 80 : 45);
                 const lightDistance = opts?.distance || (isBuildingRoof ? Math.max(70, Math.sqrt(areaX * areaX + areaZ * areaZ) * 1.5) : 35);
                 allocateSubEffect(object, SubEffectType.LIGHT, 0xff7722, lightIntensity, lightDistance, optOffX, optOffY + 1.0, optOffZ, 1);
 
-                // Fire Emitter: Base offset Y + 0.35 (tighter to car hood/roof or building roof)
-                allocateSubEffect(object, SubEffectType.EMITTER, 0xffaa22, 0, 0, optOffX, optOffY + 0.35, optOffZ, 0, firePart, fireInterval, fireCount, isBuildingRoof ? 0.5 : 0.7, areaX, areaZ);
+                // Fire Emitter: seated snugly on hood/roof
+                allocateSubEffect(object, SubEffectType.EMITTER, 0xffaa22, 0, 0, optOffX, optOffY + 0.15, optOffZ, 0, firePart, fireInterval, fireCount, isBuildingRoof ? 0.5 : 0.45, areaX, areaZ);
 
-                // Spark Emitter: Base offset Y + 0.9
-                allocateSubEffect(object, SubEffectType.EMITTER, 0xffcc55, 0, 0, optOffX, optOffY + 0.9, optOffZ, 0, FXParticleType.SPARK, sparkInterval, isBuildingRoof ? Math.max(2, Math.floor(fireCount * 0.6)) : 1, 0.5, areaX, areaZ);
+                // Spark Emitter: glowing embers rising out of the flame core
+                allocateSubEffect(object, SubEffectType.EMITTER, 0xffcc44, 0, 0, optOffX, optOffY + 0.55, optOffZ, 0, FXParticleType.SPARK, sparkInterval, sparkCount, 0.45, areaX, areaZ);
 
-                // Optional Smoke Emitter: Base offset Y + 1.6
+                // Optional Smoke Emitter: buoyant rising smoke column above the flames
                 if (opts?.smoke) {
-                    allocateSubEffect(object, SubEffectType.EMITTER, 0, 0, 0, optOffX, optOffY + 1.6, optOffZ, 0, smokePart, smokeInterval, isBuildingRoof ? Math.max(2, Math.floor(fireCount * 0.5)) : 1, 0.4, areaX, areaZ);
+                    allocateSubEffect(object, SubEffectType.EMITTER, 0, 0, 0, optOffX, optOffY + 1.05, optOffZ, 0, smokePart, smokeInterval, smokeCount, 0.35, areaX * 0.7, areaZ * 0.7);
                 }
                 break;
             }

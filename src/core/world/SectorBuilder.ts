@@ -574,18 +574,34 @@ export const SectorBuilder = {
         // Direct assignment avoiding Object Spread GC allocation
         _box_sg.setFromObject(object);
 
+        const rawSize = new THREE.Vector3();
+        _box_sg.getSize(rawSize);
+
         let targetArea = opts?.area || object.userData.size as THREE.Vector3;
+        const isCompactVehicle = !opts?.area && Math.max(rawSize.x, rawSize.z) <= 13.5 && rawSize.y <= 4.5;
         if (!targetArea) {
-            const sizeVec = new THREE.Vector3();
-            _box_sg.getSize(sizeVec);
-            targetArea = sizeVec.clone();
+            if (isCompactVehicle) {
+                // Clamp rotated car/bus AABB to a tight, Campfire-style engine/cabin blaze footprint
+                const isBus = Math.max(rawSize.x, rawSize.z) > 7.5;
+                const capX = isBus ? 2.2 : 1.15;
+                const capZ = isBus ? 3.4 : 1.35;
+                targetArea = new THREE.Vector3(
+                    Math.min(rawSize.x * 0.35, capX),
+                    rawSize.y,
+                    Math.min(rawSize.z * 0.35, capZ)
+                );
+            } else {
+                targetArea = rawSize.clone();
+            }
         }
 
         let targetOffset = opts?.offset;
 
         if (opts?.onRoof && !targetOffset) {
             const absoluteRoofY = _box_sg.max.y;
-            const relativeRoofY = absoluteRoofY - object.position.y;
+            const rawRoofY = absoluteRoofY - object.position.y;
+            // Seat car flames slightly into the hood/cabin roof instead of floating above it
+            const relativeRoofY = isCompactVehicle ? Math.max(0.55, rawRoofY - 0.35) : rawRoofY;
             targetOffset = new THREE.Vector3(0, relativeRoofY, 0);
         }
 

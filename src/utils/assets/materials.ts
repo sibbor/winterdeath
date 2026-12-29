@@ -561,7 +561,7 @@ export const MATERIALS = {
     camp_paper: new THREE.MeshStandardMaterial({ color: 0xffffee, roughness: 0.9, userData: { isSharedAsset: true } }),
     camp_bookCover: new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.8, userData: { isSharedAsset: true } }),
     camp_cross: new THREE.MeshBasicMaterial({ color: 0xffffff, userData: { isSharedAsset: true } }),
-    camp_interactable: new THREE.MeshStandardMaterial({ transparent: true, opacity: 0, userData: { isSharedAsset: true } }),
+    camp_interactable: new THREE.MeshStandardMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false, userData: { isSharedAsset: true } }),
 
     // Outlines
     camp_outline_gold: new THREE.LineBasicMaterial({ color: 0xffff00, linewidth: 2, userData: { isSharedAsset: true } }),

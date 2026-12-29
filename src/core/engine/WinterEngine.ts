@@ -433,30 +433,21 @@ export class WinterEngine {
 
     public setPoiFocus(amount: number) {
         this._poiFocusAmount = Math.max(0, Math.min(1, amount));
-        if (this._poiUniforms) {
-            this._poiUniforms.uFocus.value = this._poiFocusAmount;
-        }
     }
 
     /**
-     * Pre-compiles all scene shaders and primes the POI off-screen FBO pipeline during
-     * sector loading so teleporting to a POI or triggering a cutscene never freezes WebGL.
+     * Pre-compiles all scene shaders during sector loading so teleporting to a POI
+     * or triggering a cutscene never freezes WebGL.
+     * Note: We intentionally keep rendering directly to the MSAA backbuffer during cutscenes
+     * (instead of switching to an off-screen WebGLRenderTarget), because switching targets in
+     * Three.js toggles TONE_MAPPING / SRGB shader defines and forces synchronous 3-5s shader
+     * recompilation whenever a new chunk's materials enter the frustum.
      */
     public precompileSceneForCutscenes() {
         try {
-            this.ensurePoiPostPass();
             this.renderer.compile(this.scene, this.camera.threeCamera);
-            if (this._poiTarget && this._poiQuad && this._poiUniforms) {
-                const prevFocus = this._poiUniforms.uFocus.value;
-                this._poiUniforms.uFocus.value = 0.5;
-                this.renderer.setRenderTarget(this._poiTarget);
-                this.renderer.render(this.scene, this.camera.threeCamera);
-                this.renderer.setRenderTarget(null);
-                this.renderer.render(this._poiQuad as any, _screenQuadCamera);
-                this._poiUniforms.uFocus.value = prevFocus;
-            }
         } catch (e) {
-            this.renderer.setRenderTarget(null);
+            // Non-fatal
         }
     }
 
@@ -928,31 +919,6 @@ export class WinterEngine {
             // B. MAIN RENDER PASS
             if (this.onRenderOverride) {
                 this.onRenderOverride();
-            } else if (this._poiFocusAmount > 0.005) {
-                // On-demand GPU Depth-of-Field + Bloom pass for POI Discovery Showcase
-                this.ensurePoiPostPass();
-                if (this._poiTarget && this._poiQuad && this._poiUniforms) {
-                    const dbSize = this.renderer.getDrawingBufferSize(this._poiResizeScratch);
-                    const tw = Math.max(2, Math.floor(dbSize.x));
-                    const th = Math.max(2, Math.floor(dbSize.y));
-                    if (this._poiTarget.width !== tw || this._poiTarget.height !== th) {
-                        this._poiTarget.setSize(tw, th);
-                        this._poiUniforms.uResolution.value.set(tw, th);
-                    }
-                    this._poiUniforms.uFocus.value = this._poiFocusAmount;
-                    this.renderer.setRenderTarget(this._poiTarget);
-                    try {
-                        this.renderer.render(this.scene, this.camera.threeCamera);
-                    } catch (e) {
-                        console.error("[WebGL Render Crash - POI Pass]", e);
-                    }
-                    this.renderer.setRenderTarget(null);
-                    try {
-                        this.renderer.render(this._poiQuad as any, _screenQuadCamera);
-                    } catch (e) {
-                        console.error("[WebGL Render Crash - POI Blit]", e);
-                    }
-                }
             } else if (this.renderTarget && this.settings.volumetricFog) {
                 // Prevent Feedback Loop
                 const fogMesh = this.systems.fog?.fogMesh;

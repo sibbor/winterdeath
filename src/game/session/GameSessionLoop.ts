@@ -326,35 +326,66 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
             return;
         }
 
-        // 1b. POI DISCOVERY SHOWCASE = 60 FPS CAMERA + HEAD-TILT + DOF/BLOOM
-        // Keep ambient visuals (fire, smoke, wind, particles, dynamic lights) alive while gameplay/enemies/damage stay frozen!
+        // 1b. POI DISCOVERY SHOWCASE = 60 FPS CAMERA + HEAD-TILT + LIVE AMBIENT FIRE/SMOKE/PARTICLES
+        // Gameplay/enemies/damage stay frozen via isSimulationPaused = true, while fire, smoke,
+        // sparks, wind, fog and dynamic lights keep burning smoothly at 60 FPS!
         if (CutsceneCameraSystem.poiActive) {
             state.renderTime = renderTime;
-            engine.isSimulationPaused = false;
+            engine.isSimulationPaused = true;
             engine.isRenderingPaused = false;
             const playerGroup = refs.playerGroupRef.current;
             if (playerGroup) {
                 CutsceneCameraSystem.updatePoi(session, playerGroup, refs.activeFamilyMembers.current, renderTime);
             }
-            if (renderTime - lastThrottledTime >= 100 && playerGroup) {
-                lastThrottledTime = renderTime;
+            const prevPoiFxTime = (state as any)._poiLastFxTime || 0;
+            if (renderTime < prevPoiFxTime || renderTime - prevPoiFxTime >= 90) {
+                (state as any)._poiLastFxTime = renderTime;
+                const refPos = engine.camera.lookAtTarget || playerGroup?.position;
                 const effectCount = EffectPool.activeCount;
                 for (let i = 0; i < effectCount; i++) {
                     const target = EffectPool.target[i];
                     if (!target || !target.visible) continue;
                     if (EffectPool.type[i] !== SubEffectType.EMITTER) continue;
                     if (Math.random() > 0.85) continue;
-                    _vInteraction.set(EffectPool.offsetX[i], EffectPool.offsetY[i], EffectPool.offsetZ[i]);
-                    _vInteraction.add(target.position);
-                    if (_vInteraction.distanceToSquared(playerGroup.position) > 4900) continue;
+
+                    target.getWorldPosition(_vInteraction);
+                    _vInteraction.x += EffectPool.offsetX[i];
+                    _vInteraction.y += EffectPool.offsetY[i];
+                    _vInteraction.z += EffectPool.offsetZ[i];
+
+                    if (refPos && _vInteraction.distanceToSquared(refPos) > 10000) continue;
+
+                    const areaX = EffectPool.areaX[i];
+                    const areaZ = EffectPool.areaZ[i];
+                    let distFactor = 1.0;
+                    if (areaX > 0 || areaZ > 0) {
+                        const cos = Math.cos(target.rotation.y);
+                        const sin = Math.sin(target.rotation.y);
+                        const lx = (Math.random() - 0.5) * areaX;
+                        const lz = (Math.random() - 0.5) * areaZ;
+                        _vInteraction.x += lx * cos + lz * sin;
+                        _vInteraction.z += -lx * sin + lz * cos;
+                        if (areaX * areaZ > 45) {
+                            const maxDist = Math.max(0.1, Math.sqrt((areaX * areaX + areaZ * areaZ) * 0.25));
+                            const currentDist = Math.sqrt(lx * lx + lz * lz);
+                            distFactor = 1.0 + (1.0 - currentDist / maxDist) * 0.65;
+                        }
+                    } else {
+                        const spread = EffectPool.spread[i] || 0.4;
+                        _vInteraction.x += (Math.random() - 0.5) * spread;
+                        _vInteraction.z += (Math.random() - 0.5) * spread;
+                    }
+
                     callbacks.spawnParticle(
                         _vInteraction.x, _vInteraction.y, _vInteraction.z,
                         EffectPool.particleType[i] as FXParticleType,
                         EffectPool.count[i], undefined, undefined,
-                        EffectPool.color[i]
+                        EffectPool.color[i], distFactor
                     );
                 }
             }
+            // Flush queued fire/smoke/spark particles & step particle simulation while gameplay stays paused
+            FXSystem.updateFX(engine.scene, state.combat.particles, state.world.bloodDecals, _fxCallbacks, delta, simTime, renderTime, state);
             if (session.systems.particle && typeof session.systems.particle.update === 'function') {
                 session.systems.particle.update(session, delta, simTime, renderTime);
             }
@@ -437,10 +468,12 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
                 if (!target || !target.visible) continue;
 
                 if (EffectPool.type[i] !== SubEffectType.EMITTER) continue;
-                if (Math.random() > 0.85) continue;
+                if (Math.random() > 0.94) continue;
 
-                _vInteraction.set(EffectPool.offsetX[i], EffectPool.offsetY[i], EffectPool.offsetZ[i]);
-                _vInteraction.add(target.position);
+                target.getWorldPosition(_vInteraction);
+                _vInteraction.x += EffectPool.offsetX[i];
+                _vInteraction.y += EffectPool.offsetY[i];
+                _vInteraction.z += EffectPool.offsetZ[i];
 
                 const distSq = _vInteraction.distanceToSquared(playerGroup.position);
                 if (distSq > 3600) continue;
@@ -463,11 +496,11 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
                         _v1.x += lx * cos + lz * sin;
                         _v1.z += -lx * sin + lz * cos;
 
-                        const isLarge = (areaX * areaZ) > 20;
+                        const isLarge = (areaX * areaZ) > 45;
                         if (isLarge) {
                             const maxDist = Math.max(0.1, Math.sqrt((areaX * areaX + areaZ * areaZ) * 0.25));
                             const currentDist = Math.sqrt(lx * lx + lz * lz);
-                            distFactor = 1.0 + (1.0 - currentDist / maxDist) * 1.5;
+                            distFactor = 1.0 + (1.0 - currentDist / maxDist) * 0.65;
                         }
                     } else {
                         const spread = EffectPool.spread[i] || 0.4;

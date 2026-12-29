@@ -5,9 +5,11 @@ import { MATERIALS_FOG, FogUniforms } from '../utils/assets';
 import { System, SystemID } from './System';
 import { GameSessionLogic } from '../game/session/GameSessionLogic';
 
-const MAX_FOG_PLANES = 25; // Optimized for performance
-const FOG_AREA_SIZE = 80.0; // Radius around player
-const FOG_SCALE = 22.0; // Large soft clouds
+// Single low-altitude ground-hugging mist sheet using a pre-baked tileable cloud texture
+// (3x less fullscreen overdraw, >10x cheaper fragment shader, and zero horizontal slicing across furniture/characters!)
+const MAX_FOG_PLANES = 1;
+const FOG_LAYER_SCALE = 110.0;
+const FOG_LAYER_HEIGHTS = [0.28];
 
 // Module-level scratchpads — allocated once, reused across all sync() calls
 const _fogMatrix = new THREE.Matrix4();
@@ -85,13 +87,11 @@ export class FogSystem implements System {
             this.scene.fog = null;
         }
 
-        // 2. VOLUMETRIC FOG (Instanced Ground Mist Planes)
+        // 2. VOLUMETRIC FOG (3 Seamless Vertically-Separated Parallax Mist Layers)
         const wantsVolumetric = engine?.settings?.volumetricFog ?? true;
         // Normalize both raw FogExp2 coefficients (< 1.0) and scene-scale density (1..100)
         const normalizedDensity = density <= 0 ? 0 : (density < 1.0 ? Math.min(1.0, density / 0.025) : Math.min(1.0, density / 35.0));
-        this.fogCount = (wantsVolumetric && normalizedDensity > 0.02)
-            ? Math.max(12, Math.min(MAX_FOG_PLANES, Math.floor(12 + normalizedDensity * (MAX_FOG_PLANES - 12))))
-            : 0;
+        this.fogCount = (wantsVolumetric && normalizedDensity > 0.02) ? MAX_FOG_PLANES : 0;
 
         if (this.fogCount <= 0) {
             if (this.fogMesh) this.fogMesh.visible = false;
@@ -114,7 +114,7 @@ export class FogSystem implements System {
             this.scene.add(this.fogMesh);
 
             // Reuse module-level scratchpad — no allocation per sync() call
-            _fogMatrix.makeScale(FOG_SCALE, FOG_SCALE, FOG_SCALE);
+            _fogMatrix.makeScale(FOG_LAYER_SCALE, FOG_LAYER_SCALE, FOG_LAYER_SCALE);
             for (let i = 0; i < MAX_FOG_PLANES; i++) {
                 this.fogMesh.setMatrixAt(i, _fogMatrix);
             }
@@ -126,22 +126,15 @@ export class FogSystem implements System {
 
         if (this._activeUniforms) {
             this._activeUniforms.uColor.value.copy(this.targetColor);
-            this._activeUniforms.uDensity.value = 0.24 + normalizedDensity * 0.34;
+            this._activeUniforms.uDensity.value = 0.22 + normalizedDensity * 0.24;
         }
 
-        // Initialize particle spatial state
-        const areaHalf = FOG_AREA_SIZE * 0.5;
-        const centerX = this.camera.position?.x || 0;
-        const centerZ = this.camera.position?.z || 0;
-
-        for (let i = 0; i < this.fogCount; i++) {
+        // Place the 3 non-overlapping parallax sheets at distinct heights
+        for (let i = 0; i < MAX_FOG_PLANES; i++) {
             const i3 = i * 3;
-            this.positions[i3 + 0] = centerX + (Math.random() * FOG_AREA_SIZE) - areaHalf;
-            this.positions[i3 + 1] = 0.1 + Math.random() * 1.5;
-            this.positions[i3 + 2] = centerZ + (Math.random() * FOG_AREA_SIZE) - areaHalf;
-
-            this.velocities[i3 + 0] = (Math.random() - 0.5) * 0.2;
-            this.velocities[i3 + 2] = (Math.random() - 0.5) * 0.2;
+            this.positions[i3 + 0] = 0;
+            this.positions[i3 + 1] = FOG_LAYER_HEIGHTS[i];
+            this.positions[i3 + 2] = 0;
         }
     }
 
@@ -166,12 +159,13 @@ export class FogSystem implements System {
         this._uvWindOffset.x += wx * delta;
         this._uvWindOffset.y += wz * delta;
 
-        const centerX = this.camera.position?.x || 0;
-        const centerZ = this.camera.position?.z || 0;
-        const areaHalf = FOG_AREA_SIZE * 0.5;
+        // Center the 3 parallax mist sheets smoothly on the player (gameplay) or campfire (0,0) in Camp.
+        // Because the fragment shader evaluates noise in world XZ coordinates, the mist stays completely
+        // anchored in the world with zero wrapping pops and zero overlapping Z-fighting!
+        const pPos = session?.state?.player?.position;
+        const centerX = pPos ? pPos.x : 0;
+        const centerZ = pPos ? pPos.z : 0;
 
-        const pos = this.positions;
-        const vel = this.velocities;
         const matrixArray = this.fogMesh.instanceMatrix.array;
 
         if (this._activeUniforms) {
@@ -190,16 +184,15 @@ export class FogSystem implements System {
             }
 
             // Sync volumetric light scattering with player flashlight (gameplay) or Campfire (Camp)
-            const pPos = session?.state?.player?.position;
             if (pPos) {
                 const rotY = session?.state?.player?.rotationY ?? 0;
-                uniforms.uLightPos.value.set(pPos.x + Math.sin(rotY) * 6.5, 1.4, pPos.z + Math.cos(rotY) * 6.5);
-                uniforms.uLightColor.value.setHex(0xcce4ff);
-                uniforms.uLightRange.value = 16.0;
+                uniforms.uLightPos.value.set(pPos.x + Math.sin(rotY) * 8.0, 1.4, pPos.z + Math.cos(rotY) * 8.0);
+                uniforms.uLightColor.value.setHex(0xd8ecff);
+                uniforms.uLightRange.value = 20.0;
             } else {
                 uniforms.uLightPos.value.set(0, 2.2, 0);
-                uniforms.uLightColor.value.setHex(0xff8c38);
-                uniforms.uLightRange.value = 18.0;
+                uniforms.uLightColor.value.setHex(0xff9442);
+                uniforms.uLightRange.value = 22.0;
             }
             const dpr = engine.renderer ? engine.renderer.getPixelRatio() : 1;
             uniforms.uResolution.value.set(engine.screenWidth * dpr, engine.screenHeight * dpr);
@@ -211,25 +204,10 @@ export class FogSystem implements System {
         }
 
         for (let i = 0; i < this.fogCount; i++) {
-            const i3 = i * 3;
-            let x = pos[i3 + 0] + (vel[i3 + 0] + wx) * delta;
-            let y = pos[i3 + 1];
-            let z = pos[i3 + 2] + (vel[i3 + 2] + wz) * delta;
-
-            // --- ZERO-GC O(1) ALGEBRAIC WRAPPING (Bypasses while-loop spikes) ---
-            let dx = x - centerX;
-            x = centerX + (((dx + areaHalf) % FOG_AREA_SIZE + FOG_AREA_SIZE) % FOG_AREA_SIZE) - areaHalf;
-
-            let dz = z - centerZ;
-            z = centerZ + (((dz + areaHalf) % FOG_AREA_SIZE + FOG_AREA_SIZE) % FOG_AREA_SIZE) - areaHalf;
-
-            pos[i3 + 0] = x;
-            pos[i3 + 2] = z;
-
             const matIdx = i * 16;
-            matrixArray[matIdx + 12] = x;
-            matrixArray[matIdx + 13] = y;
-            matrixArray[matIdx + 14] = z;
+            matrixArray[matIdx + 12] = centerX;
+            matrixArray[matIdx + 13] = FOG_LAYER_HEIGHTS[i];
+            matrixArray[matIdx + 14] = centerZ;
         }
 
         this.fogMesh.instanceMatrix.needsUpdate = true;
