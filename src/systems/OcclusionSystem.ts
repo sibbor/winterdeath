@@ -147,6 +147,28 @@ export class OcclusionSystem implements System {
         this._scene = scene;
     }
 
+    public setPrecompileVisible(scene: THREE.Scene, visible: boolean): void {
+        this._ensureEnemyGhostMeshes(scene);
+        if (this._enemyMaskInstanced && this._enemyGhostInstanced) {
+            if (visible) {
+                const m = new THREE.Matrix4().makeTranslation(0, -1000, 0);
+                this._enemyMaskInstanced.setMatrixAt(0, m);
+                this._enemyGhostInstanced.setMatrixAt(0, m);
+                this._enemyMaskInstanced.instanceMatrix.needsUpdate = true;
+                this._enemyGhostInstanced.instanceMatrix.needsUpdate = true;
+                this._enemyMaskInstanced.count = 1;
+                this._enemyGhostInstanced.count = 1;
+                this._enemyMaskInstanced.visible = true;
+                this._enemyGhostInstanced.visible = true;
+            } else {
+                this._enemyMaskInstanced.count = 0;
+                this._enemyGhostInstanced.count = 0;
+                this._enemyMaskInstanced.visible = false;
+                this._enemyGhostInstanced.visible = false;
+            }
+        }
+    }
+
     update(session: GameSessionLogic, delta: number, simTime: number, renderTime: number): void {
         const state = session.state;
         const scene = session.engine?.scene;

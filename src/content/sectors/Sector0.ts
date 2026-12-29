@@ -855,8 +855,8 @@ export const Sector0: SectorDef = {
         ]);
         await SectorBuilder.createHedgePath(ctx, [
             new THREE.Vector3(-6, 0, -3.5),
-            new THREE.Vector3(37, 0, -3.5),
-            new THREE.Vector3(37, 0, 22)
+            new THREE.Vector3(28.5, 0, -3.5),
+            new THREE.Vector3(28.5, 0, 36.5)
         ]);
         await yieldIfBudgetExceeded();
 

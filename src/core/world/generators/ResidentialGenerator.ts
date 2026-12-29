@@ -1017,8 +1017,8 @@ export const ResidentialGenerator = {
 
         // 4b. North passage behind garage -> turns south between garage (+13.9) and greenhouse -> curves to north altan stairs!
         makeGravelShape([
-            [-5.4, -16.2], [17.4, -16.2], [17.4, -9.2], [29.0, -9.2],
-            [29.0, -7.2], [18.5, -6.8], [13.2, -5.2], [11.2, -2.0],
+            [-5.4, -16.2], [19.4, -16.2], [19.4, -9.2], [29.8, -9.2],
+            [29.8, -7.2], [19.4, -6.8], [13.2, -5.2], [11.2, -2.0],
             [7.7, -2.0], [7.7, -8.1], [14.0, -8.1], [14.0, -13.8],
             [-5.4, -13.8]
         ]);
@@ -1115,9 +1115,9 @@ export const ResidentialGenerator = {
         }
 
         // =====================================================================
-        // 5. RAISED GREENHOUSE & SLATTED-FENCE TERRACE (East of garage gravel corridor, world ~(21, 2))
+        // 5. RAISED GREENHOUSE & SLATTED-FENCE TERRACE (Aligned flush against east hedge at world x = 28.5)
         // =====================================================================
-        const ghX = 23.0; // Sits right beside the gravel corridor east of garage (+17.4 .. +28.0)
+        const ghX = 24.5; // East edge at local +29.6 (world x = 27.6), flush with east hedge!
         const ghZ = -12.6;
         const terrW = 10.2;
         const terrD = 7.2;
@@ -1200,9 +1200,9 @@ export const ResidentialGenerator = {
         aluGeos.push(ghRidge);
 
         // =====================================================================
-        // 6. BLACK WOODEN WOODSHED [world (30, 36) -> local (32, 22)] + STONE BORDER + STEPPING STONES + UPLIT APPLE TREE
+        // 6. BLACK WOODEN WOODSHED [world (25.4, 36) -> local (27.4, 22)] + STONE BORDER + STEPPING STONES + UPLIT APPLE TREE
         // =====================================================================
-        const wsX = 32.0; // World x = 30
+        const wsX = 27.4; // World x = 25.4 — east edge (27.5) aligns flush with east hedge!
         const wsZ = 22.0; // World z = 36
         const wsW = 4.2;
         const wsD = 2.8;
@@ -1228,9 +1228,9 @@ export const ResidentialGenerator = {
             stoneGeos.push(st);
         }
 
-        // Large uplit apple tree at world (30, 26) -> local (32, 12)
-        const apX = 32.0;
-        const apZ = 12.0;
+        // Large uplit apple tree moved inside garden at world (23.5, 25.5) -> local (25.5, 11.5)
+        const apX = 25.5;
+        const apZ = 11.5;
         const appleTrunkMat = new THREE.MeshStandardMaterial({ color: 0x4b382a, roughness: 0.94 });
         const appleLeafMat = new THREE.MeshStandardMaterial({
             color: 0x3b5c34,

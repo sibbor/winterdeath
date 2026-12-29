@@ -96,6 +96,12 @@ class FootprintSystemClass implements System {
         }
     }
 
+    public setPrecompileVisible(visible: boolean) {
+        if (this.instancedMesh) {
+            this.instancedMesh.visible = visible || this.activeCount > 0;
+        }
+    }
+
     /**
      * Places a new footprint decal in the world or handles water FX.
      * Centralized hub for ALL step-based audio/visual feedback.
@@ -162,8 +168,12 @@ class FootprintSystemClass implements System {
         this.instancedMesh.setColorAt(this.index, _color);
 
         if (this.instancedMesh.instanceColor) {
+            this.instancedMesh.instanceColor.clearUpdateRanges();
+            this.instancedMesh.instanceColor.addUpdateRange(this.index * 3, 3);
             this.instancedMesh.instanceColor.needsUpdate = true;
         }
+        this.instancedMesh.instanceMatrix.clearUpdateRanges();
+        this.instancedMesh.instanceMatrix.addUpdateRange(this.index * 16, 16);
         this.instancedMesh.instanceMatrix.needsUpdate = true;
 
         this.index = (this.index + 1) % MAX_FOOTPRINTS;
@@ -204,7 +214,8 @@ class FootprintSystemClass implements System {
             return;
         }
 
-        let needsUpdate = false;
+        let minDirty = MAX_FOOTPRINTS;
+        let maxDirty = -1;
 
         for (let i = 0; i < MAX_FOOTPRINTS; i++) {
             const data = this.footprintData[i];
@@ -217,7 +228,8 @@ class FootprintSystemClass implements System {
                 this.activeCount = Math.max(0, this.activeCount - 1);
                 // Instantly hide using the pre-composed zero matrix
                 this.instancedMesh.setMatrixAt(i, _zeroMatrix);
-                needsUpdate = true;
+                if (i < minDirty) minDirty = i;
+                if (i > maxDirty) maxDirty = i;
             } else if (data.life < 2000) {
                 // Shrink fade during the last 2 seconds
                 const scaleDown = data.life / 2000;
@@ -231,11 +243,14 @@ class FootprintSystemClass implements System {
                 // Direct matrix composition from cached state (Zero-GC, extremely low CPU cycles)
                 _tempMatrix.compose(data.position, data.quat, _tempScale);
                 this.instancedMesh.setMatrixAt(i, _tempMatrix);
-                needsUpdate = true;
+                if (i < minDirty) minDirty = i;
+                if (i > maxDirty) maxDirty = i;
             }
         }
 
-        if (needsUpdate) {
+        if (maxDirty >= minDirty) {
+            this.instancedMesh.instanceMatrix.clearUpdateRanges();
+            this.instancedMesh.instanceMatrix.addUpdateRange(minDirty * 16, (maxDirty - minDirty + 1) * 16);
             this.instancedMesh.instanceMatrix.needsUpdate = true;
         }
         if (this.activeCount === 0) {

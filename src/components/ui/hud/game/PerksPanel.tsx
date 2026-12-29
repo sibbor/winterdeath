@@ -38,35 +38,58 @@ const PooledPerkBubble = forwardRef(({ isPassive, isMobileDevice, isLandscapeMod
     const containerRef = useRef<HTMLDivElement>(null);
     const iconRef = useRef<HTMLSpanElement>(null);
     const barRef = useRef<HTMLDivElement>(null);
-    const currentPulse = useRef<string>('');
+    const prevType = useRef<StatusEffectID | null>(null);
+    const prevColor = useRef<string>('');
+    const prevPulse = useRef<string>('');
+    const prevProgQ = useRef<number>(-1);
+    const isShown = useRef<boolean>(false);
 
     useImperativeHandle(ref, () => ({
         update: (type: StatusEffectID | null, progress: number, color: string, pulseClass: string) => {
             if (!containerRef.current || !iconRef.current) return;
 
             if (type === null) {
-                containerRef.current.style.display = 'none';
-            } else {
-                containerRef.current.style.display = 'flex';
-                containerRef.current.style.borderColor = color;
-
-                if (currentPulse.current !== pulseClass) {
-                    if (currentPulse.current) containerRef.current.classList.remove(currentPulse.current);
-                    if (pulseClass && pulseClass.length > 0) containerRef.current.classList.add(pulseClass);
-                    currentPulse.current = pulseClass;
+                if (isShown.current) {
+                    containerRef.current.style.display = 'none';
+                    isShown.current = false;
+                    prevType.current = null;
+                    prevProgQ.current = -1;
                 }
+                return;
+            }
 
+            if (!isShown.current) {
+                containerRef.current.style.display = 'flex';
+                isShown.current = true;
+            }
+
+            if (prevColor.current !== color) {
+                containerRef.current.style.borderColor = color;
+                if (barRef.current) barRef.current.style.backgroundColor = color;
+                prevColor.current = color;
+            }
+
+            if (prevPulse.current !== pulseClass) {
+                if (prevPulse.current) containerRef.current.classList.remove(prevPulse.current);
+                if (pulseClass && pulseClass.length > 0) containerRef.current.classList.add(pulseClass);
+                prevPulse.current = pulseClass;
+            }
+
+            if (prevType.current !== type) {
+                prevType.current = type;
                 const icon = getPerkIcon(type);
                 if (iconRef.current.innerText !== icon) iconRef.current.innerText = icon;
-
-                if (barRef.current) {
-                    barRef.current.style.transform = `scaleX(${progress})`;
-                    barRef.current.style.backgroundColor = color;
-                }
-
                 const name = DataResolver.getPerkName(type);
                 const desc = DataResolver.getPerkDescription(type);
                 containerRef.current.dataset.tooltip = name ? `${t(name)}: ${t(desc)}` : type.toString();
+            }
+
+            if (barRef.current) {
+                const progQ = Math.round(progress * 100);
+                if (prevProgQ.current !== progQ) {
+                    prevProgQ.current = progQ;
+                    barRef.current.style.transform = `scaleX(${progQ * 0.01})`;
+                }
             }
         }
     }));
@@ -128,32 +151,6 @@ const PooledPerkBubble = forwardRef(({ isPassive, isMobileDevice, isLandscapeMod
             onMouseLeave={handleLeave}
             onTouchStart={handleEnter}
             onPointerDown={handleEnter}>
-
-            {/* Custom Shimmer Effect CSS Inject */}
-            <style dangerouslySetInnerHTML={{
-                __html: `
-                @keyframes perkShimmerSlide {
-                    0% { transform: translateX(-150%) skewX(-15deg); }
-                    100% { transform: translateX(250%) skewX(-15deg); }
-                }
-                .hud-perk-shimmer-overlay {
-                    position: absolute;
-                    inset: 0;
-                    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.4), transparent);
-                    width: 60%;
-                    height: 100%;
-                    transform: translateX(-150%);
-                    pointer-events: none;
-                    z-index: 5;
-                }
-                .hud-perk-shimmer .hud-perk-shimmer-overlay {
-                    animation: perkShimmerSlide 0.5s ease-out forwards;
-                }
-                .hud-perk-hovered {
-                    border-color: rgba(251, 146, 60, 0.8) !important;
-                    box-shadow: 0 0 8px rgba(251, 146, 60, 0.4);
-                }
-            `}} />
 
             {/* Linear Shimmer Overlay Element */}
             <div className="hud-perk-shimmer-overlay" />
@@ -255,6 +252,29 @@ export const PerksPanel: React.FC<PerksPanelProps> = React.memo(({
 
     return (
         <div className="flex flex-col gap-2 pointer-events-auto">
+            <style>{`
+                @keyframes perkShimmerSlide {
+                    0% { transform: translateX(-150%) skewX(-15deg); }
+                    100% { transform: translateX(250%) skewX(-15deg); }
+                }
+                .hud-perk-shimmer-overlay {
+                    position: absolute;
+                    inset: 0;
+                    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.4), transparent);
+                    width: 60%;
+                    height: 100%;
+                    transform: translateX(-150%);
+                    pointer-events: none;
+                    z-index: 5;
+                }
+                .hud-perk-shimmer .hud-perk-shimmer-overlay {
+                    animation: perkShimmerSlide 0.5s ease-out forwards;
+                }
+                .hud-perk-hovered {
+                    border-color: rgba(251, 146, 60, 0.8) !important;
+                    box-shadow: 0 0 8px rgba(251, 146, 60, 0.4);
+                }
+            `}</style>
             <div className="flex flex-row items-center gap-2 mt-2 pointer-events-auto overflow-visible whitespace-nowrap">
                 {passivePoolRefs.map((refPointer, i) => (
                     <PooledPerkBubble

@@ -253,12 +253,10 @@ export const EnemySpawner = {
         enemyIndicatorRing.position.y = 0.2; // Match family ring height
         enemyIndicatorRing.visible = false;
 
-        const fillMat = MATERIALS.enemyRingFill.clone();
-        const fill = new THREE.Mesh(GEOMETRY.enemyRingFill, fillMat);
+        const fill = new THREE.Mesh(GEOMETRY.enemyRingFill, MATERIALS.enemyRingFill);
         enemyIndicatorRing.add(fill);
 
-        const borderMat = MATERIALS.enemyRingBorder.clone();
-        const border = new THREE.Mesh(GEOMETRY.enemyRingBorder, borderMat);
+        const border = new THREE.Mesh(GEOMETRY.enemyRingBorder, MATERIALS.enemyRingBorder);
         enemyIndicatorRing.add(border);
 
         g.add(enemyIndicatorRing);
@@ -390,12 +388,10 @@ export const EnemySpawner = {
         bossIndicatorRing.position.y = 0.2; // Match family ring height
         bossIndicatorRing.visible = false;
 
-        const fillMat = MATERIALS.enemyRingFill.clone();
-        const fill = new THREE.Mesh(GEOMETRY.enemyRingFill, fillMat);
+        const fill = new THREE.Mesh(GEOMETRY.enemyRingFill, MATERIALS.enemyRingFill);
         bossIndicatorRing.add(fill);
 
-        const borderMat = MATERIALS.enemyRingBorder.clone();
-        const border = new THREE.Mesh(GEOMETRY.enemyRingBorder, borderMat);
+        const border = new THREE.Mesh(GEOMETRY.enemyRingBorder, MATERIALS.enemyRingBorder);
         bossIndicatorRing.add(border);
 
         boss.add(bossIndicatorRing);

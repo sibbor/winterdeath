@@ -549,27 +549,27 @@ export class ZombieRenderer {
             return;
         }
 
-        // 2. Map enemies to instances (Zero-GC key routing for male/female variants)
-        const walkerM = this.meshes[`${EnemyType.WALKER}_male`];
-        const walkerF = this.meshes[`${EnemyType.WALKER}_female`];
-        const runnerM = this.meshes[`${EnemyType.RUNNER}_male`];
-        const runnerF = this.meshes[`${EnemyType.RUNNER}_female`];
-        const tankM = this.meshes[`${EnemyType.TANK}_male`];
-        const bloaterM = this.meshes[`${EnemyType.BLOATER}_male`];
+        // 2. Map enemies to instances (Zero-GC static key routing — zero template string allocations!)
+        const walkerM = this.meshes['0_male'];
+        const walkerF = this.meshes['0_female'];
+        const runnerM = this.meshes['1_male'];
+        const runnerF = this.meshes['1_female'];
+        const tankM = this.meshes['2_male'];
+        const bloaterM = this.meshes['3_male'];
 
-        const walkerAttrM = this._animAttrs[`${EnemyType.WALKER}_male`];
-        const walkerAttrF = this._animAttrs[`${EnemyType.WALKER}_female`];
-        const runnerAttrM = this._animAttrs[`${EnemyType.RUNNER}_male`];
-        const runnerAttrF = this._animAttrs[`${EnemyType.RUNNER}_female`];
-        const tankAttrM = this._animAttrs[`${EnemyType.TANK}_male`];
-        const bloaterAttrM = this._animAttrs[`${EnemyType.BLOATER}_male`];
+        const walkerAttrM = this._animAttrs['0_male'];
+        const walkerAttrF = this._animAttrs['0_female'];
+        const runnerAttrM = this._animAttrs['1_male'];
+        const runnerAttrF = this._animAttrs['1_female'];
+        const tankAttrM = this._animAttrs['2_male'];
+        const bloaterAttrM = this._animAttrs['3_male'];
 
-        const walkerExtraM = this._animExtraAttrs[`${EnemyType.WALKER}_male`];
-        const walkerExtraF = this._animExtraAttrs[`${EnemyType.WALKER}_female`];
-        const runnerExtraM = this._animExtraAttrs[`${EnemyType.RUNNER}_male`];
-        const runnerExtraF = this._animExtraAttrs[`${EnemyType.RUNNER}_female`];
-        const tankExtraM = this._animExtraAttrs[`${EnemyType.TANK}_male`];
-        const bloaterExtraM = this._animExtraAttrs[`${EnemyType.BLOATER}_male`];
+        const walkerExtraM = this._animExtraAttrs['0_male'];
+        const walkerExtraF = this._animExtraAttrs['0_female'];
+        const runnerExtraM = this._animExtraAttrs['1_male'];
+        const runnerExtraF = this._animExtraAttrs['1_female'];
+        const tankExtraM = this._animExtraAttrs['2_male'];
+        const bloaterExtraM = this._animExtraAttrs['3_male'];
 
         for (let i = 0; i < enemies.length; i++) {
             const e = enemies[i];

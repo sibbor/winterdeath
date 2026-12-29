@@ -250,7 +250,8 @@ export const HudSystem = {
 
                         if (damagedObsCount < MAX_DAMAGED_OBS_HUD) {
                             const item = _damagedObsHudPool[damagedObsCount];
-                            item.id = obs.id || `${obs.position.x}_${obs.position.z}`;
+                            if (!obs.id) obs.id = `${obs.position.x | 0}_${obs.position.z | 0}`;
+                            item.id = obs.id;
                             item.x = screenX;
                             item.y = screenY;
                             item.progress = obs.durability / (obs.maxDurability || 100);

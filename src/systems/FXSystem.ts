@@ -144,8 +144,14 @@ function bakeSettledGore(scene: THREE.Scene, p: ParticleState) {
     imesh.setColorAt(slot, _tempColor.setHex(p.color ?? PARTICLE_COLORS[FXParticleType.GORE]));
     imesh.count = _settledGoreCount;
     imesh.visible = true;
+    imesh.instanceMatrix.clearUpdateRanges();
+    imesh.instanceMatrix.addUpdateRange(slot * 16, 16);
     imesh.instanceMatrix.needsUpdate = true;
-    if (imesh.instanceColor) imesh.instanceColor.needsUpdate = true;
+    if (imesh.instanceColor) {
+        imesh.instanceColor.clearUpdateRanges();
+        imesh.instanceColor.addUpdateRange(slot * 3, 3);
+        imesh.instanceColor.needsUpdate = true;
+    }
 }
 
 // --- O(1) INPLACE GORE RECYCLER ---
@@ -352,6 +358,37 @@ for (let i = 0; i < MAX_ENTITIES.PARTICLE_STATES; i++) {
 export const FXSystem = {
     systemId: SystemID.FX,
     id: 'fx_system',
+
+    setPrecompileVisible: (scene: THREE.Scene, visible: boolean) => {
+        _dummyMatrix.makeTranslation(0, -1000, 0);
+        for (let b = 0; b < _decalBuckets.length; b++) {
+            const imesh = ensureDecalBucketMesh(scene, b);
+            if (visible) {
+                if (imesh.count === 0) {
+                    imesh.setMatrixAt(0, _dummyMatrix);
+                    imesh.instanceMatrix.needsUpdate = true;
+                    imesh.count = 1;
+                }
+                imesh.visible = true;
+            } else {
+                const active = _decalBuckets[b].count;
+                imesh.count = active;
+                imesh.visible = active > 0;
+            }
+        }
+        const gore = ensureSettledGoreMesh(scene);
+        if (visible) {
+            if (gore.count === 0) {
+                gore.setMatrixAt(0, _dummyMatrix);
+                gore.instanceMatrix.needsUpdate = true;
+                gore.count = 1;
+            }
+            gore.visible = true;
+        } else {
+            gore.count = _settledGoreCount;
+            gore.visible = _settledGoreCount > 0;
+        }
+    },
 
     // --- ZERO-GC CIRCULAR RING BUFFERS FOR QUEUES ---
     essentialQueue: new Array<FXSpawnRequest | null>(MAX_PARTICLE_REQUESTS).fill(null),

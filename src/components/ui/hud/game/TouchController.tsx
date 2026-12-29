@@ -35,6 +35,8 @@ const TouchController: React.FC<TouchControllerProps> = React.memo(({ inputState
     const rightZoneRef = useRef<HTMLDivElement>(null);
     const pauseZoneRef = useRef<HTMLDivElement>(null);
     const actionZoneRef = useRef<HTMLDivElement>(null);
+    const reloadBtnRef = useRef<HTMLButtonElement>(null);
+    const dodgeBtnRef = useRef<HTMLButtonElement>(null);
     const debugCamZoneRef = useRef<HTMLDivElement>(null);
     const debugCamActionRef = useRef<'rotL' | 'rotR' | 'zoomIn' | 'zoomOut' | null>(null);
     const debugCamRafRef = useRef<number | null>(null);
@@ -64,33 +66,38 @@ const TouchController: React.FC<TouchControllerProps> = React.memo(({ inputState
         return false;
     };
 
-    // HudStore.subscribe — drives hudVisible via direct DOM, zero React re-renders
+    // HudStore.subscribe — drives hudVisible & isDriving via direct DOM, zero React re-renders
     useEffect(() => {
         let prevVisible: boolean | null = null;
+        let prevDriving: boolean | null = null;
 
         return HudStore.subscribe((state) => {
             const visible = state.hudVisible;
-            if (visible === prevVisible) return;
+            const driving = state.isDriving;
+            if (visible === prevVisible && driving === prevDriving) return;
             prevVisible = visible;
+            prevDriving = driving;
 
             // Opacity on root
             if (rootRef.current) rootRef.current.style.opacity = visible ? '1' : '0';
 
-            // pointer-events on interactive zones
+            // pointer-events on interactive zones (disable right aim/fire zone while driving)
             const pe = visible ? 'auto' : 'none';
             if (leftZoneRef.current) leftZoneRef.current.style.pointerEvents = pe;
-            if (rightZoneRef.current) rightZoneRef.current.style.pointerEvents = pe;
+            if (rightZoneRef.current) rightZoneRef.current.style.pointerEvents = (visible && !driving) ? 'auto' : 'none';
             if (pauseZoneRef.current) pauseZoneRef.current.style.pointerEvents = pe;
             if (actionZoneRef.current) actionZoneRef.current.style.pointerEvents = pe;
             if (debugCamZoneRef.current) debugCamZoneRef.current.style.pointerEvents = pe;
 
-            // Reset inputs when HUD hides
-            if (!visible) {
-                leftTouchId.current = null;
+            // Hide combat-only buttons (Reload & Dodge) while in vehicle; keep Flashlight always accessible!
+            const combatBtnDisplay = driving ? 'none' : 'flex';
+            if (reloadBtnRef.current) reloadBtnRef.current.style.display = combatBtnDisplay;
+            if (dodgeBtnRef.current) dodgeBtnRef.current.style.display = combatBtnDisplay;
+
+            // Reset right stick / firing when entering vehicle or hiding HUD
+            if (!visible || driving) {
                 rightTouchId.current = null;
-                if (inputState?.joystickMove) inputState.joystickMove.set(0, 0);
                 if (inputState?.joystickAim) inputState.joystickAim.set(0, 0);
-                if (leftStickContainerRef.current) leftStickContainerRef.current.style.display = 'none';
                 if (rightStickContainerRef.current) rightStickContainerRef.current.style.display = 'none';
                 const inputManager = (window as any).inputManager;
                 if (inputManager) {
@@ -98,6 +105,13 @@ const TouchController: React.FC<TouchControllerProps> = React.memo(({ inputState
                 } else if (inputState?.actions) {
                     inputState.actions[InputAction.FIRE] = 0;
                 }
+            }
+
+            // Reset left stick when HUD hides
+            if (!visible) {
+                leftTouchId.current = null;
+                if (inputState?.joystickMove) inputState.joystickMove.set(0, 0);
+                if (leftStickContainerRef.current) leftStickContainerRef.current.style.display = 'none';
             }
         });
     }, [inputState]);
@@ -449,10 +463,10 @@ const TouchController: React.FC<TouchControllerProps> = React.memo(({ inputState
                 <button data-action={InputAction.FLASHLIGHT} className="w-11 h-11 rounded-full border border-white/20 bg-black/60 flex items-center justify-center p-2 opacity-80 transition-all duration-75" onTouchStart={handleActionTouchStart} onTouchEnd={handleActionTouchEnd} onTouchCancel={handleActionTouchEnd}>
                     <img src={`${import.meta.env.BASE_URL}assets/icons/ui/icon_flashlight.png`} alt="F" className="w-full h-full object-contain pointer-events-none" />
                 </button>
-                <button data-action={InputAction.RELOAD} className="w-12 h-12 rounded-full border border-white/20 bg-black/60 flex items-center justify-center p-2.5 opacity-80 transition-all duration-75" onTouchStart={handleActionTouchStart} onTouchEnd={handleActionTouchEnd} onTouchCancel={handleActionTouchEnd}>
+                <button ref={reloadBtnRef} data-action={InputAction.RELOAD} className="w-12 h-12 rounded-full border border-white/20 bg-black/60 flex items-center justify-center p-2.5 opacity-80 transition-all duration-75" onTouchStart={handleActionTouchStart} onTouchEnd={handleActionTouchEnd} onTouchCancel={handleActionTouchEnd}>
                     <img src={`${import.meta.env.BASE_URL}assets/icons/ui/icon_reload.png`} alt="R" className="w-full h-full object-contain pointer-events-none" />
                 </button>
-                <button data-action={InputAction.DODGE} className="w-14 h-14 rounded-full border border-red-400/35 bg-black/65 flex items-center justify-center p-3 shadow-[0_0_16px_rgba(255,0,0,0.35)] opacity-85 transition-all duration-75" onTouchStart={handleActionTouchStart} onTouchEnd={handleActionTouchEnd} onTouchCancel={handleActionTouchEnd}>
+                <button ref={dodgeBtnRef} data-action={InputAction.DODGE} className="w-14 h-14 rounded-full border border-red-400/35 bg-black/65 flex items-center justify-center p-3 shadow-[0_0_16px_rgba(255,0,0,0.35)] opacity-85 transition-all duration-75" onTouchStart={handleActionTouchStart} onTouchEnd={handleActionTouchEnd} onTouchCancel={handleActionTouchEnd}>
                     <img src={`${import.meta.env.BASE_URL}assets/icons/ui/icon_dodge.png`} alt="Dodge" className="w-full h-full object-contain pointer-events-none" />
                 </button>
             </div>

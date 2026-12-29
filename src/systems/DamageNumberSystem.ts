@@ -14,6 +14,7 @@ interface DamageText {
     maxLife: number;
     isNumeric: boolean;
     numericValue: number;
+    lastText: string;
 }
 
 const DEFAULT_COLOR = 0xffffff;
@@ -111,11 +112,24 @@ export class DamageNumberSystem implements System {
         const pooled: DamageText = {
             mesh, canvas, ctx, texture,
             active: false, life: 0, maxLife: 0,
-            isNumeric: false, numericValue: 0
+            isNumeric: false, numericValue: 0,
+            lastText: ''
         };
 
         this.pool.push(pooled);
         return pooled;
+    }
+
+    public setPrecompileVisible(visible: boolean) {
+        if (this.pool.length > 0) {
+            const first = this.pool[0];
+            if (visible) {
+                first.mesh.position.set(0, -1000, 0);
+                first.mesh.visible = true;
+            } else {
+                first.mesh.visible = first.active;
+            }
+        }
     }
 
     public spawn(x: number, y: number, z: number, text: string, color: number = 0xffffff) {
@@ -143,13 +157,16 @@ export class DamageNumberSystem implements System {
                     newText = Math.round(t.numericValue).toString();
                 }
 
-                // Update Canvas
-                t.ctx.clearRect(0, 0, 256, 64);
-                t.ctx.fillStyle = 'white';
-                t.ctx.strokeStyle = 'black';
-                t.ctx.strokeText(newText, 128, 32);
-                t.ctx.fillText(newText, 128, 32);
-                t.texture.needsUpdate = true;
+                // Update Canvas only if rendered text changed
+                if (t.lastText !== newText) {
+                    t.lastText = newText;
+                    t.ctx.clearRect(0, 0, 256, 64);
+                    t.ctx.fillStyle = 'white';
+                    t.ctx.strokeStyle = 'black';
+                    t.ctx.strokeText(newText, 128, 32);
+                    t.ctx.fillText(newText, 128, 32);
+                    t.texture.needsUpdate = true;
+                }
 
                 // Reset the lifetime and give it a "Visual POP"
                 t.life = 1.5;
@@ -162,30 +179,40 @@ export class DamageNumberSystem implements System {
             }
         }
 
-        let pooled = undefined;
+        let pooled: DamageText | undefined = undefined;
+        let oldest: DamageText | undefined = undefined;
+        let minLife = Infinity;
         for (let i = 0; i < this.pool.length; i++) {
-            if (!this.pool[i].active) {
-                pooled = this.pool[i];
+            const item = this.pool[i];
+            if (!item.active) {
+                pooled = item;
                 break;
+            }
+            if (item.life < minLife) {
+                minLife = item.life;
+                oldest = item;
             }
         }
 
-        // Fallback if pool is empty (creates a new one dynamically, though rare)
+        // Zero-GC hard pool cap: recycle the oldest active sprite instead of allocating new canvases mid-combat!
         if (!pooled) {
-            pooled = this.createPooledInstance();
+            pooled = oldest || this.createPooledInstance();
         }
 
         // Set mathematical properties
         pooled.isNumeric = isNumeric;
         pooled.numericValue = isNumeric ? parsedValue : 0;
 
-        // Draw new text
-        pooled.ctx.clearRect(0, 0, 256, 64);
-        pooled.ctx.fillStyle = 'white';
-        pooled.ctx.strokeStyle = 'black';
-        pooled.ctx.strokeText(text, 128, 32);
-        pooled.ctx.fillText(text, 128, 32);
-        pooled.texture.needsUpdate = true;
+        // Draw new text only if different from cached texture
+        if (pooled.lastText !== text) {
+            pooled.lastText = text;
+            pooled.ctx.clearRect(0, 0, 256, 64);
+            pooled.ctx.fillStyle = 'white';
+            pooled.ctx.strokeStyle = 'black';
+            pooled.ctx.strokeText(text, 128, 32);
+            pooled.ctx.fillText(text, 128, 32);
+            pooled.texture.needsUpdate = true;
+        }
 
         // Reset visual state
         pooled.mesh.scale.set(3.0, 0.75, 2.0);

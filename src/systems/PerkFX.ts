@@ -252,10 +252,6 @@ export const PerkFX = {
         if (_shieldMesh && _shieldMesh.parent) {
             _shieldMesh.parent.remove(_shieldMesh);
         }
-        if (_shieldMaterial) {
-            _shieldMaterial.dispose();
-            _shieldMaterial = null;
-        }
         if (_stunStarsMesh) {
             if (_stunStarsMesh.parent) _stunStarsMesh.parent.remove(_stunStarsMesh);
             _stunStarsMesh.dispose();
@@ -263,7 +259,12 @@ export const PerkFX = {
         }
 
         // --- TAPERED FULL-HEIGHT SHIELD GEOMETRY (height 1.85m, bottom at y=0, fades out cleanly at crown y=1.85) ---
-        _shieldMaterial = MATERIALS.perkShield.clone();
+        // Reuse shared material instance across sector transitions so WebGL never recompiles on first buff trigger!
+        if (!_shieldMaterial) {
+            _shieldMaterial = MATERIALS.perkShield.clone();
+            _shieldMaterial.userData.isSharedAsset = true;
+        }
+        _shieldMaterial.opacity = 0;
         _shieldMesh = new THREE.Mesh(GEOMETRY.perkShield, _shieldMaterial);
         _shieldMesh.position.set(0, 0.925, 0.46);
         _shieldMesh.rotation.set(0, 0, 0);
@@ -304,6 +305,16 @@ export const PerkFX = {
         }
     },
 
+    /**
+     * Temporarily reveals hidden status meshes (shield + stun stars) during sector shader precompilation
+     * so the very first Reflex Shield / Stun trigger has zero WebGL pipeline compile stutter.
+     */
+    setPrecompileVisible: (visible: boolean) => {
+        if (_shieldMesh) _shieldMesh.visible = visible;
+        if (_shieldMaterial) _shieldMaterial.opacity = visible ? 0.001 : 0;
+        if (_stunStarsMesh) _stunStarsMesh.visible = visible;
+    },
+
     /** Releases cached player material & mesh references on sector dispose/exit or Model Viewer teardown. */
     clear: () => {
         clearBodyTint();
@@ -311,15 +322,11 @@ export const PerkFX = {
         if (_shieldMesh && _shieldMesh.parent) {
             _shieldMesh.parent.remove(_shieldMesh);
         }
-        if (_shieldMaterial) {
-            _shieldMaterial.dispose();
-        }
         if (_stunStarsMesh) {
             if (_stunStarsMesh.parent) _stunStarsMesh.parent.remove(_stunStarsMesh);
             _stunStarsMesh.dispose();
         }
         _shieldMesh = null;
-        _shieldMaterial = null;
         _stunStarsMesh = null;
         _prevShield = false;
         _prevAdrenaline = false;

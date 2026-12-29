@@ -140,8 +140,9 @@ export class PlayerCombatSystem implements System {
             const supportsLaser = this.laserSight.userData.weaponSupportsLaser !== false;
             this.laserSight.visible = !state.vehicle.active && supportsLaser;
         }
-        if (!this.beamCone) {
+        if (!this.beamCone && !(this as any)._beamConeChecked) {
             this.beamCone = (this.playerGroup.getObjectByName('FLASHLIGHT_BEAM') as THREE.Mesh) || null;
+            (this as any)._beamConeChecked = true;
         }
 
         if (!state.vehicle.active && (this.laserSight?.visible || this.beamCone?.visible)) {

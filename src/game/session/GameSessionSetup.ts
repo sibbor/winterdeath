@@ -35,6 +35,7 @@ import { PlayerMovementSystem } from '../../systems/PlayerMovementSystem';
 import { VehicleMovementSystem } from '../../systems/VehicleMovementSystem';
 import { VehicleManager } from '../../systems/VehicleManager';
 import { WeaponHandler } from '../../systems/WeaponHandler';
+import { WeaponFX } from '../../systems/WeaponFX';
 import { EnemyAttackHandler } from '../../entities/enemies/EnemyAttackHandler';
 import { EnemyStatusFX } from '../../entities/enemies/EnemyStatusFX';
 import { RagdollPhysics } from '../../utils/physics/RagdollPhysics';
@@ -300,8 +301,22 @@ export class GameSessionSetup {
             // If we are building LIVE (not warmup), activate systems immediately.
             if (!props.isWarmup) {
                 await this.activateSector(sectorBuildContext, currentSector);
-                // Pre-compile scene shaders & prime POI FBO while loading screen is still up
+                // Pre-compile scene shaders (including all hidden combat/FX/occlusion/footprint pipelines) & prime POI FBO while loading screen is up
+                PerkFX.setPrecompileVisible(true);
+                WeaponFX.setPrecompileVisible(scene, true);
+                FXSystem.setPrecompileVisible(scene, true);
+                EnemyAttackHandler.setPrecompileVisible(scene, true);
+                session.systems.occlusion?.setPrecompileVisible?.(scene, true);
+                session.systems.footprint?.setPrecompileVisible?.(true);
+                session.systems.damageNumber?.setPrecompileVisible?.(true);
                 engine.precompileSceneForCutscenes();
+                PerkFX.setPrecompileVisible(false);
+                WeaponFX.setPrecompileVisible(scene, false);
+                FXSystem.setPrecompileVisible(scene, false);
+                EnemyAttackHandler.setPrecompileVisible(scene, false);
+                session.systems.occlusion?.setPrecompileVisible?.(scene, false);
+                session.systems.footprint?.setPrecompileVisible?.(false);
+                session.systems.damageNumber?.setPrecompileVisible?.(false);
             }
 
             // Handshake: Tell App.tsx to release the loading screen

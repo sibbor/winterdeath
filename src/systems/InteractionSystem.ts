@@ -511,11 +511,11 @@ export class InteractionSystem implements System {
                         }
                     }
                 } else if (meta.ownerId && this.scene) {
-                    // Zero-GC: Lazy-populate owner cache to avoid scene.getObjectByName() full traversal on each 10hz tick.
+                    // Zero-GC: Lazy-populate owner cache (including negative misses) to avoid scene.getObjectByName() traversal on every 10Hz tick.
                     let obj = this.ownerCache.get(meta.ownerId);
-                    if (!obj) {
-                        obj = this.scene.getObjectByName(meta.ownerId) || undefined;
-                        if (obj) this.ownerCache.set(meta.ownerId, obj);
+                    if (obj === undefined) {
+                        obj = this.scene.getObjectByName(meta.ownerId) || null as any;
+                        this.ownerCache.set(meta.ownerId, obj as any);
                     }
                     if (obj) {
                         tx = obj.position.x;

@@ -1394,9 +1394,8 @@ export const EnemyManager = {
             case EnemyDeathState.DROWNED: {
                 enemy.mesh.userData._finalDeathState = EnemyDeathState.DROWNED;
                 let waterY = floorY;
-                if (water) {
-                    water.checkBuoyancy(enemy.mesh.position.x, enemy.mesh.position.y, enemy.mesh.position.z, renderTime);
-                    waterY = _buoyancyResult.waterLevel;
+                if (water && water.sampleWaterStatic(enemy.mesh.position.x, enemy.mesh.position.z)) {
+                    waterY = _buoyancyResult.baseWaterLevel;
                 }
                 _deathPoseScratch.mesh = enemy.mesh;
                 _deathPoseScratch.deathState = EnemyDeathState.DROWNED;
@@ -1543,11 +1542,10 @@ export const EnemyManager = {
 
                     let landedInWater = false;
                     if (enemy.deathVel.y < -5.0 && water) {
-                        water.checkBuoyancy(enemy.mesh.position.x, enemy.mesh.position.y, enemy.mesh.position.z, renderTime);
-                        if (_buoyancyResult.inWater) {
+                        if (water.sampleWaterStatic(enemy.mesh.position.x, enemy.mesh.position.z)) {
                             landedInWater = true;
                             water.spawnRipple(enemy.mesh.position.x, enemy.mesh.position.z, renderTime, 1.2);
-                            if (callbacks.spawnParticle) callbacks.spawnParticle(enemy.mesh.position.x, _buoyancyResult.waterLevel, enemy.mesh.position.z, FXParticleType.SPLASH, 4);
+                            if (callbacks.spawnParticle) callbacks.spawnParticle(enemy.mesh.position.x, _buoyancyResult.baseWaterLevel, enemy.mesh.position.z, FXParticleType.SPLASH, 4);
                         }
                     }
 

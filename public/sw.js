@@ -60,7 +60,7 @@ self.addEventListener('fetch', (event) => {
                               url.pathname.startsWith('/@fs') ||
                               url.pathname.startsWith('/@id') ||
                               url.pathname.includes('/node_modules/') ||
-                              (url.pathname.startsWith('/src/') && (url.pathname.endsWith('.tsx') || url.pathname.endsWith('.ts')));
+                              url.pathname.startsWith('/src/');
 
     if (isViteDevInternal) {
         return; // Fallback to standard browser fetch behavior for dev HMR

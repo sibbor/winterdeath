@@ -307,6 +307,8 @@ export class LootSystem implements System {
         item.rotation.set(Math.random(), Math.random(), 0);
 
         this.updateInstanceMatrix(item);
+        this.instancedMesh.instanceMatrix.clearUpdateRanges();
+        this.instancedMesh.instanceMatrix.addUpdateRange(poolIdx * 16, 16);
         this.instancedMesh.instanceMatrix.needsUpdate = true;
         this.instancedMesh.visible = true;
 

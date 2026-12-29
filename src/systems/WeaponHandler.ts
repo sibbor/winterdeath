@@ -564,9 +564,8 @@ export const WeaponHandler = {
                             const instVy = vy - (g * t);
 
                             if (water) {
-                                water.checkBuoyancy(tx, 0.5, tz, renderTime);
-                                if (_buoyancyResult.inWater) {
-                                    groundY = _buoyancyResult.waterLevel + 0.05;
+                                if (water.sampleWaterStatic(tx, tz)) {
+                                    groundY = _buoyancyResult.baseWaterLevel + 0.05;
                                 } else {
                                     groundY = 0.1;
                                 }

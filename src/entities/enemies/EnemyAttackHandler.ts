@@ -113,13 +113,31 @@ const _v3 = new THREE.Vector3();
 const _v4 = new THREE.Vector3();
 const _v5 = new THREE.Vector3();
 
-// --- SHARED ERUPTING ICICLE RING POOL FOR GÅRDSHERREN (Zero-GC) ---
+// --- SHARED ERUPTING ICICLE RING POOL FOR GÅRDSHERREN (True Zero-GC InstancedMesh + SoA TypedArrays) ---
 const MAX_WORLD_ICICLES = 32;
 let _icicleGeo: THREE.ConeGeometry | null = null;
 let _icicleMat: THREE.MeshStandardMaterial | null = null;
-const _worldIcicles: { mesh: THREE.Mesh; life: number; maxLife: number; targetH: number }[] = [];
+let _icicleInstanced: THREE.InstancedMesh | null = null;
+const _icLife = new Float32Array(MAX_WORLD_ICICLES);
+const _icMaxLife = new Float32Array(MAX_WORLD_ICICLES);
+const _icTargetH = new Float32Array(MAX_WORLD_ICICLES);
+const _icPosX = new Float32Array(MAX_WORLD_ICICLES);
+const _icPosY = new Float32Array(MAX_WORLD_ICICLES);
+const _icPosZ = new Float32Array(MAX_WORLD_ICICLES);
+const _icRotX = new Float32Array(MAX_WORLD_ICICLES);
+const _icRotY = new Float32Array(MAX_WORLD_ICICLES);
+const _icRotZ = new Float32Array(MAX_WORLD_ICICLES);
+const _icScaleW = new Float32Array(MAX_WORLD_ICICLES);
+let _icActiveCount = 0;
+let _icWriteCursor = 0;
 
-function spawnWorldIcicleRing(scene: THREE.Scene, cx: number, cy: number, cz: number, radius: number, count = 16) {
+const _icMat4 = new THREE.Matrix4();
+const _icPos = new THREE.Vector3();
+const _icEuler = new THREE.Euler();
+const _icQuat = new THREE.Quaternion();
+const _icScale = new THREE.Vector3();
+
+function ensureIcicleInstancedMesh(scene: THREE.Scene): THREE.InstancedMesh {
     if (!_icicleGeo) {
         _icicleGeo = new THREE.ConeGeometry(0.28, 1.0, 5);
         _icicleGeo.translate(0, 0.5, 0);
@@ -129,41 +147,99 @@ function spawnWorldIcicleRing(scene: THREE.Scene, cx: number, cy: number, cz: nu
         _icicleMat = createIceMaterial();
         _icicleMat.userData.isSharedAsset = true;
     }
+    if (!_icicleInstanced) {
+        _icicleInstanced = new THREE.InstancedMesh(_icicleGeo, _icicleMat, MAX_WORLD_ICICLES);
+        _icicleInstanced.frustumCulled = false;
+        _icicleInstanced.castShadow = false;
+        _icicleInstanced.receiveShadow = true;
+        _icicleInstanced.count = 0;
+        _icicleInstanced.visible = false;
+        _icicleInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        _icicleInstanced.userData.isSharedAsset = true;
+        _icicleInstanced.userData.isEngineStatic = true;
+    }
+    if (_icicleInstanced.parent !== scene) {
+        scene.add(_icicleInstanced);
+    }
+    return _icicleInstanced;
+}
+
+function spawnWorldIcicleRing(scene: THREE.Scene, cx: number, cy: number, cz: number, radius: number, count = 16) {
+    const imesh = ensureIcicleInstancedMesh(scene);
     for (let i = 0; i < count; i++) {
-        if (_worldIcicles.length >= MAX_WORLD_ICICLES) {
-            const old = _worldIcicles.shift();
-            if (old && old.mesh.parent) old.mesh.parent.remove(old.mesh);
-        }
+        const slot = _icWriteCursor;
+        _icWriteCursor = (_icWriteCursor + 1) % MAX_WORLD_ICICLES;
+
         const ang = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.14;
         const r = radius * (0.85 + Math.random() * 0.18);
-        const mesh = new THREE.Mesh(_icicleGeo, _icicleMat);
-        mesh.position.set(cx + Math.cos(ang) * r, cy, cz + Math.sin(ang) * r);
-        mesh.rotation.set(
-            Math.sin(ang) * (0.18 + Math.random() * 0.16),
-            Math.random() * Math.PI * 2,
-            -Math.cos(ang) * (0.18 + Math.random() * 0.16)
-        );
-        const w = 0.85 + Math.random() * 0.6;
-        mesh.scale.set(w, 0.05, w);
-        scene.add(mesh);
-        _worldIcicles.push({ mesh, life: 1.9, maxLife: 1.9, targetH: 1.35 + Math.random() * 1.25 });
+        _icPosX[slot] = cx + Math.cos(ang) * r;
+        _icPosY[slot] = cy;
+        _icPosZ[slot] = cz + Math.sin(ang) * r;
+        _icRotX[slot] = Math.sin(ang) * (0.18 + Math.random() * 0.16);
+        _icRotY[slot] = Math.random() * Math.PI * 2;
+        _icRotZ[slot] = -Math.cos(ang) * (0.18 + Math.random() * 0.16);
+        _icScaleW[slot] = 0.85 + Math.random() * 0.6;
+        _icLife[slot] = 1.9;
+        _icMaxLife[slot] = 1.9;
+        _icTargetH[slot] = 1.35 + Math.random() * 1.25;
+
+        _icPos.set(_icPosX[slot], _icPosY[slot], _icPosZ[slot]);
+        _icEuler.set(_icRotX[slot], _icRotY[slot], _icRotZ[slot]);
+        _icQuat.setFromEuler(_icEuler);
+        _icScale.set(_icScaleW[slot], 0.05, _icScaleW[slot]);
+        _icMat4.compose(_icPos, _icQuat, _icScale);
+        imesh.setMatrixAt(slot, _icMat4);
     }
+    _icActiveCount = MAX_WORLD_ICICLES;
+    imesh.count = MAX_WORLD_ICICLES;
+    imesh.visible = true;
+    imesh.instanceMatrix.needsUpdate = true;
 }
 
 function stepWorldIcicles(delta: number) {
-    for (let i = _worldIcicles.length - 1; i >= 0; i--) {
-        const ic = _worldIcicles[i];
-        ic.life -= delta;
-        if (ic.life <= 0) {
-            if (ic.mesh.parent) ic.mesh.parent.remove(ic.mesh);
-            _worldIcicles.splice(i, 1);
+    if (!_icicleInstanced || _icActiveCount === 0) return;
+    let alive = 0;
+    for (let i = 0; i < MAX_WORLD_ICICLES; i++) {
+        const life = _icLife[i];
+        if (life <= 0) {
+            _icScale.set(0, 0, 0);
+            _icPos.set(0, -1000, 0);
+            _icQuat.identity();
+            _icMat4.compose(_icPos, _icQuat, _icScale);
+            _icicleInstanced.setMatrixAt(i, _icMat4);
             continue;
         }
-        const age = ic.maxLife - ic.life;
+        const nextLife = life - delta;
+        _icLife[i] = nextLife;
+        if (nextLife <= 0) {
+            _icScale.set(0, 0, 0);
+            _icPos.set(0, -1000, 0);
+            _icQuat.identity();
+            _icMat4.compose(_icPos, _icQuat, _icScale);
+            _icicleInstanced.setMatrixAt(i, _icMat4);
+            continue;
+        }
+        alive++;
+        const age = _icMaxLife[i] - nextLife;
         let hFactor = 1.0;
         if (age < 0.14) hFactor = age / 0.14;
-        else if (ic.life < 0.35) hFactor = ic.life / 0.35;
-        ic.mesh.scale.y = Math.max(0.02, ic.targetH * hFactor);
+        else if (nextLife < 0.35) hFactor = nextLife / 0.35;
+
+        _icPos.set(_icPosX[i], _icPosY[i], _icPosZ[i]);
+        _icEuler.set(_icRotX[i], _icRotY[i], _icRotZ[i]);
+        _icQuat.setFromEuler(_icEuler);
+        _icScale.set(_icScaleW[i], Math.max(0.02, _icTargetH[i] * hFactor), _icScaleW[i]);
+        _icMat4.compose(_icPos, _icQuat, _icScale);
+        _icicleInstanced.setMatrixAt(i, _icMat4);
+    }
+    _icActiveCount = alive;
+    if (alive === 0) {
+        _icicleInstanced.count = 0;
+        _icicleInstanced.visible = false;
+    } else {
+        _icicleInstanced.count = MAX_WORLD_ICICLES;
+        _icicleInstanced.visible = true;
+        _icicleInstanced.instanceMatrix.needsUpdate = true;
     }
 }
 
@@ -196,11 +272,13 @@ function triggerParryReaction(
 }
 
 function clearWorldIcicles() {
-    for (let i = _worldIcicles.length - 1; i >= 0; i--) {
-        const ic = _worldIcicles[i];
-        if (ic.mesh.parent) ic.mesh.parent.remove(ic.mesh);
+    _icLife.fill(0);
+    _icActiveCount = 0;
+    _icWriteCursor = 0;
+    if (_icicleInstanced) {
+        _icicleInstanced.count = 0;
+        _icicleInstanced.visible = false;
     }
-    _worldIcicles.length = 0;
 }
 
 const _lShPos = new THREE.Vector3();
@@ -212,6 +290,24 @@ const _fwdTmp = new THREE.Vector3();
 export const EnemyAttackHandler = {
     updateWorldFX: stepWorldIcicles,
     clearWorldFX: clearWorldIcicles,
+
+    setPrecompileVisible: (scene: THREE.Scene, visible: boolean) => {
+        getGroundCrackMaterial();
+        const imesh = ensureIcicleInstancedMesh(scene);
+        if (visible) {
+            _icPos.set(0, -1000, 0);
+            _icQuat.identity();
+            _icScale.set(0.001, 0.001, 0.001);
+            _icMat4.compose(_icPos, _icQuat, _icScale);
+            imesh.setMatrixAt(0, _icMat4);
+            imesh.instanceMatrix.needsUpdate = true;
+            imesh.count = 1;
+            imesh.visible = true;
+        } else {
+            imesh.count = _icActiveCount > 0 ? MAX_WORLD_ICICLES : 0;
+            imesh.visible = _icActiveCount > 0;
+        }
+    },
 
     /**
      * Shared Gårdsherren FREEZE_JUMP landing burst (icicles + ice shards + frost clouds + frost nova).

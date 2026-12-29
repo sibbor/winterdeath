@@ -87,6 +87,9 @@ const InteractionPrompt: React.FC<InteractionPromptProps> = ({ isMobileDevice })
     // HOT PATH: subscribeFastUpdate — owns all visibility + content updates
     // ============================================================================
     useEffect(() => {
+        let prevPromptId = -999;
+        let prevLabelKey = '';
+
         const handleFastUpdate = (data: any) => {
             if (!shellRef.current) return;
 
@@ -98,20 +101,24 @@ const InteractionPrompt: React.FC<InteractionPromptProps> = ({ isMobileDevice })
                     isActiveRef.current = true;
                 }
 
-                // Update content (Zero-GC: direct DOM mutation)
-                if (labelRef.current && containerRef.current && keyRef.current) {
-                    const id = data.interactionId !== undefined ? data.interactionId : InteractionPromptId.NONE;
-                    const config = PROMPT_CONFIG_MAP[id] || DEFAULT_CONFIG;
+                // Update content ONLY when prompt id or custom label changes (Zero-GC, zero 60Hz t()/DOM reads)
+                const id = data.interactionId !== undefined ? data.interactionId : InteractionPromptId.NONE;
+                const rawLabel = data.interactionLabel || '';
+                if (id !== prevPromptId || rawLabel !== prevLabelKey) {
+                    prevPromptId = id;
+                    prevLabelKey = rawLabel;
+                    if (labelRef.current && containerRef.current && keyRef.current) {
+                        const config = PROMPT_CONFIG_MAP[id] || DEFAULT_CONFIG;
+                        let textKey = config.key;
+                        if (rawLabel && id === InteractionPromptId.NONE) textKey = rawLabel;
 
-                    let textKey = config.key;
-                    if (data.interactionLabel && id === InteractionPromptId.NONE) textKey = data.interactionLabel;
+                        let translatedText = t(textKey);
+                        if (!translatedText || translatedText.trim() === '') translatedText = textKey;
 
-                    let translatedText = t(textKey);
-                    if (!translatedText || translatedText.trim() === '') translatedText = textKey;
-
-                    if (labelRef.current.innerText !== translatedText) labelRef.current.innerText = translatedText;
-                    if (containerRef.current.className !== config.fullContainerClass) containerRef.current.className = config.fullContainerClass;
-                    if (keyRef.current.className !== config.fullKeyClass) keyRef.current.className = config.fullKeyClass;
+                        if (labelRef.current.innerText !== translatedText) labelRef.current.innerText = translatedText;
+                        if (containerRef.current.className !== config.fullContainerClass) containerRef.current.className = config.fullContainerClass;
+                        if (keyRef.current.className !== config.fullKeyClass) keyRef.current.className = config.fullKeyClass;
+                    }
                 }
             } else {
                 if (isActiveRef.current !== false) {
@@ -119,6 +126,8 @@ const InteractionPrompt: React.FC<InteractionPromptProps> = ({ isMobileDevice })
                     shellRef.current.style.transform = `translate(-50%, 10px) ${scaleStr}`;
                     shellRef.current.style.pointerEvents = 'none';
                     isActiveRef.current = false;
+                    prevPromptId = -999;
+                    prevLabelKey = '';
                 }
             }
         };

@@ -191,6 +191,41 @@ const initPools = (scene: THREE.Scene) => {
 
 export const WeaponFX = {
 
+    /**
+     * Initializes pools and temporarily reveals one dummy instance per combat FX pipeline
+     * during sector precompile so first Arc-Cannon, Plasma Beam, or Molotov has zero shader stutter.
+     */
+    setPrecompileVisible: (scene: THREE.Scene, visible: boolean) => {
+        initPools(scene);
+        if (_lightningPool.length > 0) {
+            _lightningPool[0].lineMain.visible = visible;
+            _lightningPool[0].lineCore.visible = visible;
+        }
+        if (_beamPool.length > 0) {
+            _beamPool[0].core.visible = visible;
+            _beamPool[0].sheath.visible = visible;
+            if (visible) {
+                _beamPool[0].core.position.set(0, -1000, 0);
+                _beamPool[0].sheath.position.set(0, -1000, 0);
+            }
+        }
+        if (_firePoolMesh) {
+            if (visible) {
+                _fpPos.set(0, -1000, 0);
+                _fpScale.set(0.001, 0.001, 0.001);
+                _fpQuat.identity();
+                const m = new THREE.Matrix4().compose(_fpPos, _fpQuat, _fpScale);
+                _firePoolMesh.setMatrixAt(0, m);
+                _firePoolMesh.instanceMatrix.needsUpdate = true;
+                _firePoolMesh.count = 1;
+                _firePoolMesh.visible = true;
+            } else {
+                _firePoolMesh.count = 0;
+                _firePoolMesh.visible = false;
+            }
+        }
+    },
+
     reAttach: (scene: THREE.Scene) => {
         if (!_poolsInitialized) {
             initPools(scene);

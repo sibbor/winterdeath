@@ -76,28 +76,36 @@ const ScreenEffect: React.FC = () => {
                 const g = gradientRef.current!;
                 const b = blurOverlayRef.current;
 
-                // 1. Hard reset to neutral DOM state
+                // 1. Hard reset to neutral DOM state (keep blur overlay completely disabled unless explicitly needed!)
+                const needsBlur = hudEffectsQuality && (
+                    effect === EFFECT_DISORIENTED ||
+                    effect === EFFECT_BURNING ||
+                    effect === EFFECT_QUICK_FINGER
+                );
+
                 c.style.opacity = effect === EFFECT_NONE ? '0' : '1';
                 c.style.transform = 'none';
                 c.style.filter = 'none';
-                c.className = 'absolute inset-0 pointer-events-none z-50 overflow-hidden transition-opacity duration-300 ease-out';
+                c.classList.remove('screen-fx-disoriented', 'screen-fx-burning', 'screen-fx-bleeding');
 
-                g.className = 'absolute inset-0 pointer-events-none';
+                g.classList.remove('screen-fx-vignette-disoriented', 'screen-fx-vignette-burning', 'screen-fx-vignette-bleeding');
                 g.style.opacity = '0';
                 g.style.animation = 'none';
 
                 if (b) {
+                    b.classList.remove('screen-fx-blur-disoriented', 'screen-fx-blur-burning');
                     b.style.opacity = '0';
                     b.style.transform = 'scale(1)';
                     b.style.animation = 'none';
-                    if (hudEffectsQuality) {
+                    if (needsBlur) {
+                        b.style.display = 'block';
                         b.style.backdropFilter = 'blur(5px)';
                         b.style.webkitBackdropFilter = 'blur(5px)';
                     } else {
+                        b.style.display = 'none';
                         b.style.backdropFilter = 'none';
                         b.style.webkitBackdropFilter = 'none';
                     }
-                    b.className = 'absolute inset-0 pointer-events-none transition-all duration-700 ease-out';
                 }
 
                 // 2. Apply new effect — CSS keyframes drive continuous animation (high quality only),
@@ -244,14 +252,15 @@ const ScreenEffect: React.FC = () => {
                 }}
             />
 
-            {/* BLUR OVERLAY — additive blur ring, used by disoriented + quickfinger */}
+            {/* BLUR OVERLAY — additive blur ring, mounted hidden with zero backdrop-filter cost until disoriented/burning/quickfinger */}
             <div
                 ref={blurOverlayRef}
                 className="absolute inset-0 pointer-events-none transition-all duration-700 ease-out"
                 style={{
+                    display: 'none',
                     opacity: 0,
-                    backdropFilter: 'blur(5px)',
-                    WebkitBackdropFilter: 'blur(5px)',
+                    backdropFilter: 'none',
+                    WebkitBackdropFilter: 'none',
                     maskImage: 'radial-gradient(circle, transparent 35%, black 80%)',
                     WebkitMaskImage: 'radial-gradient(circle, transparent 35%, black 80%)',
                     transform: 'scale(1.0)'

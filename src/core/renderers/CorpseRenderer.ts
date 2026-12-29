@@ -111,18 +111,18 @@ export class CorpseRenderer {
 
     private resolveBucket(type: EnemyType, isFemale: boolean): CorpseBucket {
         if (type === EnemyType.WALKER) {
-            return this.buckets[isFemale ? `${EnemyType.WALKER}_female` : `${EnemyType.WALKER}_male`];
+            return this.buckets[isFemale ? '0_female' : '0_male'];
         }
         if (type === EnemyType.RUNNER) {
-            return this.buckets[isFemale ? `${EnemyType.RUNNER}_female` : `${EnemyType.RUNNER}_male`];
+            return this.buckets[isFemale ? '1_female' : '1_male'];
         }
         if (type === EnemyType.TANK) {
-            return this.buckets[`${EnemyType.TANK}_male`];
+            return this.buckets['2_male'];
         }
         if (type === EnemyType.BLOATER) {
-            return this.buckets[`${EnemyType.BLOATER}_male`];
+            return this.buckets['3_male'];
         }
-        return this.buckets[`${EnemyType.WALKER}_male`];
+        return this.buckets['0_male'];
     }
 
     /**
@@ -186,9 +186,19 @@ export class CorpseRenderer {
         }
         bucket.mesh.visible = true;
 
+        bucket.mesh.instanceMatrix.clearUpdateRanges();
+        bucket.mesh.instanceMatrix.addUpdateRange(idx * 16, 16);
         bucket.mesh.instanceMatrix.needsUpdate = true;
-        if (bucket.mesh.instanceColor) bucket.mesh.instanceColor.needsUpdate = true;
+        if (bucket.mesh.instanceColor) {
+            bucket.mesh.instanceColor.clearUpdateRanges();
+            bucket.mesh.instanceColor.addUpdateRange(idx * 3, 3);
+            bucket.mesh.instanceColor.needsUpdate = true;
+        }
+        bucket.animAttr.clearUpdateRanges();
+        bucket.animAttr.addUpdateRange(idx * 4, 4);
         bucket.animAttr.needsUpdate = true;
+        bucket.extraAttr.clearUpdateRanges();
+        bucket.extraAttr.addUpdateRange(idx * 4, 4);
         bucket.extraAttr.needsUpdate = true;
     }
 
@@ -236,9 +246,19 @@ export class CorpseRenderer {
         }
         bucket.mesh.visible = true;
 
+        bucket.mesh.instanceMatrix.clearUpdateRanges();
+        bucket.mesh.instanceMatrix.addUpdateRange(idx * 16, 16);
         bucket.mesh.instanceMatrix.needsUpdate = true;
-        if (bucket.mesh.instanceColor) bucket.mesh.instanceColor.needsUpdate = true;
+        if (bucket.mesh.instanceColor) {
+            bucket.mesh.instanceColor.clearUpdateRanges();
+            bucket.mesh.instanceColor.addUpdateRange(idx * 3, 3);
+            bucket.mesh.instanceColor.needsUpdate = true;
+        }
+        bucket.animAttr.clearUpdateRanges();
+        bucket.animAttr.addUpdateRange(idx * 4, 4);
         bucket.animAttr.needsUpdate = true;
+        bucket.extraAttr.clearUpdateRanges();
+        bucket.extraAttr.addUpdateRange(idx * 4, 4);
         bucket.extraAttr.needsUpdate = true;
     }
 

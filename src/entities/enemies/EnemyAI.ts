@@ -334,13 +334,13 @@ export const EnemyAI = {
                 enemy.statusFlags &= ~EnemyFlags.AIRBORNE;
                 enemy.fallStartY = 0;
 
-                // Interaction: Water splashes or Fall damage
+                // Interaction: Water splashes or Fall damage (fast O(1) static check, no Gerstner wave needed!)
                 if (water) {
-                    water.checkBuoyancy(enemy.mesh.position.x, enemy.mesh.position.y, enemy.mesh.position.z, renderTime);
+                    const landedInWater = water.sampleWaterStatic(enemy.mesh.position.x, enemy.mesh.position.z);
                     checkedWaterThisFrame = true;
-                    if (_buoyancyResult.inWater) {
+                    if (landedInWater) {
                         water.spawnRipple(enemy.mesh.position.x, enemy.mesh.position.z, renderTime, 1.5);
-                        callbacks.spawnParticle(enemy.mesh.position.x, _buoyancyResult.waterLevel, enemy.mesh.position.z, FXParticleType.SPLASH, 8);
+                        callbacks.spawnParticle(enemy.mesh.position.x, _buoyancyResult.baseWaterLevel, enemy.mesh.position.z, FXParticleType.SPLASH, 8);
                         if (callbacks.playSound) callbacks.playSound(SoundID.WATER_SPLASH);
                     }
                 }

@@ -666,10 +666,9 @@ export class PlayerMovementSystem implements System {
                         const distSq2D = dx * dx + dz * dz;
 
                         const isBoss = (enemy.statusFlags & 2) !== 0; // EnemyFlags.BOSS = 1 << 1
-                        const baseSoftRad = Math.sqrt(PHYSICS.SOFT_SHOVE_RADIUS_SQ);
                         const minRad = isBoss
                             ? Math.max(1.6, Math.min(2.6, (enemy.hitRadius || 1.8) * 0.72))
-                            : Math.max(baseSoftRad, 0.45 + (enemy.hitRadius || 0.45));
+                            : Math.max(0.7745967, 0.45 + (enemy.hitRadius || 0.45));
                         const minRadSq = minRad * minRad;
 
                         if (distSq2D < minRadSq) {

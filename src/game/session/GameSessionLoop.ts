@@ -463,10 +463,12 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
                         _v1.x += lx * cos + lz * sin;
                         _v1.z += -lx * sin + lz * cos;
 
-                        const maxDist = Math.max(0.1, Math.sqrt((areaX * areaX + areaZ * areaZ) / 4));
-                        const currentDist = Math.sqrt(lx * lx + lz * lz);
                         const isLarge = (areaX * areaZ) > 20;
-                        distFactor = isLarge ? (1.0 + (1.0 - currentDist / maxDist) * 1.5) : 1.0;
+                        if (isLarge) {
+                            const maxDist = Math.max(0.1, Math.sqrt((areaX * areaX + areaZ * areaZ) * 0.25));
+                            const currentDist = Math.sqrt(lx * lx + lz * lz);
+                            distFactor = 1.0 + (1.0 - currentDist / maxDist) * 1.5;
+                        }
                     } else {
                         const spread = EffectPool.spread[i] || 0.4;
                         _v1.x += (Math.random() - 0.5) * spread;

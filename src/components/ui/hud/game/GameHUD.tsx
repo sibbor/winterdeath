@@ -206,17 +206,24 @@ const GameHUD: React.FC<GameHUDProps> = React.memo(({
                     else waveNameRef.current.classList.remove('hud-wave-cleared-text');
                     cache.waveName = data.waveName; cache.waveCleared = isCleared;
                 }
-                const remaining = Math.max(0, Math.min(1, 1.0 - data.waveProgress));
-                if (waveBarRef.current) {
-                    waveBarRef.current.style.transform = `scaleX(${remaining})`;
-                    if (isCleared) waveBarRef.current.classList.add('hud-wave-cleared-bar');
-                    else waveBarRef.current.classList.remove('hud-wave-cleared-bar');
+                if (data.waveProgress !== cache.waveProgress || isCleared !== cache.waveCleared) {
+                    const remaining = Math.max(0, Math.min(1, 1.0 - data.waveProgress));
+                    if (waveBarRef.current) {
+                        waveBarRef.current.style.transform = `scaleX(${remaining})`;
+                        if (isCleared) waveBarRef.current.classList.add('hud-wave-cleared-bar');
+                        else waveBarRef.current.classList.remove('hud-wave-cleared-bar');
+                    }
+                    if (waveTrailBarRef.current) waveTrailBarRef.current.style.transform = `scaleX(${remaining})`;
+                    cache.waveProgress = data.waveProgress;
                 }
-                if (waveTrailBarRef.current) waveTrailBarRef.current.style.transform = `scaleX(${remaining})`;
-                if (waveTextRef.current) {
-                    waveTextRef.current.innerText = `${data.waveKills} / ${data.waveTarget}`;
-                    if (isCleared) waveTextRef.current.classList.add('hud-wave-cleared-text');
-                    else waveTextRef.current.classList.remove('hud-wave-cleared-text');
+                if (data.waveKills !== cache.waveKills || data.waveTarget !== cache.waveTarget || isCleared !== cache.waveCleared) {
+                    if (waveTextRef.current) {
+                        waveTextRef.current.innerText = `${data.waveKills} / ${data.waveTarget}`;
+                        if (isCleared) waveTextRef.current.classList.add('hud-wave-cleared-text');
+                        else waveTextRef.current.classList.remove('hud-wave-cleared-text');
+                    }
+                    cache.waveKills = data.waveKills;
+                    cache.waveTarget = data.waveTarget;
                 }
             } else {
                 if (data.forceReset) {
