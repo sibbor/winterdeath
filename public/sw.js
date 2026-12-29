@@ -1,33 +1,30 @@
 // Service Worker for Vinterdöd - Survival Project (Complete Offline PWA)
-const CACHE_NAME = 'vinterdod-v4';
+const CACHE_NAME = '__VINTERDOD_CACHE_NAME__';
 
-// Essential static assets to pre-cache on install
+// Auto-populated at `npm run build` with EVERY chunk, sector, icon, portrait & texture in dist/
 const PRECACHE_ASSETS = [
     '/',
     '/index.html',
     '/manifest.json',
     '/favicon.ico',
     '/icon-192.png',
-    '/icon-512.png',
-    '/assets/textures/asphalt_bump.png',
-    '/assets/textures/bark_birch_bump.png',
-    '/assets/textures/bark_rough_bump.png',
-    '/assets/textures/brick_bump.png',
-    '/assets/textures/concrete_bump.png',
-    '/assets/textures/snow_bump.png',
-    '/assets/textures/stone_bump.png',
-    '/assets/textures/water_ripple.png'
-];
+    '/icon-512.png'
+]; // __VINTERDOD_PRECACHE_END__
 
-// Install event: pre-cache core assets and skip waiting
+// Install event: pre-cache the ENTIRE game so every sector & feature works 100% offline immediately
 self.addEventListener('install', (event) => {
     event.waitUntil(
         caches.open(CACHE_NAME)
-            .then((cache) => {
-                console.log('[SW] Pre-caching core assets for offline play');
-                return cache.addAll(PRECACHE_ASSETS).catch((err) => {
-                    console.warn('[SW] Pre-cache partial warning:', err);
-                });
+            .then(async (cache) => {
+                console.log(`[SW] Pre-caching ${PRECACHE_ASSETS.length} assets for 100% offline play...`);
+                // Cache each asset individually so a single optional file never aborts the full offline bundle
+                await Promise.allSettled(
+                    PRECACHE_ASSETS.map((url) =>
+                        cache.add(new Request(url, { cache: 'reload' })).catch((err) => {
+                            console.warn('[SW] Skipped asset during precache:', url, err);
+                        })
+                    )
+                );
             })
             .then(() => self.skipWaiting())
     );
