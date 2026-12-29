@@ -646,8 +646,16 @@ export function resetGameSessionState(state: GameSessionState, props: any): void
     state.triggers.hasNearestCollectible = false;
     state.enemies.bossSpawned = false;
     state.enemies.activeBoss = null;
+    state.enemies.bossDefeatedTime = 0;
 
     // 7. World & Collision
+    state.sectorState.waveActive = false;
+    state.sectorState.waveDisabled = false;
+    state.sectorState.waveName = '';
+    state.sectorState.waveKills = 0;
+    state.sectorState.waveTarget = 0;
+    state.sectorState.waveProgress = 0;
+
     if (props.gameState.sectorState) {
         const src = props.gameState.sectorState;
         const dest = state.sectorState;

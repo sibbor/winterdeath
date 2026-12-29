@@ -370,6 +370,7 @@ export const WeaponHandler = {
 
                     if (WeaponHandler.consumeAmmo(state, wepId)) {
                         WeaponFX.createMuzzleEffect(scene, wepId, _v2, _v3);
+                        haptic.continuous();
                     }
                 } else {
                     if (wepId === WeaponID.FLAMETHROWER) {

@@ -70,6 +70,7 @@ const GameHUD: React.FC<GameHUDProps> = React.memo(({
     // Context tooltips state (Cold Path — allocated during hovering interactions only)
     const [tooltipContent, setTooltipContent] = useState<string | null>(null);
     const tooltipTimeout = useRef<any>(null);
+    const waveHideTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     // ============================================================================
     // HOT PATH DOM NODES: Pre-allocated pointers for Direct Ref Manipulation
@@ -185,6 +186,11 @@ const GameHUD: React.FC<GameHUDProps> = React.memo(({
             }
 
             if (data.waveActive) {
+                if (waveHideTimeout.current) {
+                    clearTimeout(waveHideTimeout.current);
+                    waveHideTimeout.current = null;
+                }
+                cache.waveActive = true;
                 if (wavePanelRef.current && wavePanelRef.current.style.display !== 'flex') {
                     const el = wavePanelRef.current;
                     el.style.display = 'flex';
@@ -213,11 +219,34 @@ const GameHUD: React.FC<GameHUDProps> = React.memo(({
                     else waveTextRef.current.classList.remove('hud-wave-cleared-text');
                 }
             } else {
-                if (wavePanelRef.current && wavePanelRef.current.style.display !== 'none') {
-                    wavePanelRef.current.classList.remove('animate-wave-appear');
-                    wavePanelRef.current.classList.add('animate-boss-killed');
-                    const ref = wavePanelRef.current;
-                    setTimeout(() => { if (!prevTelemetry.current.waveActive && ref) { ref.style.display = 'none'; ref.classList.remove('animate-boss-killed'); } }, 1500);
+                if (data.forceReset) {
+                    if (waveHideTimeout.current) {
+                        clearTimeout(waveHideTimeout.current);
+                        waveHideTimeout.current = null;
+                    }
+                    cache.waveActive = false;
+                    cache.waveName = '';
+                    cache.waveCleared = false;
+                    if (wavePanelRef.current) {
+                        wavePanelRef.current.style.display = 'none';
+                        wavePanelRef.current.classList.remove('animate-wave-appear', 'animate-boss-killed', 'animate-wave-disappear');
+                    }
+                } else if (cache.waveActive) {
+                    cache.waveActive = false;
+                    cache.waveName = '';
+                    if (wavePanelRef.current && wavePanelRef.current.style.display !== 'none') {
+                        wavePanelRef.current.classList.remove('animate-wave-appear');
+                        wavePanelRef.current.classList.add('animate-boss-killed');
+                        const ref = wavePanelRef.current;
+                        if (waveHideTimeout.current) clearTimeout(waveHideTimeout.current);
+                        waveHideTimeout.current = setTimeout(() => {
+                            waveHideTimeout.current = null;
+                            if (!prevTelemetry.current.waveActive && ref) {
+                                ref.style.display = 'none';
+                                ref.classList.remove('animate-boss-killed');
+                            }
+                        }, 1500);
+                    }
                 }
                 if (waveNameRef.current) waveNameRef.current.classList.remove('hud-wave-cleared-text');
                 if (waveBarRef.current) waveBarRef.current.classList.remove('hud-wave-cleared-bar');
@@ -285,7 +314,14 @@ const GameHUD: React.FC<GameHUDProps> = React.memo(({
             }
         };
 
-        return HudStore.subscribeFastUpdate(handleFastUpdate);
+        const unsub = HudStore.subscribeFastUpdate(handleFastUpdate);
+        return () => {
+            unsub();
+            if (waveHideTimeout.current) {
+                clearTimeout(waveHideTimeout.current);
+                waveHideTimeout.current = null;
+            }
+        };
     }, []);
 
     const showTooltip = useCallback((text: string) => {

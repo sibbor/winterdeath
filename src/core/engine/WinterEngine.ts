@@ -215,8 +215,22 @@ export class WinterEngine {
     private warmupPoiPostPass() {
         try {
             this.ensurePoiPostPass();
-            if (this._poiQuad && this.camera?.threeCamera) {
-                this.renderer.compile(this._poiQuad, this.camera.threeCamera);
+            if (this._poiTarget && this._poiQuad && this._poiUniforms) {
+                const dbSize = this.renderer.getDrawingBufferSize(this._poiResizeScratch);
+                const tw = Math.max(2, Math.floor(dbSize.x));
+                const th = Math.max(2, Math.floor(dbSize.y));
+                if (this._poiTarget.width !== tw || this._poiTarget.height !== th) {
+                    this._poiTarget.setSize(tw, th);
+                    this._poiUniforms.uResolution.value.set(tw, th);
+                }
+                // Warm up both the FBO allocation and the _screenQuadCamera blit shader so first POI/Dialogue never stutters
+                const prevFocus = this._poiUniforms.uFocus.value;
+                this._poiUniforms.uFocus.value = 0.5;
+                this.renderer.setRenderTarget(this._poiTarget);
+                this.renderer.clear();
+                this.renderer.setRenderTarget(null);
+                this.renderer.render(this._poiQuad as any, _screenQuadCamera);
+                this._poiUniforms.uFocus.value = prevFocus;
             }
         } catch {
             // Safe fallback if headless/uninitialized
@@ -514,6 +528,9 @@ export class WinterEngine {
         }
         container.appendChild(this.renderer.domElement);
         this.handleResize();
+
+        // Warm up cutscene DoF/Bloom FBO at the real mounted canvas resolution so the very first POI/Dialogue never stutters
+        this.warmupPoiPostPass();
 
         // Vinterdöd Cold-Boot Fix: Force an initial sync of all environmental systems
         // to the default scene to ensure fog, sky, and weather are visible on launch.

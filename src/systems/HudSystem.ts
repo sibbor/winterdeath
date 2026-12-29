@@ -85,7 +85,8 @@ const _fastUpdateDetail = {
     interactionX: 0,
     interactionY: 0,
     damagedObstacles: [] as any[],
-    hudEffectsQuality: true
+    hudEffectsQuality: true,
+    forceReset: false
 };
 
 export const HudSystem = {
@@ -677,6 +678,41 @@ export const HudSystem = {
         _bufferB.dialogueActive = false;
         _bufferA.discoveryActive = false;
         _bufferB.discoveryActive = false;
+
+        _bufferA.waveActive = false;
+        _bufferA.waveName = '';
+        _bufferA.waveProgress = 0;
+        _bufferA.waveKills = 0;
+        _bufferA.waveTarget = 0;
+        _bufferB.waveActive = false;
+        _bufferB.waveName = '';
+        _bufferB.waveProgress = 0;
+        _bufferB.waveKills = 0;
+        _bufferB.waveTarget = 0;
+
+        _bufferA.bossActive = false;
+        _bufferB.bossActive = false;
+
+        _fastUpdateDetail.waveActive = false;
+        _fastUpdateDetail.waveName = '';
+        _fastUpdateDetail.waveProgress = 0;
+        _fastUpdateDetail.waveKills = 0;
+        _fastUpdateDetail.waveTarget = 0;
+        _fastUpdateDetail.waveIndicatorActive = false;
+        _fastUpdateDetail.bossHpP = -1;
+
+        HudStore.patch({
+            waveActive: false,
+            waveName: '',
+            waveProgress: 0,
+            waveKills: 0,
+            waveTarget: 0,
+            bossActive: false
+        });
+
+        _fastUpdateDetail.forceReset = true;
+        HudStore.emitFastUpdate(_fastUpdateDetail);
+        _fastUpdateDetail.forceReset = false;
     }
 
 };

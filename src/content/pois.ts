@@ -49,7 +49,8 @@ export enum PoiID {
 export enum PoiCameraPreset {
     FACADE = 0,
     LARGE_BUILDING = 1,
-    TALL_TOWER = 2
+    TALL_TOWER = 2,
+    WALL_PORTAL = 3
 }
 
 export interface PoiCameraProfile {
@@ -119,12 +120,12 @@ export const POIS: Record<PoiID, PoiDefinition> = {
     [PoiID.S1_TRAIN_TUNNEL]: {
         id: PoiID.S1_TRAIN_TUNNEL, sector: 1, index: 1, type: PoiType.TRAIN_TUNNEL,
         displayNameKey: 'pois.1.1.title', descriptionKey: 'pois.1.1.description', reactionKey: 'pois.1.1.reaction',
-        cameraProfile: { preset: PoiCameraPreset.LARGE_BUILDING, heroYaw: 0, focusHeight: 5.5, orbitRadius: 28, droneHeight: 14 }
+        cameraProfile: { preset: PoiCameraPreset.WALL_PORTAL, heroYaw: -Math.PI * 0.5, focusHeight: 3.5, orbitRadius: 20, droneHeight: 6.5 }
     },
     [PoiID.S1_CAVE_ENTRANCE]: {
         id: PoiID.S1_CAVE_ENTRANCE, sector: 1, index: 2, type: PoiType.CAVE_ENTRANCE,
         displayNameKey: 'pois.1.2.title', descriptionKey: 'pois.1.2.description', reactionKey: 'pois.1.2.reaction',
-        cameraProfile: { preset: PoiCameraPreset.FACADE, heroYaw: Math.PI * 0.5, focusHeight: 5.0, orbitRadius: 24, droneHeight: 13 }
+        cameraProfile: { preset: PoiCameraPreset.WALL_PORTAL, heroYaw: Math.PI * 0.5, focusHeight: 3.2, orbitRadius: 16, droneHeight: 5.5 }
     },
     [PoiID.S1_MOUNTAIN_VAULT]: {
         id: PoiID.S1_MOUNTAIN_VAULT, sector: 1, index: 3, type: PoiType.MOUNTAIN_VAULT,

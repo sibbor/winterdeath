@@ -177,7 +177,9 @@ class CutsceneCameraController {
             ? 5600
             : profile.preset === PoiCameraPreset.LARGE_BUILDING
                 ? 4800
-                : 4200;
+                : profile.preset === PoiCameraPreset.WALL_PORTAL
+                    ? 3600
+                    : 4200;
         this.returnDur = 1000;
         this.skipping = false;
         this.needsPlayerSetup = true;
@@ -316,29 +318,41 @@ class CutsceneCameraController {
             engine.setPoiFocus(1.0);
 
             const liftBlend = THREE.MathUtils.smoothstep(Math.min(1, p / 0.25), 0, 1);
-            const sweepStart = this.approachAngle;
             const heroCenter = this.heroAngle;
-            const deltaToHero = shortestAngleDelta(sweepStart, heroCenter);
-            const sweepSign = deltaToHero >= 0 ? 1 : -1;
-            const extraArc = this.preset === PoiCameraPreset.TALL_TOWER ? 1.85 : this.preset === PoiCameraPreset.LARGE_BUILDING ? 1.25 : 0.95;
-            const totalArc = deltaToHero + sweepSign * extraArc;
-            const easedArcT = p - 0.08 * Math.sin(p * Math.PI * 2);
-            const currAngle = sweepStart + totalArc * THREE.MathUtils.clamp(easedArcT, 0, 1);
-
+            let currAngle: number;
             let orbitR = this.orbitRadius;
             let orbitY = this.droneHeight;
             let lookY = this.focusHeight;
 
-            if (this.preset === PoiCameraPreset.TALL_TOWER) {
-                const climbT = THREE.MathUtils.smoothstep(Math.max(0, (p - 0.35) / 0.65), 0, 1);
-                orbitY = THREE.MathUtils.lerp(this.droneHeight, this.topHeight + 5.0, climbT);
-                lookY = THREE.MathUtils.lerp(this.focusHeight, this.topHeight - 2.0, climbT);
-                orbitR = THREE.MathUtils.lerp(this.orbitRadius, Math.max(15.0, this.orbitRadius * 0.72), climbT);
-            } else if (this.preset === PoiCameraPreset.LARGE_BUILDING) {
-                orbitY = this.droneHeight + Math.sin(p * Math.PI) * 5.0;
-                orbitR = this.orbitRadius * (1.0 + Math.sin(p * Math.PI) * 0.08);
+            if (this.preset === PoiCameraPreset.WALL_PORTAL) {
+                // Keep camera strictly in front of mountain/cliff-embedded portals and dolly in toward the opening
+                const approachOffset = THREE.MathUtils.clamp(shortestAngleDelta(heroCenter, this.approachAngle), -0.18, 0.18);
+                const startA = heroCenter + approachOffset;
+                const endA = heroCenter;
+                const easeP = THREE.MathUtils.smoothstep(p, 0, 1);
+                currAngle = THREE.MathUtils.lerp(startA, endA, easeP);
+                orbitR = THREE.MathUtils.lerp(this.orbitRadius * 1.15, this.orbitRadius * 0.72, easeP);
+                orbitY = THREE.MathUtils.lerp(this.droneHeight, this.focusHeight + 1.2, easeP);
             } else {
-                orbitY = this.droneHeight + Math.sin(p * Math.PI) * 2.2;
+                const sweepStart = this.approachAngle;
+                const deltaToHero = shortestAngleDelta(sweepStart, heroCenter);
+                const sweepSign = deltaToHero >= 0 ? 1 : -1;
+                const extraArc = this.preset === PoiCameraPreset.TALL_TOWER ? 1.85 : this.preset === PoiCameraPreset.LARGE_BUILDING ? 1.25 : 0.95;
+                const totalArc = deltaToHero + sweepSign * extraArc;
+                const easedArcT = p - 0.08 * Math.sin(p * Math.PI * 2);
+                currAngle = sweepStart + totalArc * THREE.MathUtils.clamp(easedArcT, 0, 1);
+
+                if (this.preset === PoiCameraPreset.TALL_TOWER) {
+                    const climbT = THREE.MathUtils.smoothstep(Math.max(0, (p - 0.35) / 0.65), 0, 1);
+                    orbitY = THREE.MathUtils.lerp(this.droneHeight, this.topHeight + 5.0, climbT);
+                    lookY = THREE.MathUtils.lerp(this.focusHeight, this.topHeight - 2.0, climbT);
+                    orbitR = THREE.MathUtils.lerp(this.orbitRadius, Math.max(15.0, this.orbitRadius * 0.72), climbT);
+                } else if (this.preset === PoiCameraPreset.LARGE_BUILDING) {
+                    orbitY = this.droneHeight + Math.sin(p * Math.PI) * 5.0;
+                    orbitR = this.orbitRadius * (1.0 + Math.sin(p * Math.PI) * 0.08);
+                } else {
+                    orbitY = this.droneHeight + Math.sin(p * Math.PI) * 2.2;
+                }
             }
 
             const targetX = _targetPos.x + Math.sin(currAngle) * orbitR;

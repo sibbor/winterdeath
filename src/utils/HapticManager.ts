@@ -3,23 +3,34 @@
  * Silently no-ops on desktop or when the Vibration API is unavailable.
  */
 
+let _lastVibrateTime = 0;
+
 const canVibrate = (): boolean =>
     typeof navigator !== 'undefined' && 'vibrate' in navigator && typeof navigator.vibrate === 'function';
 
-const doVibrate = (pattern: number | number[]) => {
-    if (canVibrate()) {
-        try {
-            navigator.vibrate(pattern);
-        } catch (e) {
-            // Silently fail if blocked by browser policy
-        }
+const doVibrate = (pattern: number | number[], minIntervalMs: number = 0) => {
+    if (!canVibrate()) return;
+    if (minIntervalMs > 0) {
+        const now = performance.now();
+        if (now - _lastVibrateTime < minIntervalMs) return;
+        _lastVibrateTime = now;
+    }
+    try {
+        navigator.vibrate(pattern);
+    } catch {
+        // Silently fail if blocked by browser policy
     }
 };
 
 export const haptic = {
-    /** Short pulse — fired on every gun shot. */
+    /** Short crisp pulse — fired on gunshots (debounced so rapid-fire SMG never cancels itself on Pixel linear actuators). */
     gunshot(): void {
-        doVibrate(30);
+        doVibrate(25, 45);
+    },
+
+    /** Light hum pulse — fired periodically during continuous weapons (Flamethrower / Arc-Cannon). */
+    continuous(): void {
+        doVibrate(18, 95);
     },
 
     /** Two-stage pulse — mag out then mag in feel. */

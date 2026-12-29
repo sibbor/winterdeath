@@ -223,10 +223,7 @@ export class EnemyWaveSystem implements System {
     }
 
     clear(): void {
+        this.reset();
         this.session = null;
-        this.waveQueue = [];
-        this.currentWaveIndex = -1;
-        this.chainCallback = null;
-        this.isChainActive = false;
     }
 }

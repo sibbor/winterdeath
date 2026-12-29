@@ -909,7 +909,8 @@ export const Sector1: SectorDef = {
         }
 
         // Hysteresis on hiding outside mountain/ground so walking near the cave threshold never flickers!
-        const deepInsideCave = insideCave && playerPos.z < -81;
+        const passedCaveTunnel = playerPos.x <= 96 || playerPos.z <= -81;
+        const deepInsideCave = insideCave && passedCaveTunnel;
         const clearlyOutsideCave = !insideCave && playerPos.z > -74;
         if (deepInsideCave || clearlyOutsideCave) {
             const hideOutside = deepInsideCave;
@@ -942,14 +943,14 @@ export const Sector1: SectorDef = {
             }
         }
 
-        // Smooth non-blocking camera tilt/zoom when approaching the cave entrance so the player sees the beams & opening clearly
-        // (Never uses setCameraOverride, because cameraOverride sets session.inputDisabled = true!)
+        // Smooth non-blocking camera tilt/zoom when approaching the cave entrance so the player sees the beams & opening clearly.
+        // Releases immediately once the player exits the entrance tunnel at (96, -81).
         const caveX = LOCATIONS.POIS.CAVE_ENTRANCE.x;
         const caveZ = LOCATIONS.POIS.CAVE_ENTRANCE.z;
         const dxCave = playerPos.x - caveX;
         const dzCave = playerPos.z - caveZ;
         const distCaveSq = dxCave * dxCave + dzCave * dzCave;
-        const inEntranceViewZone = !deepInsideCave && !gameState.ui.cinematicActive && distCaveSq < 28 * 28 && playerPos.z > -80;
+        const inEntranceViewZone = !passedCaveTunnel && !deepInsideCave && !gameState.ui.cinematicActive && distCaveSq < 28 * 28;
         const cam = (ctx as any)?.engine?.camera || (events as any)?.engine?.camera;
         if (cam && typeof cam.setHeightMod === 'function' && typeof cam.setAngle === 'function') {
             if (inEntranceViewZone) {
