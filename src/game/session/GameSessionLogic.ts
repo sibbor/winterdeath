@@ -288,17 +288,17 @@ export class GameSessionLogic {
      * Prevents callback hell by providing a single entry point for all narrative triggers.
      */
     startCinematic(target?: THREE.Object3D | null, sectorId?: number, dialogueId?: number, params?: any) {
-        const sys = this.systems.cinematic;
+        const sys = this.systems.dialogue;
         if (sys) sys.startCinematic(this, target || null, sectorId ?? this.sectorId, dialogueId || 0, params);
     }
 
     stopCinematic() {
-        const sys = this.systems.cinematic;
+        const sys = this.systems.dialogue;
         if (sys) sys.stop();
     }
 
     playCinematicLine(index: number) {
-        const sys = this.systems.cinematic;
+        const sys = this.systems.dialogue;
         if (sys) sys.playLine(index);
     }
 

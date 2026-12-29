@@ -222,7 +222,7 @@ export interface HudState {
   dialogueActive: boolean;
   dialogueText: string;
   dialogueSpeaker: string;
-  cinematicActive: boolean;
+  dialogueCinematicActive: boolean;
 
   interactionActive: boolean;
   interactionType: InteractionType;

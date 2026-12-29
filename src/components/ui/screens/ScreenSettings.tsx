@@ -173,6 +173,11 @@ const GraphicsTab: React.FC<GraphicsTabProps> = React.memo(({ tempGraphics, setT
         UISounds.playClick();
     }, [setTempGraphics]);
 
+    const toggleCorpseShadows = useCallback(() => {
+        setTempGraphics(prev => ({ ...prev, corpseShadows: prev.corpseShadows === false ? true : false }));
+        UISounds.playClick();
+    }, [setTempGraphics]);
+
     const toggleVolumetricFog = useCallback(() => {
         setTempGraphics(prev => ({ ...prev, volumetricFog: !prev.volumetricFog }));
         UISounds.playClick();
@@ -242,6 +247,33 @@ const GraphicsTab: React.FC<GraphicsTabProps> = React.memo(({ tempGraphics, setT
                             {t(q.key)}
                         </TacticalButton>
                     ))}
+                </div>
+            </TacticalCard>
+
+            <TacticalCard
+                onClick={toggleCorpseShadows}
+                color={0x3b82f6}
+                className="w-full shrink-0 flex flex-col md:flex-row justify-between items-start md:items-center cursor-pointer group gap-4 p-4 md:p-6"
+            >
+                <div>
+                    <h3 className="text-xl font-semibold text-white uppercase tracking-wider mb-1 group-hover:text-blue-300 transition-colors">{t('ui.corpse_shadows')}</h3>
+                    <p className="text-gray-400 text-xs font-mono">{t('ui.corpse_shadows_sub')}</p>
+                </div>
+                <div className="flex gap-2">
+                    <TacticalButton
+                        onClick={(e) => { e.stopPropagation(); setTempGraphics(prev => ({ ...prev, corpseShadows: true })); UISounds.playClick(); }}
+                        variant={tempGraphics.corpseShadows !== false ? 'primary' : 'secondary'}
+                        className="px-4 py-1"
+                    >
+                        {t('ui.on')}
+                    </TacticalButton>
+                    <TacticalButton
+                        onClick={(e) => { e.stopPropagation(); setTempGraphics(prev => ({ ...prev, corpseShadows: false })); UISounds.playClick(); }}
+                        variant={tempGraphics.corpseShadows === false ? 'primary' : 'secondary'}
+                        className="px-4 py-1"
+                    >
+                        {t('ui.off')}
+                    </TacticalButton>
                 </div>
             </TacticalCard>
 

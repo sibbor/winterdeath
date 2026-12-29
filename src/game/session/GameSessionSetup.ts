@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { TriggerSystem } from '../../systems/TriggerSystem';
+import { CutsceneCameraSystem } from '../../systems/CutsceneCameraSystem';
 import { GameCanvasProps } from '../../types/CanvasTypes';
 import { MapItem, DiscoveryType } from '../../components/ui/hud/game/HudTypes';
 import { DeathPhase } from '../../types/SessionTypes';
@@ -51,7 +52,7 @@ import { InteractionSystem } from '../../systems/InteractionSystem';
 import { EnemySystem } from '../../systems/EnemySystem';
 import { SectorSystem } from '../../systems/SectorSystem';
 import { FamilySystem } from '../../systems/FamilySystem';
-import { CinematicSystem } from '../../systems/CinematicSystem';
+import { DialogueSystem } from '../../systems/DialogueSystem';
 import { DeathSystem } from '../../systems/DeathSystem';
 import { DataResolver } from '../../core/data/DataResolver';
 import { CombatEngine } from './CombatEngine';
@@ -1083,7 +1084,7 @@ export class GameSessionSetup {
             setFoundMember: (id: FamilyMemberID) => ctx.ui.setFoundMember && ctx.ui.setFoundMember(id)
         }));
 
-        session.attachSystem(new CinematicSystem({
+        session.attachSystem(new DialogueSystem({
             cinematicRef: refs.cinematicRef, camera: engine.camera as any, playerMeshRef: refs.playerMeshRef as any,
             dialogueRef: refs.dialogueRef, activeFamilyMembers: refs.activeFamilyMembers,
             callbacks: {
@@ -1204,6 +1205,7 @@ export class GameSessionSetup {
         engine.input.clearActions();
         engine.input.state.flashlightOn = true;
         WeaponHandler.stopContinuousSounds();
+        CutsceneCameraSystem.reset(engine);
         audioEngine.setReverb(0);
         audioEngine.stopAllGameplayLoops(0.1);
         audioEngine.setSnapshot(AudioSnapshot.GAMEPLAY, 0.15);
@@ -1397,7 +1399,7 @@ export class GameSessionSetup {
         session.systems.interaction?.clear();
         session.systems.enemyDetection?.clear();
         session.systems.enemyWave?.reset();
-        session.systems.cinematic?.clear();
+        session.systems.dialogue?.clear();
         engine.systems.water?.resetForRespawn();
         NavigationSystem.reset();
         UIEventRingBuffer.clear();
@@ -1587,6 +1589,7 @@ export class GameSessionSetup {
         }
 
         WeaponHandler.stopContinuousSounds();
+        CutsceneCameraSystem.reset(engine);
         audioEngine.setReverb(0);
         audioEngine.stopAllGameplayLoops(0.1);
         audioEngine.setSnapshot(AudioSnapshot.GAMEPLAY, 0.15);

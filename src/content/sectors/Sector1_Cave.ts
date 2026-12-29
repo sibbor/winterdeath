@@ -78,18 +78,21 @@ export const generateCaveSystem = async (ctx: SectorBuildContext, innerCave: THR
     for (let i = 0; i < allSpaces.length; i++) {
         const s = allSpaces[i];
         const floorMat = MATERIALS.gravel.clone();
-        floorMat.bumpScale = 0.5;
+        floorMat.color.setHex(0x3a3c42); // Darker wet cavern stone floor
+        floorMat.roughness = 0.72;
+        floorMat.metalness = 0.12;
+        floorMat.bumpScale = 0.85;
         if (floorMat.map) {
             floorMat.map = floorMat.map.clone();
             floorMat.map.wrapS = THREE.RepeatWrapping;
             floorMat.map.wrapT = THREE.RepeatWrapping;
-            floorMat.map.repeat.set(s.w / 48, s.d / 48);
+            floorMat.map.repeat.set(s.w / 18, s.d / 18);
         }
         if (floorMat.bumpMap) {
             floorMat.bumpMap = floorMat.bumpMap.clone();
             floorMat.bumpMap.wrapS = THREE.RepeatWrapping;
             floorMat.bumpMap.wrapT = THREE.RepeatWrapping;
-            floorMat.bumpMap.repeat.set(s.w / 48, s.d / 48);
+            floorMat.bumpMap.repeat.set(s.w / 18, s.d / 18);
         }
 
         const floor = new THREE.Mesh(new THREE.PlaneGeometry(s.w, s.d), floorMat);
@@ -100,6 +103,19 @@ export const generateCaveSystem = async (ctx: SectorBuildContext, innerCave: THR
         floor.receiveShadow = true;
         innerCave.add(floor);
         await yieldIfBudgetExceeded();
+    }
+
+    // --- REFLECTIVE WATER PUDDLES (shallow 0.35m water bodies for ripples, reflections, splash FX & sound!) ---
+    const puddleCoords: Array<[number, number, number]> = [
+        [96, -84, 3.8],   // Lobby puddle near entrance
+        [100, -110, 2.8], // Lobby <-> Social1 corridor
+        [144, -150, 4.2], // Material room leak
+        [125, -200, 3.2], // Mess <-> Food corridor
+        [66, -186, 4.8],  // Boss arena shallow meltwater pool
+    ];
+    for (let i = 0; i < puddleCoords.length; i++) {
+        const [px, pz, pr] = puddleCoords[i];
+        SectorBuilder.addLake(ctx, px, pz, pr, 0.35);
     }
 
     // Helpers
@@ -195,7 +211,7 @@ export const generateCaveSystem = async (ctx: SectorBuildContext, innerCave: THR
 
     // --- WALL GENERATION (Optimized) ---
     const wallGeometries: THREE.BufferGeometry[] = [];
-    const wallHeight = 6;
+    const wallHeight = 5.5; // Low top-down friendly height so foreground walls never block the player!
     const wallThick = 4.0;
 
     // Helper to add UVs properly to a box geometry so textures tile based on world size
@@ -306,11 +322,14 @@ export const generateCaveSystem = async (ctx: SectorBuildContext, innerCave: THR
         }
     }
 
-    // --- FINALIZE WALLS (Merge) ---
+    // --- FINALIZE WALLS (Merge) + Organic rock outcrops along straight walls & corners ---
     if (wallGeometries.length > 0) {
         const mergedWallGeo = BufferGeometryUtils.mergeGeometries(wallGeometries);
         if (mergedWallGeo) {
             const mat = MATERIALS.stone.clone();
+            mat.color.setHex(0x55585f);
+            mat.roughness = 0.9;
+            mat.bumpScale = 1.1;
             if (mat.map) {
                 mat.map.wrapS = THREE.RepeatWrapping;
                 mat.map.wrapT = THREE.RepeatWrapping;
@@ -325,6 +344,50 @@ export const generateCaveSystem = async (ctx: SectorBuildContext, innerCave: THR
             wallMesh.receiveShadow = true;
             wallMesh.name = 'Cave_Walls_Merged';
             innerCave.add(wallMesh);
+
+            // Organic faceted granite rock buttresses tucked into room corners & along walls
+            const rockOutcrops: THREE.BufferGeometry[] = [];
+            let rSeed = 9001;
+            const randR = () => { rSeed = (rSeed * 16807) % 2147483647; return (rSeed - 1) / 2147483646; };
+            for (const r of rooms) {
+                const hw = r.w * 0.5;
+                const hd = r.d * 0.5;
+                const cornerCoords: Array<[number, number]> = [
+                    [r.x - hw + 0.6, r.z - hd + 0.6],
+                    [r.x + hw - 0.6, r.z - hd + 0.6],
+                    [r.x - hw + 0.6, r.z + hd - 0.6],
+                    [r.x + hw - 0.6, r.z + hd - 0.6],
+                ];
+                for (let c = 0; c < cornerCoords.length; c++) {
+                    const [cx, cz] = cornerCoords[c];
+                    const rock = new THREE.DodecahedronGeometry(1.0, 0);
+                    const sx = 1.6 + randR() * 2.0;
+                    const sy = 2.6 + randR() * 2.4; // Matches wallHeight (5.5m) so camera always sees player clearly
+                    const sz = 1.6 + randR() * 2.0;
+                    rock.scale(sx, sy, sz);
+                    rock.rotateY(randR() * Math.PI);
+                    rock.translate(cx, sy * 0.45, cz);
+                    rockOutcrops.push(rock);
+                }
+            }
+            if (rockOutcrops.length > 0) {
+                const outcropMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(rockOutcrops), mat);
+                outcropMesh.castShadow = true;
+                outcropMesh.receiveShadow = true;
+                innerCave.add(outcropMesh);
+                for (let i = 0; i < rockOutcrops.length; i++) rockOutcrops[i].dispose();
+            }
+
+            // Solid pitch-black void floor beneath the entire cave footprint so outside snow/sky never shows through
+            const voidFloor = new THREE.Mesh(
+                new THREE.PlaneGeometry(500, 500),
+                new THREE.MeshBasicMaterial({ color: 0x000000 })
+            );
+            voidFloor.rotation.x = -Math.PI / 2;
+            voidFloor.position.set(95, 0.01, -155);
+            voidFloor.name = 'Cave_Void_Backdrop';
+            voidFloor.visible = false; // Enabled automatically by Sector1 when player enters the cave
+            innerCave.add(voidFloor);
         }
 
         // Cleanup geometries
@@ -333,7 +396,67 @@ export const generateCaveSystem = async (ctx: SectorBuildContext, innerCave: THR
         }
     }
 
+    // Extra corridor lamps so winding passages illuminate dramatically when generator turns on
+    const corridorLamps: Array<[number, number]> = [
+        [100, -110], [118, -138], [150, -175], [125, -200],
+        [82.5, -125], [60, -145], [75, -160], [85, -180], [45, -193]
+    ];
+    for (let i = 0; i < corridorLamps.length; i++) {
+        SectorBuilder.spawnCaveLamp(ctx, corridorLamps[i][0], 5.2, corridorLamps[i][1]);
+    }
+
     if (ctx.yield) await ctx.yield();
+
+    // --- ROOM PROPS & ATMOSPHERE (Merged per material for Zero-GC performance) ---
+    const propSteel: THREE.BufferGeometry[] = [];
+    const propWood: THREE.BufferGeometry[] = [];
+    const propWhite: THREE.BufferGeometry[] = [];
+    const propRed: THREE.BufferGeometry[] = [];
+    const propLedGreen: THREE.BufferGeometry[] = [];
+    const propLedAmber: THREE.BufferGeometry[] = [];
+
+    const addShelfUnit = (sx: number, sz: number, rotY = 0) => {
+        const g = new THREE.Matrix4().makeRotationY(rotY).setPosition(sx, 0, sz);
+        for (const px of [-1.4, 1.4]) for (const pz of [-0.4, 0.4]) {
+            const p = new THREE.BoxGeometry(0.12, 2.8, 0.12); p.translate(px, 1.4, pz); p.applyMatrix4(g); propSteel.push(p);
+        }
+        for (const py of [0.5, 1.3, 2.1, 2.75]) {
+            const sh = new THREE.BoxGeometry(3.0, 0.08, 0.9); sh.translate(0, py, 0); sh.applyMatrix4(g); propSteel.push(sh);
+        }
+        // Supply crates resting on shelves
+        const c1 = new THREE.BoxGeometry(0.75, 0.55, 0.65); c1.translate(-0.7, 0.82, 0); c1.applyMatrix4(g); propWood.push(c1);
+        const c2 = new THREE.BoxGeometry(0.85, 0.6, 0.65); c2.translate(0.65, 1.64, 0); c2.applyMatrix4(g); propWood.push(c2);
+        const c3 = new THREE.BoxGeometry(0.6, 0.45, 0.6); c3.translate(-0.4, 2.36, 0); c3.applyMatrix4(g); propRed.push(c3);
+    };
+
+    const addTableWithBenches = (tx: number, tz: number, rotY = 0) => {
+        const m = new THREE.Matrix4().makeRotationY(rotY).setPosition(tx, 0, tz);
+        const top = new THREE.BoxGeometry(3.4, 0.12, 1.15); top.translate(0, 0.82, 0); top.applyMatrix4(m); propWood.push(top);
+        for (const lx of [-1.45, 1.45]) {
+            const leg = new THREE.BoxGeometry(0.12, 0.8, 0.95); leg.translate(lx, 0.4, 0); leg.applyMatrix4(m); propSteel.push(leg);
+        }
+        for (const bz of [-0.95, 0.95]) {
+            const bench = new THREE.BoxGeometry(3.2, 0.1, 0.36); bench.translate(0, 0.48, bz); bench.applyMatrix4(m); propWood.push(bench);
+        }
+    };
+
+    const addVintageRadioDesk = (rx: number, rz: number, rotY = 0) => {
+        const m = new THREE.Matrix4().makeRotationY(rotY).setPosition(rx, 0, rz);
+        const desk = new THREE.BoxGeometry(2.6, 0.85, 1.1); desk.translate(0, 0.425, 0); desk.applyMatrix4(m); propWood.push(desk);
+        const consoleBox = new THREE.BoxGeometry(2.1, 0.72, 0.62); consoleBox.translate(0, 1.2, -0.15); consoleBox.applyMatrix4(m); propSteel.push(consoleBox);
+        const crt = new THREE.BoxGeometry(0.7, 0.48, 0.1); crt.translate(-0.5, 1.24, 0.18); crt.applyMatrix4(m); propLedGreen.push(crt);
+        const ind1 = new THREE.BoxGeometry(0.14, 0.14, 0.08); ind1.translate(0.3, 1.32, 0.18); ind1.applyMatrix4(m); propLedAmber.push(ind1);
+        const ind2 = new THREE.BoxGeometry(0.14, 0.14, 0.08); ind2.translate(0.55, 1.32, 0.18); ind2.applyMatrix4(m); propLedGreen.push(ind2);
+        const ant = new THREE.CylinderGeometry(0.025, 0.04, 2.2, 6); ant.translate(0.82, 2.55, -0.2); ant.applyMatrix4(m); propSteel.push(ant);
+    };
+
+    const addMedicalCot = (mx: number, mz: number, rotY = 0) => {
+        const m = new THREE.Matrix4().makeRotationY(rotY).setPosition(mx, 0, mz);
+        const frame = new THREE.BoxGeometry(2.1, 0.12, 0.92); frame.translate(0, 0.46, 0); frame.applyMatrix4(m); propSteel.push(frame);
+        const sheet = new THREE.BoxGeometry(2.0, 0.16, 0.84); sheet.translate(0, 0.58, 0); sheet.applyMatrix4(m); propWhite.push(sheet);
+        const blanket = new THREE.BoxGeometry(1.1, 0.19, 0.86); blanket.translate(0.4, 0.6, 0); blanket.applyMatrix4(m); propRed.push(blanket);
+        const pillow = new THREE.BoxGeometry(0.36, 0.14, 0.55); pillow.translate(-0.75, 0.71, 0); pillow.applyMatrix4(m); propWhite.push(pillow);
+    };
 
     // Room Specifics (Lights, Spawns, Decor)
     for (const r of rooms) {
@@ -341,7 +464,46 @@ export const generateCaveSystem = async (ctx: SectorBuildContext, innerCave: THR
         createRoomLight(new THREE.Vector3(r.x, 4.5, r.z));
         await yieldIfBudgetExceeded();
 
+        if (r.type === 'Lobby') {
+            addShelfUnit(r.x - 11, r.z + 10, Math.PI / 2);
+            addTableWithBenches(r.x + 10, r.z + 8, 0);
+        } else if (r.type === 'Material') {
+            addShelfUnit(r.x - 14, r.z - 6, 0);
+            addShelfUnit(r.x - 8, r.z - 6, 0);
+            addShelfUnit(r.x + 8, r.z - 6, 0);
+            addShelfUnit(r.x + 14, r.z - 6, 0);
+            addTableWithBenches(r.x, r.z + 6, 0);
+        } else if (r.type === 'Mess') {
+            addTableWithBenches(r.x - 6, r.z - 5, 0);
+            addTableWithBenches(r.x + 6, r.z - 5, 0);
+            addTableWithBenches(r.x - 6, r.z + 5, 0);
+            addTableWithBenches(r.x + 6, r.z + 5, 0);
+        } else if (r.type === 'Food') {
+            addShelfUnit(r.x - 9, r.z - 9, 0);
+            addShelfUnit(r.x + 9, r.z - 9, 0);
+            addShelfUnit(r.x - 9, r.z + 9, 0);
+            addShelfUnit(r.x + 9, r.z + 9, 0);
+        } else if (r.type === 'Social1') {
+            addVintageRadioDesk(r.x, r.z - 6.5, 0);
+            addTableWithBenches(r.x - 4, r.z + 4, Math.PI / 4);
+        } else if (r.type === 'Social2') {
+            addVintageRadioDesk(r.x - 8, r.z - 9, Math.PI / 6);
+            addTableWithBenches(r.x + 6, r.z + 4, 0);
+            addShelfUnit(r.x + 9, r.z - 10, 0);
+        }
+
         if (r.type === 'ShelterRoom') {
+            // Emergency medical triage, vintage radio station, shelves & benches inside Jordan's shelter!
+            addMedicalCot(r.x - 6.5, r.z - 6.2, 0);
+            addMedicalCot(r.x - 6.5, r.z - 3.6, 0);
+            addMedicalCot(r.x - 6.5, r.z + 4.8, 0);
+            addVintageRadioDesk(r.x + 1.5, r.z - 7.8, 0);
+            addTableWithBenches(r.x + 3.0, r.z + 5.2, 0);
+            addShelfUnit(r.x - 2.0, r.z + 8.0, 0);
+            // Red cross first-aid cabinet mounted on west wall
+            const cab = new THREE.BoxGeometry(0.45, 1.35, 1.35); cab.translate(r.x - 9.1, 2.2, r.z); propWhite.push(cab);
+            const crossV = new THREE.BoxGeometry(0.08, 0.72, 0.22); crossV.translate(r.x - 8.85, 2.2, r.z); propRed.push(crossV);
+            const crossH = new THREE.BoxGeometry(0.08, 0.22, 0.72); crossH.translate(r.x - 8.85, 2.2, r.z); propRed.push(crossH);
             // ========================================================
             // Logiskt varningsljus
             // ========================================================
@@ -421,6 +583,25 @@ export const generateCaveSystem = async (ctx: SectorBuildContext, innerCave: THR
             }
         }
     }
+
+    // Finalize merged room furnishings (6 draw calls total for the entire cave!)
+    const finalizeProps = (geos: THREE.BufferGeometry[], mat: THREE.Material, cast = true) => {
+        if (geos.length === 0) return;
+        const merged = BufferGeometryUtils.mergeGeometries(geos);
+        if (merged) {
+            const m = new THREE.Mesh(merged, mat);
+            m.castShadow = cast;
+            m.receiveShadow = true;
+            innerCave.add(m);
+        }
+        for (let i = 0; i < geos.length; i++) geos[i].dispose();
+    };
+    finalizeProps(propSteel, MATERIALS.steel || MATERIALS.blackMetal, true);
+    finalizeProps(propWood, MATERIALS.camp_darkerWood || MATERIALS.wood, true);
+    finalizeProps(propWhite, new THREE.MeshStandardMaterial({ color: 0xe6e6e0, roughness: 0.8 }), true);
+    finalizeProps(propRed, new THREE.MeshStandardMaterial({ color: 0xaa2420, roughness: 0.7 }), true);
+    finalizeProps(propLedGreen, new THREE.MeshBasicMaterial({ color: 0x33ff88 }), false);
+    finalizeProps(propLedAmber, new THREE.MeshBasicMaterial({ color: 0xffaa22 }), false);
 
     // --- PART 3: THE SHELTER PORT ---
     // 1. Frame - Hollow construction to allow seeing through

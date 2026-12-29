@@ -9,6 +9,7 @@ import { SectorEventState } from '../game/session/SectorTypes';
 export interface GameSettings {
     antialias: boolean;
     shadows: boolean;
+    corpseShadows?: boolean;
     shadowMapType: number;
     shadowResolution: number;
     pixelRatio: number;

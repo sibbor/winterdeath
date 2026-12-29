@@ -314,7 +314,7 @@ export const EnemyAnimator = {
                             e.indicatorRing.matrixAutoUpdate = true;
                             const safeScaleX = Math.max(0.01, _animState.targetScaleX);
                             const safeScaleY = Math.max(0.01, _animState.targetScaleY);
-                            e.indicatorRing.position.set(0, -(_animState.targetPosY - 0.08) / safeScaleY, 0);
+                            e.indicatorRing.position.set(0, -(_animState.targetPosY - 0.22) / safeScaleY, 0);
                             e.indicatorRing.rotation.set(-Math.PI / 2 - mesh.rotation.x, 0, -mesh.rotation.z);
                             e.indicatorRing.scale.setScalar(att.radius / safeScaleX);
 
@@ -366,7 +366,7 @@ export const EnemyAnimator = {
                             e.indicatorRing.matrixAutoUpdate = true;
                             const safeScaleY = Math.max(0.01, _animState.targetScaleY);
                             const safeScaleX = Math.max(0.01, _animState.targetScaleX);
-                            e.indicatorRing.position.set(0, -(_animState.targetPosY - _animState.baseY) / safeScaleY + 0.08, 0);
+                            e.indicatorRing.position.set(0, -(_animState.targetPosY - _animState.baseY - 0.22) / safeScaleY, 0);
                             e.indicatorRing.scale.setScalar(att.radius / safeScaleX);
                             const pulse = Math.sin(renderTime * 0.025) * 0.5 + 0.5;
                             const hexColor = pulse > 0.5 ? 0x88f0ff : 0x22aaff;

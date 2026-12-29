@@ -90,6 +90,15 @@ export class CorpseRenderer {
     }
 
     /**
+     * Toggles shadow casting on all ground corpse buckets live (zero reload required).
+     */
+    public setCastShadow(enabled: boolean) {
+        for (let i = 0; i < this.bucketList.length; i++) {
+            this.bucketList[i].mesh.castShadow = enabled;
+        }
+    }
+
+    /**
      * Re-inserts all instanced corpse meshes into a new scene context.
      */
     public reAttach(scene: THREE.Scene) {

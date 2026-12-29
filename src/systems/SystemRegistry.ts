@@ -1,5 +1,5 @@
 import { SectorSystem } from './SectorSystem';
-import { CinematicSystem } from './CinematicSystem';
+import { DialogueSystem } from './DialogueSystem';
 import { HudSystem } from './HudSystem';
 import { PerformanceMonitor } from './PerformanceMonitor';
 import { AssetPreloader } from './AssetPreloader';
@@ -40,7 +40,7 @@ import { CampEffectsSystem, CampFamilyAnimationSystem, CampChatterSystem } from 
 
 export class SystemRegistry {
     public sector: SectorSystem | null = null;
-    public cinematic: CinematicSystem | null = null;
+    public dialogue: DialogueSystem | null = null;
     public hud: typeof HudSystem | null = null;
     public performanceMonitor: PerformanceMonitor | null = null;
     public assetPreloader: typeof AssetPreloader | null = null;

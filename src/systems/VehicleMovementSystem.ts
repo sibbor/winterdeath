@@ -418,10 +418,13 @@ export class VehicleMovementSystem implements System {
         }
 
         if (vNodes.brakeLights) {
+            // Tail lights turn ON when engine runs, flare brightly when braking, turn OFF when parked,
+            // and blink red intermittently when broken / sinking in water.
+            const hazardBlinkOn = Math.sin(renderTime * 0.012) > 0;
             const brakeIntensity = vState.waterDestroyed
-                ? (shortFlickerOn ? 8.0 : 0.0)
-                : (isBraking ? 20.0 : (isEngineOn ? 2.0 : 0.0));
-            const brakeColor = isBraking ? 0xff3333 : 0x660000;
+                ? (hazardBlinkOn ? 10.0 : 0.0)
+                : (isBraking ? 20.0 : (isEngineOn ? 3.2 : 0.0));
+            const brakeColor = vState.waterDestroyed ? 0xff1111 : (isBraking ? 0xff3333 : 0xbb0000);
             for (let i = 0; i < vNodes.brakeLights.length; i++) {
                 const mat = vNodes.brakeLights[i].material as THREE.MeshStandardMaterial;
                 mat.emissiveIntensity = brakeIntensity;

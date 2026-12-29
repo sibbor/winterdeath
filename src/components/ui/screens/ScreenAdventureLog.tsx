@@ -4,6 +4,8 @@ import { t } from '../../../utils/i18n';
 import { useOrientation } from '../../../hooks/useOrientation';
 import ModalLayout, { HORIZONTAL_HATCHING_STYLE, TacticalCard, TacticalTab } from './ModalLayout';
 import CollectiblePreview from '../core/CollectiblePreview';
+import PoiPreview from '../core/PoiPreview';
+import EnemyPreview from '../core/EnemyPreview';
 import { UISounds } from '../../../utils/audio/AudioLib';
 import { DiscoveryType } from '../hud/game/HudTypes';
 import { DataResolver } from '../../../core/data/DataResolver';
@@ -469,7 +471,11 @@ const ZombiesTab: React.FC<{ stats: CareerStats, isMobileDevice?: boolean, isDeb
                 const isSeen = isDebug || seenEnemySet.has(typeSmi) || kills > 0;
 
                 return (
-                    <TacticalCard key={key} id={`log-item-${key}`} isLocked={!isSeen} color={item.color} showHatching={isSeen} showHover={true}>
+                    <TacticalCard key={key} id={`log-item-${key}`} isLocked={!isSeen} color={item.color} showHatching={isSeen} showHover={true} className="p-0 overflow-hidden">
+                        <div className={`w-full border-b border-gray-800/70 ${isMobileDevice ? 'h-40' : 'h-48'}`}>
+                            <EnemyPreview enemyType={typeSmi} isLocked={!isSeen} accentColor={itemColor} />
+                        </div>
+                        <div className="p-5">
                         <div className="flex justify-between items-start mb-4 border-b-2 border-gray-800 pb-3">
                             <h3 className="text-3xl font-light uppercase tracking-tighter" style={{ color: isSeen ? itemColor : COLORS.GRAY.str }}>
                                 {isSeen ? t(DataResolver.getZombieName(typeSmi)) : '???'}
@@ -539,6 +545,7 @@ const ZombiesTab: React.FC<{ stats: CareerStats, isMobileDevice?: boolean, isDeb
                                     </p>
                                 </div>
                             )}
+                        </div>
                         </div>
                     </TacticalCard>
                 );
@@ -619,7 +626,12 @@ const BossesTab: React.FC<{ stats: CareerStats, isMobileDevice?: boolean, isDebu
                                 id={boss ? `log-item-${boss.name}` : undefined}
                                 showHatching={isBossUnlocked}
                                 showHover={true}
+                                className="p-0 overflow-hidden"
                             >
+                                <div className={`w-full border-b border-gray-800/70 ${isMobileDevice ? 'h-48' : 'h-64'}`}>
+                                    <EnemyPreview bossId={sectorIndex} isLocked={!isBossUnlocked} accentColor={boss ? boss.color.str : undefined} />
+                                </div>
+                                <div className="p-6">
                                 {isBossUnlocked ? (
                                     <div className="flex flex-col h-full w-full">
                                         <div className={`flex justify-between items-start mb-4 border-b-2 border-gray-800 pb-3 ${!isBossUnlocked ? 'grayscale opacity-50' : ''}`}>
@@ -691,6 +703,7 @@ const BossesTab: React.FC<{ stats: CareerStats, isMobileDevice?: boolean, isDebu
                                         {t('ui.boss_undiscovered_hint')}
                                     </p>
                                 )}
+                                </div>
                             </TacticalCard>
                         </div>
                     </div>
@@ -745,7 +758,7 @@ const CollectiblesTab: React.FC<{ stats: CareerStats, isMobileDevice?: boolean, 
                 }
             }
 
-            const itemsToShow = isDebug ? sectorItems : discoveredItems;
+            const itemsToShow = sectorItems;
             const isSectorUnlocked = isDebug || sectorId === SectorID.VILLAGE || sectorsCompleted >= sectorId;
             const foundCount = isSectorUnlocked ? discoveredItems.length : 0;
 
@@ -851,7 +864,7 @@ const CluesTab: React.FC<{ stats: CareerStats, isMobileDevice?: boolean, effecti
                 }
             }
 
-            const itemsToShow = isDebug ? sectorItems : discoveredItems;
+            const itemsToShow = sectorItems;
             const isSectorUnlocked = isDebug || sectorId === SectorID.VILLAGE || sectorsCompleted >= sectorId;
             const foundCount = isSectorUnlocked ? discoveredItems.length : 0;
 
@@ -968,7 +981,7 @@ const PoisTab: React.FC<{ stats: CareerStats, isMobileDevice?: boolean, effectiv
                 }
             }
 
-            const itemsToShow = isDebug ? sectorItems : discoveredItems;
+            const itemsToShow = sectorItems;
             const isSectorUnlocked = isDebug || sectorId === SectorID.VILLAGE || sectorsCompleted >= sectorId;
             const foundCount = isSectorUnlocked ? discoveredItems.length : 0;
 
@@ -1010,19 +1023,24 @@ const PoisTab: React.FC<{ stats: CareerStats, isMobileDevice?: boolean, effectiv
                                         const poiId = poi.id;
                                         const isFound = isDebug || resolvedFoundSet.has(poiId);
                                         return (
-                                            <TacticalCard key={poiId} id={`log-item-${poiId}`} isLocked={!isFound} color={COLORS.YELLOW} showHover={isFound} className={`transition-all duration-300 relative overflow-hidden bg-zinc-900/50 border-white/5 ${isMobileDevice ? 'p-4' : 'p-6'}`}>
-                                                <div className="flex flex-col relative z-10">
-                                                    <h3 className={`text-lg font-bold uppercase tracking-tight ${isFound ? 'text-white' : 'text-zinc-800'}`}>
-                                                        {isFound ? t(DataResolver.getPoiName(poiId)) : '???'}
-                                                    </h3>
-                                                    <p className={`text-[11px] italic mt-1 leading-tight max-w-[80%] ${isFound ? 'text-zinc-500' : 'text-zinc-800'}`}>
-                                                        {isFound ? t(DataResolver.getPoiDescription(poiId)) : '???'}
-                                                    </p>
-                                                    {isFound && DataResolver.getPoiReaction(poiId) && (
-                                                        <p className={`text-[11px] italic mt-2 leading-tight max-w-[80%] text-zinc-600`}>
-                                                            "{t(DataResolver.getPoiReaction(poiId))}"
+                                            <TacticalCard key={poiId} id={`log-item-${poiId}`} isLocked={!isFound} color={COLORS.YELLOW} showHover={isFound} className="transition-all duration-300 relative overflow-hidden bg-zinc-900/50 border-white/5 p-0">
+                                                <div className="flex flex-col h-full relative z-10">
+                                                    <div className={`w-full border-b border-zinc-800/70 ${isMobileDevice ? 'h-36' : 'h-48'}`}>
+                                                        <PoiPreview poiType={poi.type} isLocked={!isFound} />
+                                                    </div>
+                                                    <div className={`${isMobileDevice ? 'p-4' : 'p-5'} flex-1 flex flex-col`}>
+                                                        <h3 className={`text-lg font-bold uppercase tracking-tight ${isFound ? 'text-white' : 'text-zinc-700'}`}>
+                                                            {isFound ? t(DataResolver.getPoiName(poiId)) : '???'}
+                                                        </h3>
+                                                        <p className={`text-[11px] italic mt-1 leading-relaxed ${isFound ? 'text-zinc-400' : 'text-zinc-800'}`}>
+                                                            {isFound ? t(DataResolver.getPoiDescription(poiId)) : '???'}
                                                         </p>
-                                                    )}
+                                                        {isFound && DataResolver.getPoiReaction(poiId) && (
+                                                            <p className="text-[11px] italic mt-2 leading-tight text-amber-400/70">
+                                                                &ldquo;{t(DataResolver.getPoiReaction(poiId))}&rdquo;
+                                                            </p>
+                                                        )}
+                                                    </div>
                                                 </div>
                                             </TacticalCard>
                                         );

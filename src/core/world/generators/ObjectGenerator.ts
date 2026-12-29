@@ -53,6 +53,9 @@ let _sharedNeonHeartGeo: THREE.ShapeGeometry | null = null;
 let fenceMat: THREE.MeshStandardMaterial | null = null;
 let streetLampConeGeo: THREE.ConeGeometry | null = null;
 let streetLampConeMat: THREE.MeshBasicMaterial | null = null;
+let _streetLampMetalGeo: THREE.BufferGeometry | null = null;
+const _fenceGeoCache: Record<string, THREE.BufferGeometry> = {};
+const _meshFenceFrameCache: Record<string, THREE.BufferGeometry> = {};
 
 
 const neonHeartCache: Record<number, THREE.MeshBasicMaterial> = {};
@@ -133,20 +136,22 @@ export const ObjectGenerator = {
     createStandardTunnel: (width: number = 6, height: number = 5, length: number = 10, wallThick: number = 0.5, roofThick: number = 0.5) => {
         const group = new THREE.Group();
 
-        const sideL = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), MATERIALS.concrete);
-        sideL.scale.set(wallThick, height, length);
-        sideL.position.set(-width / 2 - wallThick / 2, height / 2, 0);
-        group.add(sideL);
+        // Merge left wall, right wall & roof into 1 concrete mesh (3 draw calls -> 1!)
+        const sideLGeo = new THREE.BoxGeometry(wallThick, height, length);
+        sideLGeo.translate(-width / 2 - wallThick / 2, height / 2, 0);
+        const sideRGeo = new THREE.BoxGeometry(wallThick, height, length);
+        sideRGeo.translate(width / 2 + wallThick / 2, height / 2, 0);
+        const roofGeo = new THREE.BoxGeometry(width + wallThick * 2, roofThick, length);
+        roofGeo.translate(0, height + roofThick / 2, 0);
+        const mergedTunnelGeo = BufferGeometryUtils.mergeGeometries([sideLGeo, sideRGeo, roofGeo], false);
+        sideLGeo.dispose(); sideRGeo.dispose(); roofGeo.dispose();
 
-        const sideR = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), MATERIALS.concrete);
-        sideR.scale.set(wallThick, height, length);
-        sideR.position.set(width / 2 + wallThick / 2, height / 2, 0);
-        group.add(sideR);
-
-        const roof = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), MATERIALS.concrete);
-        roof.scale.set(width + wallThick * 2, roofThick, length);
-        roof.position.set(0, height + roofThick / 2, 0);
-        group.add(roof);
+        if (mergedTunnelGeo) {
+            const tunnelMesh = new THREE.Mesh(mergedTunnelGeo, MATERIALS.concrete);
+            tunnelMesh.castShadow = true;
+            tunnelMesh.receiveShadow = true;
+            group.add(tunnelMesh);
+        }
 
         group.userData.colliders = [
             { type: ColliderType.BOX, size: new THREE.Vector3(wallThick, height, length), offset: new THREE.Vector3(-width / 2 - wallThick / 2, 0, 0) },
@@ -168,11 +173,24 @@ export const ObjectGenerator = {
             fenceMat = woodCache[0x4a3728];
         }
 
-        const p1 = new THREE.Mesh(SHARED_GEO.fencePost, fenceMat); p1.position.set(0, 0.6, -length / 2); group.add(p1);
-        const p2 = new THREE.Mesh(SHARED_GEO.fencePost, fenceMat); p2.position.set(0, 0.6, length / 2); group.add(p2);
+        // Cached merged wood fence geometry per length (4 draw calls -> 1!)
+        const key = length.toFixed(2);
+        let mergedGeo = _fenceGeoCache[key];
+        if (!mergedGeo) {
+            const p1 = SHARED_GEO.fencePost.clone().translate(0, 0.6, -length / 2);
+            const p2 = SHARED_GEO.fencePost.clone().translate(0, 0.6, length / 2);
+            const r1 = SHARED_GEO.fenceRail.clone().scale(1, 1, length).translate(0, 0.4, 0);
+            const r2 = SHARED_GEO.fenceRail.clone().scale(1, 1, length).translate(0, 0.9, 0);
+            mergedGeo = BufferGeometryUtils.mergeGeometries([p1, p2, r1, r2], false)!;
+            p1.dispose(); p2.dispose(); r1.dispose(); r2.dispose();
+            mergedGeo.userData.isSharedAsset = true;
+            _fenceGeoCache[key] = mergedGeo;
+        }
 
-        const r1 = new THREE.Mesh(SHARED_GEO.fenceRail, fenceMat); r1.scale.z = length; r1.position.set(0, 0.4, 0); group.add(r1);
-        const r2 = new THREE.Mesh(SHARED_GEO.fenceRail, fenceMat); r2.scale.z = length; r2.position.set(0, 0.9, 0); group.add(r2);
+        const fenceMesh = new THREE.Mesh(mergedGeo, fenceMat);
+        fenceMesh.castShadow = true;
+        fenceMesh.receiveShadow = true;
+        group.add(fenceMesh);
 
         group.userData.material = MaterialType.WOOD;
         return GeneratorUtils.freeze(group);
@@ -183,19 +201,27 @@ export const ObjectGenerator = {
         const postMat = MATERIALS.steel;
         const meshMat = MATERIALS.fenceMesh;
 
-        const p1 = new THREE.Mesh(SHARED_GEO.meshFencePost, postMat); p1.scale.y = height; p1.position.set(0, height / 2, -length / 2); group.add(p1);
-        const p2 = new THREE.Mesh(SHARED_GEO.meshFencePost, postMat); p2.scale.y = height; p2.position.set(0, height / 2, length / 2); group.add(p2);
+        // Cached merged steel frame (2 posts + top rail: 3 draw calls -> 1!)
+        const key = `${length.toFixed(2)}_${height.toFixed(2)}`;
+        let frameGeo = _meshFenceFrameCache[key];
+        if (!frameGeo) {
+            const p1 = SHARED_GEO.meshFencePost.clone().scale(1, height, 1).translate(0, height / 2, -length / 2);
+            const p2 = SHARED_GEO.meshFencePost.clone().scale(1, height, 1).translate(0, height / 2, length / 2);
+            const rail = SHARED_GEO.meshFenceRail.clone().scale(1, 1, length).translate(0, height * 0.95, 0);
+            frameGeo = BufferGeometryUtils.mergeGeometries([p1, p2, rail], false)!;
+            p1.dispose(); p2.dispose(); rail.dispose();
+            frameGeo.userData.isSharedAsset = true;
+            _meshFenceFrameCache[key] = frameGeo;
+        }
+        const frameMesh = new THREE.Mesh(frameGeo, postMat);
+        frameMesh.castShadow = true;
+        group.add(frameMesh);
 
         const mesh = new THREE.Mesh(SHARED_GEO.plane, meshMat);
         mesh.scale.set(length, height * 0.9, 1);
         mesh.rotation.y = Math.PI / 2;
         mesh.position.set(0, height * 0.48, 0);
         group.add(mesh);
-
-        const rail = new THREE.Mesh(SHARED_GEO.meshFenceRail, postMat);
-        rail.scale.y = length;
-        rail.position.set(0, height * 0.95, 0);
-        group.add(rail);
 
         group.userData.material = MaterialType.METAL;
         return GeneratorUtils.freeze(group);
@@ -217,23 +243,18 @@ export const ObjectGenerator = {
     createStreetLamp: () => {
         const group = new THREE.Group();
 
-        const pole = new THREE.Mesh(SHARED_GEO.cylinder, MATERIALS.blackMetal);
-        pole.scale.set(0.2, 8, 0.2);
-        pole.position.set(0, 4, 0);
-        pole.castShadow = true;
-        group.add(pole);
-
-        const arm = new THREE.Mesh(SHARED_GEO.box, MATERIALS.blackMetal);
-        arm.scale.set(0.2, 0.2, 2);
-        arm.position.set(0, 7.5, 0.5);
-        arm.castShadow = true;
-        group.add(arm);
-
-        const head = new THREE.Mesh(SHARED_GEO.box, MATERIALS.blackMetal);
-        head.scale.set(0.6, 0.2, 0.8);
-        head.position.set(0, 7.5, 1.5);
-        head.castShadow = true;
-        group.add(head);
+        // Cached merged streetlamp metal body (pole + arm + lamp head: 3 draw calls -> 1!)
+        if (!_streetLampMetalGeo) {
+            const poleGeo = SHARED_GEO.cylinder.clone().scale(0.2, 8, 0.2).translate(0, 4, 0);
+            const armGeo = SHARED_GEO.box.clone().scale(0.2, 0.2, 2).translate(0, 7.5, 0.5);
+            const headGeo = SHARED_GEO.box.clone().scale(0.6, 0.2, 0.8).translate(0, 7.5, 1.5);
+            _streetLampMetalGeo = BufferGeometryUtils.mergeGeometries([poleGeo, armGeo, headGeo], false)!;
+            poleGeo.dispose(); armGeo.dispose(); headGeo.dispose();
+            _streetLampMetalGeo.userData.isSharedAsset = true;
+        }
+        const lampBody = new THREE.Mesh(_streetLampMetalGeo, MATERIALS.blackMetal);
+        lampBody.castShadow = true;
+        group.add(lampBody);
 
         const bulb = new THREE.Mesh(SHARED_GEO.box, MATERIALS.streetLampBulb);
         bulb.scale.set(0.4, 0.1, 0.6);
@@ -484,23 +505,29 @@ export const ObjectGenerator = {
 
     createTimberPile: (scale: number = 1.0) => {
         const group = new THREE.Group();
-        const logHeight = 6, logRadius = 0.3;
+        const logRadius = 0.3;
         const materials = [MATERIALS.treeTrunkStatic, MATERIALS.logEnd || MATERIALS.treeTrunkStatic, MATERIALS.logEnd || MATERIALS.treeTrunkStatic];
 
+        // Single InstancedMesh for all 10 stacked logs (30 draw calls -> 3!)
+        const inst = new THREE.InstancedMesh(SHARED_GEO.log, materials, 10);
+        inst.castShadow = true;
+        inst.receiveShadow = true;
+        let idx = 0;
         for (let l = 0; l < 4; l++) {
             const logsInLayer = 4 - l;
             const y = logRadius + l * (logRadius * 1.7);
             const startX = -(logsInLayer - 1) * logRadius;
             for (let i = 0; i < logsInLayer; i++) {
-                const log = new THREE.Mesh(SHARED_GEO.log, materials);
-                log.scale.set(logRadius / 0.3, logHeight / 6, logRadius / 0.3);
-                log.position.set(startX + i * logRadius * 2, y, 0);
-                log.rotation.x = (Math.random() - 0.5) * 0.05;
-                group.add(log);
+                _position.set(startX + i * logRadius * 2, y, 0);
+                _rotation.set((Math.random() - 0.5) * 0.05, 0, 0);
+                _quat.setFromEuler(_rotation);
+                _scale.set(1, 1, 1);
+                _matrix.compose(_position, _quat, _scale);
+                inst.setMatrixAt(idx++, _matrix);
             }
         }
-        group.castShadow = true;
-        group.receiveShadow = true;
+        inst.instanceMatrix.needsUpdate = true;
+        group.add(inst);
         group.scale.setScalar(scale);
         group.userData.material = MaterialType.WOOD;
         return GeneratorUtils.freeze(group);
@@ -601,27 +628,54 @@ export const ObjectGenerator = {
 
     createCaveLamp: () => {
         const group = new THREE.Group();
-        const base = new THREE.Mesh(SHARED_GEO.cylinder, MATERIALS.blackMetal);
-        base.scale.set(0.3, 0.2, 0.3);
-        group.add(base);
 
-        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.2), MATERIALS.caveLampBulb);
-        bulb.position.y = -0.15;
+        // Hanging steel conduit / mounting stem & wide industrial reflector hood
+        const metalParts: THREE.BufferGeometry[] = [];
+        const mountPlate = new THREE.CylinderGeometry(0.28, 0.28, 0.14, 8);
+        mountPlate.translate(0, 0.55, 0);
+        metalParts.push(mountPlate);
+
+        const stem = new THREE.CylinderGeometry(0.06, 0.06, 0.65, 6);
+        stem.translate(0, 0.22, 0);
+        metalParts.push(stem);
+
+        const hood = new THREE.ConeGeometry(0.68, 0.32, 8, 1, true);
+        hood.translate(0, -0.08, 0);
+        metalParts.push(hood);
+
+        const rim = new THREE.TorusGeometry(0.67, 0.045, 5, 10);
+        rim.rotateX(Math.PI / 2);
+        rim.translate(0, -0.24, 0);
+        metalParts.push(rim);
+
+        const cageRing = new THREE.TorusGeometry(0.32, 0.03, 5, 8);
+        cageRing.rotateX(Math.PI / 2);
+        cageRing.translate(0, -0.46, 0);
+        metalParts.push(cageRing);
+
+        const metalMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(metalParts), MATERIALS.blackMetal);
+        metalMesh.castShadow = false;
+        group.add(metalMesh);
+
+        // Warm glowing glass bulb
+        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.26, 8, 8), MATERIALS.caveLampBulb);
+        bulb.position.y = -0.34;
         group.add(bulb);
 
-        const cage = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.5, 6, 1, true), MATERIALS.caveLampCage);
-        cage.position.y = -0.2;
+        // Wire guard cage
+        const cage = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.26, 0.42, 6, 1, true), MATERIALS.caveLampCage);
+        cage.position.y = -0.36;
         group.add(cage);
 
         group.userData.material = MaterialType.METAL;
 
         group.userData.logicalLights = [{
             offset: new THREE.Vector3(0, -1.0, 0),
-            color: 0xffddaa,
-            intensity: 45,
-            distance: 100.0,
-            decay: 0.8,
-            flickerRate: 0.5
+            color: 0xffb86c,
+            intensity: 48,
+            distance: 28.0,
+            decay: 1.4,
+            flickerRate: 0.45
         }];
 
         return GeneratorUtils.freeze(group);

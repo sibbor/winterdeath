@@ -75,7 +75,8 @@ const FX_GAS = [
     FXParticleType.CAMPFIRE_FLAME, FXParticleType.CAMPFIRE_SPARK, FXParticleType.CAMPFIRE_SMOKE, FXParticleType.FLAMETHROWER_FIRE,
     FXParticleType.ENEMY_EFFECT_STUN, FXParticleType.ELECTRIC_FLASH, FXParticleType.ENEMY_EFFECT_FLAME,
     FXParticleType.ENEMY_EFFECT_SPARK, FXParticleType.BLAST_RADIUS,
-    FXParticleType.BLOOD_SPLATTER, FXParticleType.BLACK_SMOKE, FXParticleType.DEBRIS_TRAIL
+    FXParticleType.BLOOD_SPLATTER, FXParticleType.BLACK_SMOKE, FXParticleType.DEBRIS_TRAIL,
+    FXParticleType.SNOW_PUFF
 ];
 const ALL_FX = [...FX_SOLID, ...FX_GAS];
 const DEAD_BODY_TYPES = [EnemyType.WALKER, EnemyType.RUNNER, EnemyType.TANK, EnemyType.BLOATER];
@@ -813,13 +814,16 @@ export const AssetPreloader = {
         add(new THREE.Mesh(GEOMETRY.flashbang, MATERIALS.flashbang), false, true);
         add(new THREE.Mesh(GEOMETRY.zombieRing, MATERIALS.zombieRingMaterial), false, false);
 
-        // --- DECAL MATERIALS WARMUP ---
+        // --- DECAL MATERIALS WARMUP (Instanced + Non-Instanced permutations = ZERO combat shader recompiles!) ---
         add(new THREE.Mesh(GEOMETRY.decal, MATERIALS.bloodDecal), false, false);
         add(new THREE.Mesh(GEOMETRY.decal, MATERIALS.bloodStainDecal), false, false);
         add(new THREE.Mesh(GEOMETRY.decal, MATERIALS.scorchDecal), false, false);
         add(new THREE.Mesh(GEOMETRY.decal, MATERIALS.footprintDecal), false, false);
         add(new THREE.Mesh(GEOMETRY.splatterDecal, MATERIALS.bloodDecal), false, false);
         add(new THREE.Mesh(GEOMETRY.splatterDecal, MATERIALS.bloodStainDecal), false, false);
+        add(new THREE.InstancedMesh(GEOMETRY.decal, MATERIALS.bloodDecal, 1), false, false);
+        add(new THREE.InstancedMesh(GEOMETRY.splatterDecal, MATERIALS.bloodDecal, 1), false, false);
+        add(new THREE.InstancedMesh(GEOMETRY.scorchDecal, MATERIALS.scorchDecal, 1), false, false);
 
         // --- BUILDINGS & WINDOWS (Exact live castShadow/receiveShadow flags, deterministic lit + dark windows!) ---
         // Do NOT pass forceShadow=true here: window InstancedMeshes intentionally have receiveShadow=false in gameplay!

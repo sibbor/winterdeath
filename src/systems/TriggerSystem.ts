@@ -2,6 +2,10 @@ import { WinterEngine } from '../core/engine/WinterEngine';
 import { TriggerType, TriggerAction, TriggerStatus } from '../types/TriggerTypes';
 import { System, SystemID } from './System';
 import { DataResolver } from '../core/data/DataResolver';
+import { CutsceneCameraSystem } from './CutsceneCameraSystem';
+import { audioEngine } from '../utils/audio/AudioEngine';
+import { AudioSnapshot, SoundID } from '../utils/audio/AudioTypes';
+import { HudStore } from '../store/HudStore';
 import { UIEventRingBuffer, UIEventType, ChatBubbleSubtype, CHAT_BUBBLE_DURATIONS } from './ui/UIEventRingBuffer';
 import { DiscoveryType } from '../components/ui/hud/game/HudTypes';
 import { InteractionPromptId } from './ui/UIEventBridge';
@@ -551,11 +555,32 @@ export class TriggerSystem implements System {
             case TriggerType.POI: {
                 const poi = DataResolver.getPois()[m.id as any];
                 const poiSmi = poi ? poi.id : 0;
-                session.systems.discovery!.handleDiscovery(session, DiscoveryType.POI, m.id, poiSmi);
+                const isNewDiscovery = session.systems.discovery!.handleDiscovery(session, DiscoveryType.POI, m.id, poiSmi);
 
-                const duration = CHAT_BUBBLE_DURATIONS[ChatBubbleSubtype.SPEAK];
-                const encodedP2 = duration | (ChatBubbleSubtype.SPEAK << 16);
-                UIEventRingBuffer.push(UIEventType.CHAT_BUBBLE, poiSmi, encodedP2, simTime);
+                let startedShowcase = false;
+                if (isNewDiscovery && poi) {
+                    startedShowcase = CutsceneCameraSystem.startPoi(
+                        session,
+                        poi.id,
+                        { x: this.positionsX[idx], y: this.positionsY[idx] || 0, z: this.positionsZ[idx] },
+                        () => {
+                            audioEngine.setSnapshot(AudioSnapshot.GAMEPLAY, 0.4);
+                            HudStore.setHudVisible(true);
+                        }
+                    );
+                    if (startedShowcase) {
+                        HudStore.setHudVisible(false);
+                        audioEngine.setSnapshot(AudioSnapshot.CUTSCENE, 0.35);
+                        audioEngine.playSound(SoundID.UI_CHIME, 0.55);
+                    }
+                }
+
+                // Only show floating 3D speech bubble if the full letterbox POI showcase didn't take over
+                if (!startedShowcase) {
+                    const duration = CHAT_BUBBLE_DURATIONS[ChatBubbleSubtype.SPEAK];
+                    const encodedP2 = duration | (ChatBubbleSubtype.SPEAK << 16);
+                    UIEventRingBuffer.push(UIEventType.CHAT_BUBBLE, poiSmi, encodedP2, simTime);
+                }
                 break;
             }
 

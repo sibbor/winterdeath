@@ -20,6 +20,7 @@ import { GroundType, EnvironmentConfig, EnvironmentOverride } from '../../core/e
 import { ChunkManager } from '../world/ChunkManager';
 import { clearEffects } from '../../systems/EffectManager';
 import { checkIsMobileDevice } from '../../utils/device';
+import { EnemyManager } from '../../entities/enemies/EnemyManager';
 
 // Module-level scratchpads for Zero-GC operations
 const _traverseStack: THREE.Object3D[] = [];
@@ -73,6 +74,17 @@ export class WinterEngine {
     private renderTarget: THREE.WebGLRenderTarget | null = null;
     private screenQuad: THREE.Mesh | null = null;
 
+    // On-demand GPU Depth-of-Field + Bloom pass for POI Discovery Cinematics (zero cost during normal gameplay)
+    private _poiFocusAmount: number = 0;
+    private _poiTarget: THREE.WebGLRenderTarget | null = null;
+    private _poiQuad: THREE.Mesh | null = null;
+    private _poiResizeScratch = new THREE.Vector2();
+    private _poiUniforms: {
+        tDiffuse: { value: THREE.Texture | null };
+        uFocus: { value: number };
+        uResolution: { value: THREE.Vector2 };
+    } | null = null;
+
     // --- FIXED-STEP ACCUMULATOR ---
     /** 60Hz Physics/Logic target in seconds */
     public static readonly FIXED_DELTA = 1 / 60;
@@ -106,6 +118,8 @@ export class WinterEngine {
         this.simTime = 0;
         this.isSimulationPaused = false;
         this.isRenderingPaused = false;
+        this._poiFocusAmount = 0;
+        if (this._poiUniforms) this._poiUniforms.uFocus.value = 0;
     }
 
     // Hard Paused turns off everything (even environment):
@@ -316,6 +330,11 @@ export class WinterEngine {
         } else {
             this.applySettings();
         }
+
+        // Sync live corpse shadow toggle immediately (zero reload required)
+        if (newSettings.corpseShadows !== undefined) {
+            EnemyManager.setCorpseShadows(newSettings.corpseShadows !== false);
+        }
     }
 
     private recreateRenderer() {
@@ -384,6 +403,96 @@ export class WinterEngine {
         }
     }
 
+    public setPoiFocus(amount: number) {
+        this._poiFocusAmount = Math.max(0, Math.min(1, amount));
+        if (this._poiUniforms) {
+            this._poiUniforms.uFocus.value = this._poiFocusAmount;
+        }
+    }
+
+    private ensurePoiPostPass() {
+        if (this._poiTarget && this._poiQuad && this._poiUniforms) return;
+        const size = this.renderer.getDrawingBufferSize(this._poiResizeScratch);
+        const w = Math.max(2, Math.floor(size.x));
+        const h = Math.max(2, Math.floor(size.y));
+
+        this._poiTarget = new THREE.WebGLRenderTarget(w, h, {
+            minFilter: THREE.LinearFilter,
+            magFilter: THREE.LinearFilter,
+            format: THREE.RGBAFormat,
+            depthBuffer: true,
+            stencilBuffer: false
+        });
+
+        this._poiUniforms = {
+            tDiffuse: { value: this._poiTarget.texture },
+            uFocus: { value: this._poiFocusAmount },
+            uResolution: { value: new THREE.Vector2(w, h) }
+        };
+
+        const mat = new THREE.ShaderMaterial({
+            uniforms: this._poiUniforms,
+            depthTest: false,
+            depthWrite: false,
+            vertexShader: `
+                varying vec2 vUv;
+                void main() {
+                    vUv = uv;
+                    gl_Position = vec4(position.xy, 0.0, 1.0);
+                }
+            `,
+            fragmentShader: `
+                uniform sampler2D tDiffuse;
+                uniform float uFocus;
+                uniform vec2 uResolution;
+                varying vec2 vUv;
+
+                void main() {
+                    vec4 centerCol = texture2D(tDiffuse, vUv);
+                    if (uFocus <= 0.005) {
+                        gl_FragColor = centerCol;
+                        return;
+                    }
+
+                    // Elliptical radial DoF mask: razor-sharp focal center, softly blurred periphery
+                    vec2 d = (vUv - vec2(0.5, 0.5)) * vec2(1.0, 1.35);
+                    float dist = length(d);
+                    float blurMask = smoothstep(0.24, 0.72, dist) * uFocus;
+                    vec2 texel = (1.0 / uResolution) * (1.0 + blurMask * 7.5);
+
+                    // 9-tap circular Bokeh / DoF kernel + warm highlight bloom extraction
+                    vec3 acc = centerCol.rgb * 0.24;
+                    vec3 bloom = max(centerCol.rgb - vec3(0.68), vec3(0.0)) * 0.24;
+
+                    vec2 offs[8];
+                    offs[0] = vec2( 1.0,  0.0);
+                    offs[1] = vec2(-1.0,  0.0);
+                    offs[2] = vec2( 0.0,  1.0);
+                    offs[3] = vec2( 0.0, -1.0);
+                    offs[4] = vec2( 0.707,  0.707);
+                    offs[5] = vec2(-0.707,  0.707);
+                    offs[6] = vec2( 0.707, -0.707);
+                    offs[7] = vec2(-0.707, -0.707);
+
+                    for (int i = 0; i < 8; i++) {
+                        vec3 s1 = texture2D(tDiffuse, vUv + offs[i] * texel).rgb;
+                        vec3 s2 = texture2D(tDiffuse, vUv + offs[i] * texel * 1.9).rgb;
+                        acc += (s1 * 0.065 + s2 * 0.03);
+                        bloom += max(s1 - vec3(0.65), vec3(0.0)) * 0.095;
+                    }
+
+                    vec3 col = mix(centerCol.rgb, acc, blurMask);
+                    col += bloom * (0.42 * uFocus) * vec3(1.06, 1.0, 0.92);
+
+                    gl_FragColor = vec4(col, 1.0);
+                }
+            `
+        });
+
+        this._poiQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
+        this._poiQuad.frustumCulled = false;
+    }
+
     public mount(container: HTMLElement) {
         this.container = container;
         if (this.renderer.domElement.parentNode && this.renderer.domElement.parentNode !== container) {
@@ -430,6 +539,16 @@ export class WinterEngine {
         if (this.screenQuad) {
             this.screenQuad.geometry.dispose();
             (this.screenQuad.material as THREE.Material).dispose();
+        }
+        if (this._poiTarget) {
+            this._poiTarget.dispose();
+            this._poiTarget = null;
+        }
+        if (this._poiQuad) {
+            this._poiQuad.geometry.dispose();
+            (this._poiQuad.material as THREE.Material).dispose();
+            this._poiQuad = null;
+            this._poiUniforms = null;
         }
 
         this.clearActiveScene(true);
@@ -756,6 +875,31 @@ export class WinterEngine {
             // B. MAIN RENDER PASS
             if (this.onRenderOverride) {
                 this.onRenderOverride();
+            } else if (this._poiFocusAmount > 0.005) {
+                // On-demand GPU Depth-of-Field + Bloom pass for POI Discovery Showcase
+                this.ensurePoiPostPass();
+                if (this._poiTarget && this._poiQuad && this._poiUniforms) {
+                    const dbSize = this.renderer.getDrawingBufferSize(this._poiResizeScratch);
+                    const tw = Math.max(2, Math.floor(dbSize.x));
+                    const th = Math.max(2, Math.floor(dbSize.y));
+                    if (this._poiTarget.width !== tw || this._poiTarget.height !== th) {
+                        this._poiTarget.setSize(tw, th);
+                        this._poiUniforms.uResolution.value.set(tw, th);
+                    }
+                    this._poiUniforms.uFocus.value = this._poiFocusAmount;
+                    this.renderer.setRenderTarget(this._poiTarget);
+                    try {
+                        this.renderer.render(this.scene, this.camera.threeCamera);
+                    } catch (e) {
+                        console.error("[WebGL Render Crash - POI Pass]", e);
+                    }
+                    this.renderer.setRenderTarget(null);
+                    try {
+                        this.renderer.render(this._poiQuad as any, _screenQuadCamera);
+                    } catch (e) {
+                        console.error("[WebGL Render Crash - POI Blit]", e);
+                    }
+                }
             } else if (this.renderTarget && this.settings.volumetricFog) {
                 // Prevent Feedback Loop
                 const fogMesh = this.systems.fog?.fogMesh;
@@ -830,7 +974,7 @@ export class WinterEngine {
     private _updateRegistryProp(id: SystemID, sys: any) {
         switch (id) {
             case SystemID.SECTOR: this.systems.sector = sys; break;
-            case SystemID.CINEMATIC: this.systems.cinematic = sys; break;
+            case SystemID.DIALOGUE: this.systems.dialogue = sys; break;
             case SystemID.HUD: this.systems.hud = sys; break;
             case SystemID.PERFORMANCE_MONITOR: this.systems.performanceMonitor = sys; break;
             case SystemID.ASSET_PRELOADER: this.systems.assetPreloader = sys; break;
@@ -884,7 +1028,7 @@ export class WinterEngine {
     private _getRegistryProp(id: SystemID): any {
         switch (id) {
             case SystemID.SECTOR: return this.systems.sector;
-            case SystemID.CINEMATIC: return this.systems.cinematic;
+            case SystemID.DIALOGUE: return this.systems.dialogue;
             case SystemID.HUD: return this.systems.hud;
             case SystemID.PERFORMANCE_MONITOR: return this.systems.performanceMonitor;
             case SystemID.ASSET_PRELOADER: return this.systems.assetPreloader;

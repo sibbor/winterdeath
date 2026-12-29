@@ -24,6 +24,7 @@ import { PerkFX } from '../../systems/PerkFX';
 import { SectorUpdateContext } from './SectorTypes';
 import { ChunkManager } from '../../core/world/ChunkManager';
 import { CombatEngine } from './CombatEngine';
+import { CutsceneCameraSystem } from '../../systems/CutsceneCameraSystem';
 
 interface LoopContext {
     engine: WinterEngine;
@@ -198,6 +199,7 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
     _sectorUpdateContext.t = callbacks.t;
     _sectorUpdateContext.scene = engine.scene;
     _sectorUpdateContext.gameState = state;
+    (_sectorUpdateContext as any).session = session;
 
     // [VINTERDÖD FIX] Zero-GC Traversal avoiding Three.js .traverse() closures
     _triggerOptionsScratch.removeVisual = (id: string) => {
@@ -257,6 +259,9 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
         fireZones: null,
         makeNoise: (pos: THREE.Vector3, type: NoiseType, radius: number) => session.makeNoise(pos, type, radius),
         handlePlayerHit: (damage: number, attacker: any, damageType: DamageType, damageSource: DamageID, isDoT: boolean = false, effectType?: StatusEffectID, duration?: number, intensity?: number, specificAttackType?: EnemyAttackType) => {
+            if (CutsceneCameraSystem.poiActive) return false;
+            const poiGraceUntil = (state.combat as any).poiGraceUntil || 0;
+            if (poiGraceUntil > state.simTime) return false;
             return CombatEngine.handlePlayerHit(session, damage, attacker, damageType, damageSource, isDoT, effectType, duration, intensity, specificAttackType);
         },
         handleEnemyHit: (enemy: Enemy, amount: number, damageType: DamageType, damageSource: DamageID, isHighImpact: boolean = false) => {
@@ -316,8 +321,44 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
         const isInteractionPaused = state.triggers.isInteractionOpen && !isCinematic;
 
         // 1. ESC-Meny eller Clue = TOTAL FRYSNING
-        if (isHardPaused && !isCinematic && !isBossIntro) {
+        if (isHardPaused && !isCinematic && !isBossIntro && !CutsceneCameraSystem.poiActive) {
             engine.isSimulationPaused = true;
+            return;
+        }
+
+        // 1b. POI DISCOVERY SHOWCASE = 60 FPS CAMERA + HEAD-TILT + DOF/BLOOM
+        // Keep ambient visuals (fire, smoke, wind, particles, dynamic lights) alive while gameplay/enemies/damage stay frozen!
+        if (CutsceneCameraSystem.poiActive) {
+            state.renderTime = renderTime;
+            engine.isSimulationPaused = false;
+            engine.isRenderingPaused = false;
+            const playerGroup = refs.playerGroupRef.current;
+            if (playerGroup) {
+                CutsceneCameraSystem.updatePoi(session, playerGroup, refs.activeFamilyMembers.current, renderTime);
+            }
+            if (renderTime - lastThrottledTime >= 100 && playerGroup) {
+                lastThrottledTime = renderTime;
+                const effectCount = EffectPool.activeCount;
+                for (let i = 0; i < effectCount; i++) {
+                    const target = EffectPool.target[i];
+                    if (!target || !target.visible) continue;
+                    if (EffectPool.type[i] !== SubEffectType.EMITTER) continue;
+                    if (Math.random() > 0.85) continue;
+                    _vInteraction.set(EffectPool.offsetX[i], EffectPool.offsetY[i], EffectPool.offsetZ[i]);
+                    _vInteraction.add(target.position);
+                    if (_vInteraction.distanceToSquared(playerGroup.position) > 4900) continue;
+                    callbacks.spawnParticle(
+                        _vInteraction.x, _vInteraction.y, _vInteraction.z,
+                        EffectPool.particleType[i] as FXParticleType,
+                        EffectPool.count[i], undefined, undefined,
+                        EffectPool.color[i]
+                    );
+                }
+            }
+            if (session.systems.particle && typeof session.systems.particle.update === 'function') {
+                session.systems.particle.update(session, delta, simTime, renderTime);
+            }
+            WeaponFX.updateFX(_gameContext, delta);
             return;
         }
 
@@ -357,50 +398,20 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
         refs.lastDrawCallsRef.current = engine.renderer.info.render.calls;
         state.metrics.framesSinceHudUpdate++;
 
-        // 3. Boss Intro overrides
+        // 3. Boss Intro overrides — shares CutsceneCameraSystem shoulder-shot, drone orbit, head-tilt & DoF/Bloom (SideBanner shows Boss name)
         if (isBossIntro && refs.bossIntroRef.current.bossMesh) {
             const bossMesh = refs.bossIntroRef.current.bossMesh;
-            const bossPos = bossMesh.position;
             const introTime = renderTime - refs.bossIntroRef.current.startTime;
 
-            // Define camera position stages:
-            // Fly stage final view: elevated view slightly back
-            const flyPos = _tempV1.set(bossPos.x, 18, bossPos.z + 28);
-            // Final close zoom-in view: closer, lower angle
-            const zoomPos = _tempV2.set(bossPos.x, 10, bossPos.z + 14);
+            CutsceneCameraSystem.updateBossIntro(
+                session,
+                playerGroup,
+                refs.activeFamilyMembers.current,
+                bossMesh,
+                renderTime
+            );
 
-            // Targets: Look at base or head of boss
-            const startLookAtTarget = _tempV3.set(bossPos.x, bossPos.y + 1, bossPos.z);
-            const closeLookAtTarget = _v1.set(bossPos.x, bossPos.y + 3.5, bossPos.z);
-
-            const startPos = refs.bossIntroRef.current.startPos;
-            const startLookAt = refs.bossIntroRef.current.startLookAt;
-
-            if (introTime < 1500) {
-                // Phase 1: Fly over to the overview position (1500ms)
-                const tVal = introTime / 1500;
-                const easeT = THREE.MathUtils.smoothstep(tVal, 0, 1);
-                if (startPos && startLookAt) {
-                    _vLerpPos.lerpVectors(startPos, flyPos, easeT);
-                    _vLerpLookAt.lerpVectors(startLookAt, startLookAtTarget, easeT);
-                    engine.camera.setPosition(_vLerpPos);
-                    engine.camera.lookAt(_vLerpLookAt);
-                } else {
-                    engine.camera.setPosition(flyPos);
-                    engine.camera.lookAt(startLookAtTarget);
-                }
-            } else {
-                // Phase 2: Zoom in closer and adjust the angle / height simultaneously (3000ms)
-                const tVal = Math.min(1.0, (introTime - 1500) / 3000);
-                // Slow smooth zoom in ease
-                const easeT = THREE.MathUtils.smoothstep(tVal, 0, 1);
-                _vLerpPos.lerpVectors(flyPos, zoomPos, easeT);
-                _vLerpLookAt.lerpVectors(startLookAtTarget, closeLookAtTarget, easeT);
-                engine.camera.setPosition(_vLerpPos);
-                engine.camera.lookAt(_vLerpLookAt);
-            }
-
-            // Camera shake at 1000ms into intro sequence (BossPanel fade in)
+            // Camera shake at 1000ms into intro sequence (SideBanner boss encounter punch)
             if (introTime >= 1000 && !refs.bossIntroRef.current.hasTriggeredPanelShake) {
                 refs.bossIntroRef.current.hasTriggeredPanelShake = true;
                 engine.camera.shake(10.0);

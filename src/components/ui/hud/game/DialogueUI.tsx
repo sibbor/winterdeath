@@ -83,7 +83,7 @@ const DialogueUI = forwardRef<DialogueUIHandle, DialogueUIProps>(({ isMobileDevi
     useEffect(() => {
         const unsubscribe = HudStore.subscribe(() => {
             const state = HudStore.getState();
-            const active = state.cinematicActive && state.dialogueActive && !!state.dialogueText;
+            const active = state.dialogueCinematicActive && state.dialogueActive && !!state.dialogueText;
 
             if (active) {
                 if (state.dialogueText === lastDialogueKeyRef.current) return;

@@ -7,7 +7,7 @@ export enum SystemID {
 
     // Sector (Core Game Loop & State)
     SECTOR = 1,
-    CINEMATIC = 2,
+    DIALOGUE = 2,
     HUD = 3,
     PERFORMANCE_MONITOR = 4,
     ASSET_PRELOADER = 5,

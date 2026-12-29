@@ -134,8 +134,11 @@ export class CameraSystem implements System {
         this._targetAngle += deltaAngle;
     }
 
-    public adjustPitch(delta: number, min: number = -40, max: number = 40) {
-        this._targetHeightMod = Math.max(min, Math.min(max, this._targetHeightMod + delta));
+    public adjustPitch(delta: number, min: number = -22, max: number = 32) {
+        // Guarantee camera height (_baseHeight + _targetHeightMod) never clips under ground level
+        const safeMin = Math.max(min, 10.0 - this._baseHeight);
+        const safeMax = Math.min(max, 55.0 - this._baseHeight);
+        this._targetHeightMod = Math.max(safeMin, Math.min(safeMax, this._targetHeightMod + delta));
     }
 
     public setAngle(angle: number, immediate: boolean = false) {
@@ -197,7 +200,7 @@ export class CameraSystem implements System {
             const offsetZRotated = this._followOffsetZ * Math.cos(this._followAngle);
 
             const targetX = this._followTarget.x + offsetX;
-            const targetY = this._baseHeight + this._followHeightMod;
+            const targetY = Math.max(10.0, this._baseHeight + this._followHeightMod);
             const targetZ = this._followTarget.z + offsetZRotated;
 
             if (this.instantReact.follow) {

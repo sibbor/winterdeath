@@ -636,6 +636,13 @@ export const MATERIALS = {
         setupSmokeMaterial(m);
         return m;
     })(),
+    sparks: new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+    }),
     shockwave: new THREE.MeshBasicMaterial({ color: 0xffaa00, transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false }),
     blastRadius: new THREE.MeshBasicMaterial({
         color: 0xff0000,

@@ -33,10 +33,13 @@ import { ProjectilePoolState } from '../../../core/pools/ProjectilePool';
 import { ProjectileRenderer } from '../../../core/renderers/ProjectileRenderer';
 import { ProjectileSystem } from '../../../systems/ProjectileSystem';
 import { FXParticleType, FXDecalType, ParticleState } from '../../../types/FXTypes';
-import { GEOMETRY, MATERIALS } from '../../../utils/assets';
+import { GEOMETRY, MATERIALS, ModelFactory } from '../../../utils/assets';
 import { RagdollPhysics } from '../../../utils/physics/RagdollPhysics';
 import { HairShader } from '../../../utils/assets/HairShader';
 import { TREE_WIND_UNIFORMS } from '../../../utils/assets/materials_wind';
+import { POIS } from '../../../content/pois';
+import { COLLECTIBLES } from '../../../content/collectibles';
+import { buildPoiPreviewModel } from '../core/PoiPreview';
 
 interface ScreenModelViewerProps {
     onClose: () => void;
@@ -45,7 +48,7 @@ interface ScreenModelViewerProps {
 
 const _studioZero = new THREE.Vector3(0, 0, 0);
 
-type ModelCategory = 'characters' | 'zombies' | 'bosses' | 'weapons';
+type ModelCategory = 'characters' | 'zombies' | 'bosses' | 'weapons' | 'pois' | 'collectibles';
 type CharAnimMode = 'idle' | 'walk' | 'run' | 'strafe' | 'dodge' | 'swim' | 'campfire';
 type EnemyMoveMode = 'idle' | 'wander' | 'chase' | 'drown';
 
@@ -105,6 +108,7 @@ interface ModelEntry {
     subtitle: string;
     accentColor: string;
     meta: string[];
+    sector?: number;
     bodyWeightKg?: number;
     isHumanCharacter?: boolean;
     isPlayerCharacter?: boolean;
@@ -296,7 +300,38 @@ function buildCatalog(): Record<ModelCategory, ModelEntry[]> {
         };
     });
 
-    return { characters, zombies, bosses, weapons };
+    const pois: ModelEntry[] = Object.values(POIS).map((p) => ({
+        id: `poi_${p.id}`,
+        category: 'pois',
+        name: t(p.displayNameKey),
+        subtitle: `${t('ui.sector')} ${p.sector} • ${p.cameraProfile.preset === 2 ? 'TOWER' : (p.cameraProfile.preset === 1 ? 'LARGE' : 'FACADE')}`,
+        accentColor: '#eab308',
+        meta: [`S${p.sector}`, `R:${p.cameraProfile.orbitRadius}m`],
+        sector: p.sector,
+        build: () => buildPoiPreviewModel(p.type)
+    }));
+
+    const collectibles: ModelEntry[] = Object.values(COLLECTIBLES).map((c) => {
+        const nameKey = DataResolver.getCollectibleName(c.id);
+        const label = t(nameKey);
+        return {
+            id: `collectible_${c.id}`,
+            category: 'collectibles',
+            name: label && label !== nameKey ? label : String(c.modelType),
+            subtitle: `${t('ui.sector')} ${c.sector} • ${String(c.modelType).toUpperCase()}`,
+            accentColor: '#38bdf8',
+            meta: [`S${c.sector}`, String(c.modelType)],
+            sector: c.sector,
+            build: () => {
+                const mesh = ModelFactory.createCollectible(String(c.modelType));
+                const glow = mesh.getObjectByName('collectibleGlow');
+                if (glow && glow.parent) glow.parent.remove(glow);
+                return mesh;
+            }
+        };
+    });
+
+    return { characters, zombies, bosses, weapons, pois, collectibles };
 }
 
 function computeVisibleBox(root: THREE.Object3D): THREE.Box3 {
@@ -357,6 +392,7 @@ function disposeObjectTree(root: THREE.Object3D) {
 const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobileDevice }) => {
     const catalog = useMemo(() => buildCatalog(), []);
     const [category, setCategory] = useState<ModelCategory>('characters');
+    const [selectedSector, setSelectedSector] = useState<number>(0);
     const [selectedIndex, setSelectedIndex] = useState<number>(0);
     const [autoRotate, setAutoRotate] = useState<boolean>(true);
     const [animateModel, setAnimateModel] = useState<boolean>(true);
@@ -484,8 +520,26 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         }
     }, [equippedWeapon]);
 
-    const items = catalog[category];
-    const currentItem = items[Math.min(selectedIndex, items.length - 1)] || items[0];
+    const isSectorFiltered = category === 'pois' || category === 'collectibles';
+
+    const availableSectors = useMemo(() => {
+        if (!isSectorFiltered) return [];
+        const set = new Set<number>();
+        const list = catalog[category];
+        for (let i = 0; i < list.length; i++) {
+            if (list[i].sector !== undefined) set.add(list[i].sector!);
+        }
+        return Array.from(set).sort((a, b) => a - b);
+    }, [catalog, category, isSectorFiltered]);
+
+    const items = useMemo(() => {
+        const list = catalog[category];
+        if (!isSectorFiltered) return list;
+        const activeSec = availableSectors.includes(selectedSector) ? selectedSector : (availableSectors[0] ?? 0);
+        return list.filter((entry) => entry.sector === activeSec);
+    }, [catalog, category, isSectorFiltered, availableSectors, selectedSector]);
+
+    const currentItem = items[Math.min(selectedIndex, Math.max(0, items.length - 1))] || items[0];
 
     // Reset stage: clear all old decals/particles/FX & freshly spawn the model in neutral idle pose
     const resetStageAndSpawnModel = useCallback(() => {
@@ -823,6 +877,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         cancelPendingAnim();
         audioEngine.stopAllGameplayLoops(0.1);
         setCategory(next);
+        setSelectedSector(0);
         setSelectedIndex(0);
         setDeathMode('alive');
         deathModeRef.current = 'alive';
@@ -844,11 +899,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         studioFxCtxRef.current?.clear();
     }, [cancelPendingAnim]);
 
-    const handlePrev = useCallback(() => {
-        UISounds.playClick();
-        cancelPendingAnim();
-        audioEngine.stopAllGameplayLoops(0.1);
-        setSelectedIndex((prev) => (prev - 1 + items.length) % items.length);
+    const resetModelPlaybackState = useCallback(() => {
         setDeathMode('alive');
         deathModeRef.current = 'alive';
         setCharAnimMode('idle');
@@ -867,32 +918,47 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         setWeaponOverheat(false);
         weaponOverheatRef.current = false;
         studioFxCtxRef.current?.clear();
-    }, [items.length, cancelPendingAnim]);
+    }, []);
+
+    const handleSectorChange = useCallback((sector: number) => {
+        UISounds.playClick();
+        cancelPendingAnim();
+        audioEngine.stopAllGameplayLoops(0.1);
+        setSelectedSector(sector);
+        setSelectedIndex(0);
+        resetModelPlaybackState();
+    }, [cancelPendingAnim, resetModelPlaybackState]);
+
+    const handlePrev = useCallback(() => {
+        UISounds.playClick();
+        cancelPendingAnim();
+        audioEngine.stopAllGameplayLoops(0.1);
+        if (isSectorFiltered && availableSectors.length > 0 && selectedIndex <= 0) {
+            const curSecPos = Math.max(0, availableSectors.indexOf(selectedSector));
+            const prevSec = availableSectors[(curSecPos - 1 + availableSectors.length) % availableSectors.length];
+            const prevItems = catalog[category].filter((e) => e.sector === prevSec);
+            setSelectedSector(prevSec);
+            setSelectedIndex(Math.max(0, prevItems.length - 1));
+        } else {
+            setSelectedIndex((prev) => (prev - 1 + items.length) % Math.max(1, items.length));
+        }
+        resetModelPlaybackState();
+    }, [isSectorFiltered, availableSectors, selectedSector, selectedIndex, catalog, category, items.length, cancelPendingAnim, resetModelPlaybackState]);
 
     const handleNext = useCallback(() => {
         UISounds.playClick();
         cancelPendingAnim();
         audioEngine.stopAllGameplayLoops(0.1);
-        setSelectedIndex((prev) => (prev + 1) % items.length);
-        setDeathMode('alive');
-        deathModeRef.current = 'alive';
-        setCharAnimMode('idle');
-        charAnimModeRef.current = 'idle';
-        setCharStatusFlags(0);
-        charStatusFlagsRef.current = 0;
-        setEnemyMoveMode('idle');
-        enemyMoveModeRef.current = 'idle';
-        setEnemyDebuffFlags(0);
-        enemyDebuffFlagsRef.current = 0;
-        PerkFX.reset();
-        EnemyStatusFX.resetAudioTimers();
-        activeAttackRef.current = null;
-        setWeaponAutoFire(false);
-        weaponAutoFireRef.current = false;
-        setWeaponOverheat(false);
-        weaponOverheatRef.current = false;
-        studioFxCtxRef.current?.clear();
-    }, [items.length, cancelPendingAnim]);
+        if (isSectorFiltered && availableSectors.length > 0 && selectedIndex >= items.length - 1) {
+            const curSecPos = Math.max(0, availableSectors.indexOf(selectedSector));
+            const nextSec = availableSectors[(curSecPos + 1) % availableSectors.length];
+            setSelectedSector(nextSec);
+            setSelectedIndex(0);
+        } else {
+            setSelectedIndex((prev) => (prev + 1) % Math.max(1, items.length));
+        }
+        resetModelPlaybackState();
+    }, [isSectorFiltered, availableSectors, selectedSector, selectedIndex, items.length, cancelPendingAnim, resetModelPlaybackState]);
 
     const handleResetCamera = useCallback(() => {
         UISounds.playClick();
@@ -937,9 +1003,9 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
 
         const scene = new THREE.Scene();
         scene.background = new THREE.Color(0x070b12);
-        scene.fog = new THREE.FogExp2(0x070b12, 0.008);
+        scene.fog = new THREE.FogExp2(0x070b12, 0.0025);
 
-        const camera = new THREE.PerspectiveCamera(40, width / height, 0.05, 160);
+        const camera = new THREE.PerspectiveCamera(40, width / height, 0.05, 600);
         camera.position.copy(defaultCamStateRef.current.pos);
         cameraRef.current = camera;
 
@@ -957,8 +1023,8 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         controls.dampingFactor = 0.07;
         controls.autoRotate = autoRotateRef.current;
         controls.autoRotateSpeed = 1.6;
-        controls.minDistance = 0.5;
-        controls.maxDistance = 48;
+        controls.minDistance = 0.25;
+        controls.maxDistance = 240;
         controls.maxPolarAngle = Math.PI * 0.92;
         controls.target.copy(defaultCamStateRef.current.target);
         controls.update();
@@ -1111,6 +1177,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         const hasActiveStudioFX = () => (
             studioParticles.length > 0 ||
             studioDecals.length > 0 ||
+            FXSystem.hasActiveInstancedVisuals() ||
             ProjectilePoolState.activeCount > 0 ||
             targetRingGroup.visible
         );
@@ -1767,6 +1834,51 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                         }
                         EnemyStatusFX.applyBossDebuffTint(model, bFlags, now);
                     }
+                } else if (entry.category === 'pois') {
+                    if (model.userData?.pulsingBeaconMat) {
+                        const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.0055);
+                        const sharp = pulse * pulse;
+                        model.userData.pulsingBeaconMat.emissiveIntensity = 0.35 + sharp * 6.5;
+                        if (model.userData.pulsingBeaconLight) {
+                            model.userData.pulsingBeaconLight.intensity = 1.5 + sharp * 22.0;
+                        }
+                    }
+                    // Emit live campfire / POI fire, smoke & spark particles via the studio FX pool (1:1 with gameplay)
+                    const fxCtx = studioFxCtxRef.current;
+                    const effects = model.userData?.effects;
+                    if (fxCtx && Array.isArray(effects) && effects.length > 0) {
+                        const px = model.position.x;
+                        const py = model.position.y;
+                        const pz = model.position.z;
+                        for (let ei = 0; ei < effects.length; ei++) {
+                            const eff = effects[ei];
+                            if (eff.particle !== undefined) {
+                                const interval = (eff.interval || 120) * 0.001;
+                                const key = `_mvEffT_${ei}`;
+                                model.userData[key] = (model.userData[key] || 0) + delta;
+                                if (model.userData[key] >= interval) {
+                                    model.userData[key] = 0;
+                                    const ox = eff.offset?.x || 0;
+                                    const oy = eff.offset?.y || 0;
+                                    const oz = eff.offset?.z || 0;
+                                    const spread = eff.spread || 0.4;
+                                    fxCtx.spawnParticle(
+                                        px + ox + (Math.random() - 0.5) * spread,
+                                        py + oy,
+                                        pz + oz + (Math.random() - 0.5) * spread,
+                                        eff.particle,
+                                        eff.count || 1,
+                                        undefined,
+                                        undefined,
+                                        eff.color
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    if (typeof model.userData?.animateCampfire === 'function') {
+                        model.userData.animateCampfire(performance.now());
+                    }
                 } else if (entry.category === 'weapons') {
                     const baseY = model.userData.viewerBaseY ?? 1.25;
                     const wid = entry.weaponId!;
@@ -1954,7 +2066,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         box.getSize(size);
         box.getCenter(center);
 
-        if (currentItem.category === 'weapons') {
+        if (currentItem.category === 'weapons' || currentItem.category === 'collectibles') {
             model.position.x -= center.x;
             model.position.z -= center.z;
             model.position.y += (1.25 - center.y);
@@ -1966,6 +2078,30 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
             model.userData.viewerBaseY = model.position.y;
         }
         model.userData.viewerHeight = size.y;
+
+        // Auto-frame camera nicely for tiny collectibles and massive 68m POIs (like the Mast)
+        if (cameraRef.current && controlsRef.current) {
+            if (currentItem.category === 'pois' || currentItem.category === 'collectibles') {
+                const framedBox = computeVisibleBox(model);
+                const sphere = framedBox.getBoundingSphere(new THREE.Sphere());
+                const r = Math.max(currentItem.category === 'collectibles' ? 0.45 : 3.0, sphere.radius);
+                const dist = (r / Math.sin(THREE.MathUtils.degToRad(cameraRef.current.fov * 0.5))) * 1.18;
+                const tgt = sphere.center.clone();
+                const pos = new THREE.Vector3(tgt.x + dist * 0.65, tgt.y + dist * 0.35, tgt.z + dist * 0.75);
+                defaultCamStateRef.current = { pos: pos.clone(), target: tgt.clone() };
+                cameraRef.current.position.copy(pos);
+                controlsRef.current.target.copy(tgt);
+                controlsRef.current.update();
+            } else {
+                const tgt = new THREE.Vector3(0, currentItem.category === 'weapons' ? 1.25 : Math.max(0.9, size.y * 0.48), 0);
+                const dist = currentItem.category === 'bosses' ? 11.5 : (currentItem.category === 'weapons' ? 2.6 : 4.8);
+                const pos = new THREE.Vector3(dist * 0.42, tgt.y + dist * 0.28, dist);
+                defaultCamStateRef.current = { pos: pos.clone(), target: tgt.clone() };
+                cameraRef.current.position.copy(pos);
+                controlsRef.current.target.copy(tgt);
+                controlsRef.current.update();
+            }
+        }
 
         // Attach 1:1 SSoT PerkFX (shield aura + body emissive tint cache) for human characters
         if (currentItem.category === 'characters' && currentItem.isHumanCharacter) {
@@ -2009,6 +2145,8 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         { id: 'zombies', label: t('ui.mv_zombies'), count: catalog.zombies.length },
         { id: 'bosses', label: t('ui.mv_bosses'), count: catalog.bosses.length },
         { id: 'weapons', label: t('ui.mv_weapons'), count: catalog.weapons.length },
+        { id: 'pois', label: t('ui.mv_pois'), count: catalog.pois.length },
+        { id: 'collectibles', label: t('ui.mv_collectibles'), count: catalog.collectibles.length },
     ];
 
     const enemyMoveModes: { id: EnemyMoveMode; label: string }[] = currentItem?.category === 'zombies'
@@ -2417,7 +2555,27 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
             </div>
 
             {/* Bottom Model Selector Strip */}
-            <footer className="relative z-20 bg-black/90 border-t border-white/10 px-3 sm:px-4 py-2 sm:py-3 backdrop-blur-md">
+            <footer className="relative z-20 bg-black/90 border-t border-white/10 px-3 sm:px-4 py-2 sm:py-3 backdrop-blur-md flex flex-col gap-2">
+                {isSectorFiltered && availableSectors.length > 0 && (
+                    <div className={`flex items-center gap-1.5 overflow-x-auto ${isMobileDevice ? 'justify-start' : 'justify-center'}`}>
+                        {availableSectors.map((sec) => {
+                            const active = sec === (availableSectors.includes(selectedSector) ? selectedSector : availableSectors[0]);
+                            return (
+                                <button
+                                    key={sec}
+                                    onClick={() => handleSectorChange(sec)}
+                                    className={`shrink-0 px-2.5 py-1 text-[10px] sm:text-[11px] font-mono uppercase tracking-widest border transition-all cursor-pointer ${
+                                        active
+                                            ? 'bg-amber-500/90 border-amber-300 text-black font-black shadow-[0_0_12px_rgba(245,158,11,0.35)]'
+                                            : 'bg-zinc-900/80 border-white/10 text-zinc-400 hover:text-white hover:border-white/30'
+                                    }`}
+                                >
+                                    {t('ui.sector')} {sec}
+                                </button>
+                            );
+                        })}
+                    </div>
+                )}
                 <div className={`flex items-center gap-2 overflow-x-auto pb-0.5 ${isMobileDevice ? 'justify-start' : 'justify-center'}`}>
                     {items.map((item, idx) => {
                         const isSelected = idx === selectedIndex;

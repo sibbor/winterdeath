@@ -130,7 +130,8 @@ export const STORY_SCRIPTS: Record<number, Record<number, CinematicLine[]>> = {
                 speaker: FamilyMemberID.JORDAN, text: "dialogue.2_28",
                 trigger: [
                     { type: TriggerActionType.FAMILY_MEMBER_FOUND, payload: { id: FamilyMemberID.ESMERALDA, name: 'Esmeralda' } },
-                    TriggerActionType.FAMILY_MEMBER_FOLLOW
+                    TriggerActionType.FAMILY_MEMBER_FOLLOW,
+                    { type: TriggerActionType.SET_SECTOR_FLAG, payload: { flag: 'ESMERALDA_DIALOGUE_DONE' } }
                 ]
             }
         ]
@@ -182,6 +183,13 @@ export const STORY_SCRIPTS: Record<number, Record<number, CinematicLine[]>> = {
                     { type: TriggerActionType.SET_SECTOR_FLAG, payload: { flag: 'RUSH_TO_NATHALIE' } }
                 ]
             }
+        ],
+        // Part 4 — Inside the escape car cabin before Epilogue
+        3: [
+            { speaker: FamilyMemberID.ROBERT, text: "dialogue.3_27" },
+            { speaker: FamilyMemberID.NATHALIE, text: "dialogue.3_28" },
+            { speaker: FamilyMemberID.LOKE, text: "dialogue.3_29" },
+            { speaker: FamilyMemberID.ROBERT, text: "dialogue.3_30" }
         ]
     }
 };

@@ -86,6 +86,7 @@ const _syncList: Enemy[] = [];
 const activeEnemies: Enemy[] = new Array(ENEMY_POOL_SIZE);
 const inactiveEnemies: Enemy[] = [];
 let activeCount = 0;
+let _corpseShadowsEnabled = true;
 
 const EMPTY_ATTACKS: any[] = [];
 
@@ -219,14 +220,29 @@ export const EnemyManager = {
     enabled: true,
     persistent: false, // Must be false to prevent leaking into the Camp
 
+    setCorpseShadows: (enabled: boolean) => {
+        _corpseShadowsEnabled = enabled;
+        if (corpseRenderer) {
+            corpseRenderer.setCastShadow(enabled);
+        }
+    },
+
     init: (session: GameSessionLogic, initialPoolSize: number = ENEMY_POOL_SIZE) => {
         _currentSession = session;
+        if (session?.engine?.settings?.corpseShadows !== undefined) {
+            _corpseShadowsEnabled = session.engine.settings.corpseShadows !== false;
+        }
         const scene = session.engine.scene;
         if (!zombieRenderer) zombieRenderer = new ZombieRenderer(scene);
         else zombieRenderer.reAttach(scene);
 
-        if (!corpseRenderer) corpseRenderer = new CorpseRenderer(scene);
-        else corpseRenderer.reAttach(scene);
+        if (!corpseRenderer) {
+            corpseRenderer = new CorpseRenderer(scene);
+            corpseRenderer.setCastShadow(_corpseShadowsEnabled);
+        } else {
+            corpseRenderer.reAttach(scene);
+            corpseRenderer.setCastShadow(_corpseShadowsEnabled);
+        }
 
         if (!ashRenderer) ashRenderer = new AshRenderer(scene);
         else ashRenderer.reAttach(scene);
@@ -286,7 +302,10 @@ export const EnemyManager = {
         const sceneForRenderers = session.engine.scene;
         if (sceneForRenderers) {
             if (!zombieRenderer) zombieRenderer = new ZombieRenderer(sceneForRenderers);
-            if (!corpseRenderer) corpseRenderer = new CorpseRenderer(sceneForRenderers);
+            if (!corpseRenderer) {
+                corpseRenderer = new CorpseRenderer(sceneForRenderers);
+                corpseRenderer.setCastShadow(_corpseShadowsEnabled);
+            }
             if (!ashRenderer) ashRenderer = new AshRenderer(sceneForRenderers);
         }
 

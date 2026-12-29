@@ -104,7 +104,12 @@ export const VehicleManager = {
 
         vehicle.traverse((child: any) => {
             if (child.userData.chassis) nodes.chassis = child;
-            if (child.name === 'headlights') nodes.headlights = child;
+            if (child.name === 'headlights') {
+                if (child.material && child.material.clone) {
+                    child.material = child.material.clone();
+                }
+                nodes.headlights = child;
+            }
             if (child.name.includes('brake_light')) {
                 if (!nodes.brakeLights) nodes.brakeLights = [];
                 nodes.brakeLights.push(child);
@@ -113,6 +118,18 @@ export const VehicleManager = {
             if (child.name === 'siren_red') nodes.sirenRed = child;
             if (child.name.includes('wheel')) nodes.wheels.push(child);
         });
+
+        // Clone one dedicated brake/tail light material per vehicle so each car turns on/off & blinks independently
+        if (nodes.brakeLights && nodes.brakeLights.length > 0) {
+            const firstMat = nodes.brakeLights[0].material as THREE.MeshStandardMaterial;
+            if (firstMat && firstMat.clone) {
+                const perVehicleBrakeMat = firstMat.clone();
+                perVehicleBrakeMat.emissiveIntensity = 0;
+                for (let i = 0; i < nodes.brakeLights.length; i++) {
+                    nodes.brakeLights[i].material = perVehicleBrakeMat;
+                }
+            }
+        }
 
         // GC FIX: Pre-allocate brake glow decal once
         const def = vehicle.userData.vehicleDef as VehicleDef;

@@ -10,6 +10,7 @@ import { DataResolver } from '../../../core/data/DataResolver';
 import { ColorPair, COLORS } from '../../../utils/ui/ColorUtils';
 import { useOrientation } from '../../../hooks/useOrientation';
 import ModalLayout, { HORIZONTAL_HATCHING_STYLE, TacticalCard, TacticalButton, TacticalTab } from './ModalLayout';
+import WeaponPreview from '../core/WeaponPreview';
 
 interface ScreenArmoryProps {
     stats: CareerStats;
@@ -262,16 +263,12 @@ const WeaponCard: React.FC<WeaponCardProps> = React.memo(({
                 className={`w-full flex flex-col border-b relative shrink-0 transition-colors duration-300`}
                 style={{ borderColor: isEquipped ? `${categoryColor.str}44` : 'rgba(63, 63, 70, 0.5)' }}
             >
-                <div className={`${isMobileDevice ? 'h-32 min-h-[128px]' : 'h-40'} border-b border-white/5 w-full flex items-center justify-center relative overflow-hidden`}>
+                <div className={`${isMobileDevice ? 'h-32 min-h-[128px]' : 'h-40'} border-b border-white/5 w-full flex items-center justify-center relative overflow-hidden bg-gradient-to-b from-zinc-900/80 via-zinc-950/90 to-black`}>
                     {isEquipped && (
-                        <div className="absolute inset-0 bg-gradient-to-t from-transparent via-white/5 to-transparent animate-pulse" />
+                        <div className="absolute inset-0 bg-gradient-to-t from-transparent via-white/5 to-transparent animate-pulse pointer-events-none" />
                     )}
-                    <div className="transition-transform group-hover:scale-110 duration-700 relative z-10">
-                        {weapon.iconIsPng ? (
-                            <img src={weapon.icon} className={`w-full h-full object-contain filter brightness-0 invert ${isEquipped ? 'opacity-100' : 'opacity-60'}`} />
-                        ) : (
-                            <div className={`w-16 h-16 md:w-24 md:h-24 ${isEquipped ? 'opacity-100' : 'opacity-60'}`} dangerouslySetInnerHTML={{ __html: weapon.icon }} style={{ color: categoryColor.str }} />
-                        )}
+                    <div className="w-full h-full relative z-10">
+                        <WeaponPreview weaponId={weapon.id} accentColor={categoryColor.str} />
                     </div>
                 </div>
 

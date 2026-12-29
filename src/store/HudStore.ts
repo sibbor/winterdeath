@@ -136,7 +136,7 @@ export class HudStateSoA implements IHudState {
     public dialogueActive = false;
     public dialogueSpeaker = '';
     public dialogueText = '';
-    public cinematicActive = false;
+    public dialogueCinematicActive = false;
     public interactionActive = false;
     public interactionType = InteractionType.NONE;
     public interactionLabel = '';
@@ -276,7 +276,7 @@ export class HudStateSoA implements IHudState {
         this.dialogueActive = src.dialogueActive;
         this.dialogueSpeaker = src.dialogueSpeaker;
         this.dialogueText = src.dialogueText;
-        this.cinematicActive = src.cinematicActive;
+        this.dialogueCinematicActive = src.dialogueCinematicActive;
 
         this.interactionActive = src.interactionActive;
         this.interactionType = src.interactionType;

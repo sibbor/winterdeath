@@ -35,6 +35,7 @@ import ChatBubble from './ChatBubble';
 import CombatLog from './CombatLog';
 import LevelUpBanner from './LevelUpBanner';
 import SideBanner from './SideBanner';
+import PoiLetterboxOverlay from './PoiLetterboxOverlay';
 
 
 interface GameHUDProps {
@@ -295,7 +296,8 @@ const GameHUD: React.FC<GameHUDProps> = React.memo(({
 
     const clearTooltip = useCallback(() => setTooltipContent(null), []);
 
-    const showRestOfHUD = useHudStore(s => s.hudVisible) && !isSideBannerActive;
+    const isDialogueCinematic = useHudStore(s => s.dialogueCinematicActive);
+    const showRestOfHUD = useHudStore(s => s.hudVisible) && !isSideBannerActive && !isDialogueCinematic && !isBossIntro;
 
     useEffect(() => { HudStore.setHudVisible(!isSideBannerActive); }, [isSideBannerActive]);
 
@@ -325,14 +327,14 @@ const GameHUD: React.FC<GameHUDProps> = React.memo(({
             {/* CHALLENGE POPUP */}
             <ChallengePopup onOpenAdventureLog={onOpenAdventureLog} settings={settings} />
 
-            {/* SIDE BANNERS */}
+            {/* SIDE BANNERS (sector intro only — BossIntro uses unified letterbox overlay) */}
             <SideBanner
-                active={isSideBannerActive || isBossIntro}
-                onComplete={isBossIntro ? (() => { }) : (onSideBannerComplete || (() => { }))}
-                isBossIntro={isBossIntro}
+                active={isSideBannerActive && !isBossIntro}
+                onComplete={onSideBannerComplete || (() => { })}
+                isBossIntro={false}
                 isMobileDevice={isMobileDevice} />
 
-            <div className={`${HUD_WRAPPER} ${!showRestOfHUD || isDead || isDisoriented || isBossIntro ? 'opacity-0 -translate-y-4 blur-[5px]' : 'opacity-100 translate-y-0 blur-0 animate-hudFadeIn'}`}>
+            <div className={`${HUD_WRAPPER} ${!showRestOfHUD || isDead || isDisoriented ? 'opacity-0 -translate-y-4 blur-[5px]' : 'opacity-100 translate-y-0 blur-0 animate-hudFadeIn'}`}>
                 <div className="absolute top-0 left-0 right-0 h-32 bg-gradient-to-b from-black/80 to-transparent pointer-events-none z-0" />
                 <div className={`absolute bottom-0 left-0 right-0 ${isMobileDevice ? 'h-32' : 'h-48'} bg-gradient-to-t from-black/90 to-transparent pointer-events-none z-0`} />
 
@@ -420,6 +422,9 @@ const GameHUD: React.FC<GameHUDProps> = React.memo(({
 
             {/* INTERACTION PROMPT — fully self-driving */}
             <InteractionPrompt isMobileDevice={isMobileDevice} />
+
+            {/* UNIFIED CUTSCENE LETTERBOX OVERLAY (POI Discovery + Boss Intro) */}
+            <PoiLetterboxOverlay isBossIntro={isBossIntro} />
         </div>
     );
 });

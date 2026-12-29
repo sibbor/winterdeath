@@ -670,6 +670,54 @@ export const VehicleGenerator = {
     },
 
     _finalize: (root: THREE.Group) => {
+        // Merge unnamed static chassis parts sharing identical material (e.g., 14 bus windows -> 1 draw call, bumpers -> 1 draw call!)
+        // Named/interactive parts (headlights, brake_light_*, siren_*) and tires stay untouched.
+        const chassis = root.userData.chassis as THREE.Group | undefined;
+        if (chassis) {
+            const byMat = new Map<THREE.Material, THREE.Mesh[]>();
+            for (let i = 0; i < chassis.children.length; i++) {
+                const child = chassis.children[i];
+                if (
+                    child instanceof THREE.Mesh &&
+                    !child.name &&
+                    child.geometry === SHARED_GEOMETRIES.box &&
+                    !Array.isArray(child.material)
+                ) {
+                    let list = byMat.get(child.material);
+                    if (!list) {
+                        list = [];
+                        byMat.set(child.material, list);
+                    }
+                    list.push(child);
+                }
+            }
+
+            byMat.forEach((meshes, mat) => {
+                if (meshes.length < 2) return;
+                const geos: THREE.BufferGeometry[] = [];
+                let castShadow = false;
+                let receiveShadow = false;
+                for (let i = 0; i < meshes.length; i++) {
+                    const m = meshes[i];
+                    m.updateMatrix();
+                    const g = m.geometry.clone();
+                    g.applyMatrix4(m.matrix);
+                    geos.push(g);
+                    if (m.castShadow) castShadow = true;
+                    if (m.receiveShadow) receiveShadow = true;
+                    chassis.remove(m);
+                }
+                const merged = BufferGeometryUtils.mergeGeometries(geos, false);
+                for (let i = 0; i < geos.length; i++) geos[i].dispose();
+                if (merged) {
+                    const mergedMesh = new THREE.Mesh(merged, mat);
+                    mergedMesh.castShadow = castShadow;
+                    mergedMesh.receiveShadow = receiveShadow;
+                    chassis.add(mergedMesh);
+                }
+            });
+        }
+
         root.userData.material = MaterialType.METAL;
         return root;
     }

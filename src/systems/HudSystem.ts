@@ -617,11 +617,11 @@ export const HudSystem = {
             UIEventBridge.setInteractionPrompt(0); // InteractionPromptId.NONE
         }
 
-        _bufferA.cinematicActive = !!state.ui.cinematicActive;
+        _bufferA.dialogueCinematicActive = !!state.ui.cinematicActive;
         _bufferA.dialogueActive = !!state.ui.cinematicLine.active;
         _bufferA.dialogueSpeaker = state.ui.cinematicLine.speaker !== undefined ? state.ui.cinematicLine.speaker : '';
         _bufferA.dialogueText = state.ui.cinematicLine.text || '';
-        _bufferB.cinematicActive = !!state.ui.cinematicActive;
+        _bufferB.dialogueCinematicActive = !!state.ui.cinematicActive;
         _bufferB.dialogueActive = !!state.ui.cinematicLine.active;
         _bufferB.dialogueSpeaker = state.ui.cinematicLine.speaker !== undefined ? state.ui.cinematicLine.speaker : '';
         _bufferB.dialogueText = state.ui.cinematicLine.text || '';
@@ -669,11 +669,11 @@ export const HudSystem = {
         return _current;
     },
 
-    /** Explicitly clears cinematic and sector data from both buffers to prevent leakage */
+    /** Explicitly clears dialogue and sector data from both buffers to prevent leakage */
     reset: () => {
-        _bufferA.cinematicActive = false;
+        _bufferA.dialogueCinematicActive = false;
         _bufferA.dialogueActive = false;
-        _bufferB.cinematicActive = false;
+        _bufferB.dialogueCinematicActive = false;
         _bufferB.dialogueActive = false;
         _bufferA.discoveryActive = false;
         _bufferB.discoveryActive = false;

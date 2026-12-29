@@ -34,6 +34,7 @@ import ScreenSkills from './components/ui/screens/ScreenSkills';
 import ScreenSectorOverview from './components/ui/screens/ScreenSectorOverview';
 import ScreenResetConfirm from './components/ui/screens/ScreenResetConfirm';
 import DebugDisplay from './components/ui/core/DebugDisplay';
+import FpsCounter from './components/ui/core/FpsCounter';
 import CustomCursor from './components/ui/core/CustomCursor';
 import { UISounds } from './utils/audio/AudioLib';
 import { audioEngine } from './utils/audio/AudioEngine';
@@ -1369,9 +1370,11 @@ const App: React.FC = () => {
                         />
                     )}
 
-                    {(showFPS || gameState.settings.debugMode) && (
+                    {gameState.settings.debugMode ? (
                         <DebugDisplay />
-                    )}
+                    ) : showFPS ? (
+                        <FpsCounter />
+                    ) : null}
 
                     <ScreenLoading
                         isDone={!showLoadingOverlay}

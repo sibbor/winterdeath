@@ -147,6 +147,10 @@ export class SectorSystem implements System {
         return SECTOR_CACHE[sectorId];
     }
 
+    public getCurrentSector(): SectorDef {
+        return this.currentSector;
+    }
+
     update(session: GameSessionLogic, dt: number, simTime: number, renderTime: number) {
         const state = session.state;
         const scene = session.engine.scene;
@@ -412,9 +416,10 @@ export class SectorSystem implements System {
             this._lastSectorId = this.currentSector.id;
         }
 
-        // 2. Zone Blending Logic
+        // 2. Zone Blending Logic (supports both static SectorDef zones and dynamic SectorBuilder.addEnvironmentalZone zones)
         const override = sectorState.envOverride;
-        if (!override && streamer && staticZones?.length) {
+        const dynamicZones = session.sectorCtx?.environmentalZones;
+        if (!override && streamer && ((staticZones && staticZones.length > 0) || (dynamicZones && dynamicZones.length > 0))) {
 
             // --- PHASE 2: Spatial Query Throttle ---
             // Only re-query the WorldStreamer if player has moved ≥1m since last check.
@@ -450,7 +455,7 @@ export class SectorSystem implements System {
                 for (let i = 0; i < count; i++) {
                     const zoneIdx = indices[i] | 0;
                     // Indices <1000: static (SectorDef). >=1000: dynamic (added at runtime).
-                    const z = (zoneIdx < 1000) ? staticZones[zoneIdx] : session.sectorCtx?.environmentalZones?.[zoneIdx - 1000];
+                    const z = (zoneIdx < 1000) ? staticZones?.[zoneIdx] : dynamicZones?.[zoneIdx - 1000];
                     if (!z) continue;
 
                     let weight = 0;
@@ -592,8 +597,11 @@ export class SectorSystem implements System {
         }
 
         // 5. Weather & Wind Sync (gated — only push when meaningfully changed)
+        // If zone weatherDensity > 10, treat it as an explicit particle count; otherwise scale defaultWeatherCount (fallback 1000 if sector default is 0).
         const tWeather = (target.maxWeight > 0.4 || override) ? target.weatherType : defWeatherType;
-        const tCount = (target.maxWeight > 0.4 || override) ? (target.weatherDensity * defaultWeatherCount) : defaultWeatherCount;
+        const baseCount = defaultWeatherCount > 0 ? defaultWeatherCount : 1000;
+        const zoneCount = target.weatherDensity > 10 ? target.weatherDensity : (target.weatherDensity * baseCount);
+        const tCount = (target.maxWeight > 0.4 || override) ? zoneCount : defaultWeatherCount;
         const tWindMin = (target.maxWeight > 0.4 || override) ? (target.windStrength * 0.2) : defaultWindMin;
         const tWindMax = (target.maxWeight > 0.4 || override) ? target.windStrength : defaultWindMax;
 

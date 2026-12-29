@@ -35,7 +35,11 @@ const _animState = {
 const _familyMembers: THREE.Object3D[] = [];
 const _camOnBuilding = new THREE.Vector3(-100, 14, -190);
 const _camLookBuilding = new THREE.Vector3(-100, 1, -205);
-const _carPos = new THREE.Vector3(); // Initialized in onSectorUpdate or constant
+const _carPos = new THREE.Vector3();
+const _carZoomStart = new THREE.Vector3();
+const _carLookStart = new THREE.Vector3();
+const _carCabinTarget = new THREE.Vector3();
+const _carCabinLook = new THREE.Vector3();
 
 // ─── Epilogue state enum (stored as integer in sectorState.epilogueState) ─────
 const EP = {
@@ -58,8 +62,8 @@ const EP = {
 const LOCATIONS = {
     SPAWN: {
         PLAYER: { x: 41, z: 77 },
-        FAMILY: { x: -100, z: -200, y: 0 },
-        BOSS: { x: -100, z: -200 }
+        FAMILY: { x: -100, z: -187, y: 0 }, // Visibly in front of the dealership entrance for final interaction
+        BOSS: { x: -100, z: -175 }
     },
     CINEMATIC: {
         OFFSET: { x: 15, y: 12, z: 15 },
@@ -112,6 +116,20 @@ const epilogueEvent: SectorEvent = {
         eventState[KEYS.kissSoundPlayed] = false;
         eventState[KEYS.epilogueBossDefeated] = false;
         eventState[KEYS.epilogueDone] = false;
+        ctx.sectorState.nathalieInteracted = false;
+        ctx.sectorState.carDialogueStarted = false;
+    },
+    onInteract: (id, object, ctx) => {
+        if (id === 's3_talk_nathalie') {
+            if (ctx.gameState.sectorState.nathalieInteracted) return true;
+            ctx.gameState.sectorState.nathalieInteracted = true;
+            object.userData.isInteractable = false;
+            if (ctx.startCinematic) {
+                ctx.startCinematic(object, 3, 2); // Sector 3, Dialogue Part 3 -> sets RUSH_TO_NATHALIE -> Boss spawns
+            }
+            return true;
+        }
+        return false;
     },
     onUpdate: (ctx, eventState) => {
         const { delta, simTime, renderTime, playerPos, gameState, engine } = ctx;
@@ -416,6 +434,24 @@ const epilogueEvent: SectorEvent = {
             }
 
             if (elapsed > 3500) {
+                // Release all family members so everyone follows Robert to the escape car!
+                updateFamilyMembers();
+                const family = _familyMembers;
+                for (let i = 0; i < family.length; i++) {
+                    family[i].visible = true;
+                    family[i].userData.overrideFollowing = false;
+                }
+                const activeFms = gameState.activeFamilyMembers;
+                if (activeFms) {
+                    for (let i = 0; i < activeFms.length; i++) {
+                        activeFms[i].found = true;
+                        activeFms[i].following = true;
+                    }
+                }
+
+                if (ctx.setCameraOverride) ctx.setCameraOverride(null);
+                UIEventRingBuffer.push(UIEventType.HUD_VISIBILITY, 1, 0, simTime);
+
                 eventState[KEYS.epilogueState] = EP.AWAIT_CAR_ENTER;
                 eventState[KEYS.epilogueTimer] = simTime;
 
@@ -430,7 +466,7 @@ const epilogueEvent: SectorEvent = {
                                 id: 's3_escape_car',
                                 type: InteractionType.VEHICLE,
                                 label: 'ui.interact_enter_car',
-                                collider: { type: InteractionShape.SPHERE, radius: 4.0 }
+                                collider: { type: InteractionShape.SPHERE, radius: 5.0 }
                             }
                         );
                     }
@@ -438,36 +474,74 @@ const epilogueEvent: SectorEvent = {
             }
         }
         else if (ep === EP.AWAIT_CAR_ENTER) {
-            // Once the player enters the car, start the car zoom camera sequence!
+            // Once the player enters/starts the escape car, lock control and zoom into the cabin!
             if (gameState.vehicle && gameState.vehicle.active) {
                 eventState[KEYS.epilogueState] = EP.CAR_ZOOM;
                 eventState[KEYS.epilogueTimer] = simTime;
+                sectorState.carDialogueStarted = false;
+
+                // Stop vehicle momentum so it idles smoothly during the cabin zoom & final dialogue
+                if (gameState.vehicle.speed !== undefined) gameState.vehicle.speed = 0;
+
+                // Family members board the car with Robert
+                updateFamilyMembers();
+                for (let i = 0; i < _familyMembers.length; i++) {
+                    _familyMembers[i].visible = false;
+                    _familyMembers[i].userData.overrideFollowing = true;
+                }
+
+                _carZoomStart.copy(engine.camera.position);
+                if (engine.camera.lookAtTarget) {
+                    _carLookStart.copy(engine.camera.lookAtTarget);
+                } else {
+                    _carLookStart.copy(_carPos);
+                }
+                engine.camera.setCinematic(true);
+                UIEventRingBuffer.push(UIEventType.HUD_VISIBILITY, 0, 0, simTime);
             }
         }
         else if (ep === EP.CAR_ZOOM) {
-            if (elapsed < 100 && ctx.setCameraOverride) {
-                const carCamPos = _vS3a.copy(_carPos).add(_vS3b.set(0, 8, 10));
-                ctx.setCameraOverride({
-                    active: true,
-                    targetPos: carCamPos,
-                    lookAtPos: _carPos,
-                    endTime: renderTime + 1700
-                });
+            // Smoothly zoom camera right into the car cabin (kupé) over 2200ms
+            const carMesh = gameState.vehicle?.mesh || scene?.getObjectByName('s3_escape_car');
+            if (carMesh) {
+                _carPos.copy(carMesh.position);
             }
+            _carCabinTarget.set(_carPos.x + 1.4, _carPos.y + 2.1, _carPos.z + 2.6);
+            _carCabinLook.set(_carPos.x, _carPos.y + 1.35, _carPos.z);
 
-            if (elapsed > 1500) {
+            const p = Math.min(1, elapsed / 2200);
+            const smoothP = THREE.MathUtils.smoothstep(p, 0, 1);
+            engine.camera.setPosition(
+                THREE.MathUtils.lerp(_carZoomStart.x, _carCabinTarget.x, smoothP),
+                THREE.MathUtils.lerp(_carZoomStart.y, _carCabinTarget.y, smoothP),
+                THREE.MathUtils.lerp(_carZoomStart.z, _carCabinTarget.z, smoothP)
+            );
+            _vS3a.set(
+                THREE.MathUtils.lerp(_carLookStart.x, _carCabinLook.x, smoothP),
+                THREE.MathUtils.lerp(_carLookStart.y, _carCabinLook.y, smoothP),
+                THREE.MathUtils.lerp(_carLookStart.z, _carCabinLook.z, smoothP)
+            );
+            engine.camera.lookAt(_vS3a);
+
+            if (elapsed >= 2200) {
                 eventState[KEYS.epilogueState] = EP.DRIVE;
                 eventState[KEYS.epilogueTimer] = simTime;
-
-                if (ctx.setCameraOverride) ctx.setCameraOverride(null);
-
-                UIEventRingBuffer.push(UIEventType.HUD_VISIBILITY, 1, 0, simTime);
+                if (ctx.startCinematic && !sectorState.carDialogueStarted) {
+                    sectorState.carDialogueStarted = true;
+                    ctx.startCinematic(carMesh || null, 3, 3, {
+                        targetPos: _carCabinTarget,
+                        lookAtPos: _carCabinLook,
+                        rotationSpeed: 0.00008
+                    });
+                }
             }
         }
         else if (ep === EP.DRIVE) {
-            if (elapsed > 5000 && !eventState[KEYS.epilogueDone]) {
+            // Keep camera focused inside/tight on the cabin while final departure dialogue plays, then trigger Epilogue
+            if (elapsed > 600 && !gameState.ui.cinematicActive && !eventState[KEYS.epilogueDone]) {
                 eventState[KEYS.epilogueDone] = true;
                 eventState[KEYS.epilogueState] = EP.DONE;
+                engine.camera.setCinematic(false);
                 if (ctx.onAction) {
                     ctx.onAction([
                         { type: TriggerActionType.END_SECTOR, payload: { isCompleted: true } }
@@ -476,8 +550,9 @@ const epilogueEvent: SectorEvent = {
             }
         }
 
-        // Hide/disable rules during non-gameplay states of epilogue
-        if (ep !== EP.IDLE && ep !== EP.AWAIT_INSIDE && ep !== EP.BOSS_FIGHT && ep !== EP.DRIVE && ep !== EP.DONE) {
+        // Lock player/vehicle controls during all cinematic states (including CAR_ZOOM & DRIVE!)
+        // Allow free movement during IDLE, AWAIT_INSIDE, BOSS_FIGHT, and AWAIT_CAR_ENTER (walking to car with family)
+        if (ep !== EP.IDLE && ep !== EP.AWAIT_INSIDE && ep !== EP.BOSS_FIGHT && ep !== EP.AWAIT_CAR_ENTER && ep !== EP.DONE) {
             mask |= SectorEventConstraint.DISABLE_INPUT | SectorEventConstraint.DISABLE_TELEPORT | SectorEventConstraint.HIDE_HUD;
         }
 
@@ -510,6 +585,8 @@ const epilogueEvent: SectorEvent = {
         eventState[KEYS.kissSoundPlayed] = false;
         eventState[KEYS.epilogueBossDefeated] = false;
         eventState[KEYS.epilogueDone] = false;
+        state.sectorState.nathalieInteracted = false;
+        state.sectorState.carDialogueStarted = false;
         state.sectorState.part2Played = false;
         state.sectorState.nathalieUnlocked = false;
         state.sectorState.bossSpawned = false;
@@ -527,6 +604,7 @@ const epilogueEvent: SectorEvent = {
                 if (c.userData.name === 'Nathalie') {
                     c.position.set(LOCATIONS.SPAWN.FAMILY.x, 0, LOCATIONS.SPAWN.FAMILY.z);
                     c.userData.overrideFollowing = false;
+                    c.userData.isInteractable = true;
                     c.visible = true;
                 } else {
                     // Reset following and overrideFollowing for Jordan, Loke, Esmeralda
@@ -568,19 +646,24 @@ const epilogueEvent: SectorEvent = {
 export const Sector3: SectorDef = {
     id: 3,
     environment: {
-        bgColor: 0x071b0c,
+        bgColor: 0x162620,
         fog: {
-            density: 250,
-            color: 0x020a05,
+            density: 120,
+            color: 0x12201b,
             height: 10
         },
-        groundColor: 0x2a1a11,
-        ambient: 0.4,
+        groundColor: 0x4a382c,
+        ambient: 0.85,
         fov: 40,
         sky: {
-            time: 0.5,
-            timeScale: 0.05,
-            atmosphereColor: 0x071b0c,
+            time: 0.42,
+            timeScale: 0.004,
+            atmosphereColor: 0x1e332c,
+            hemi: {
+                skyColor: 0x6a8ca8,
+                groundColor: 0x443628,
+                intensity: 0.85
+            },
             celestial: {
                 radius: 24,
                 color: 0xffffff,
@@ -588,8 +671,8 @@ export const Sector3: SectorDef = {
             },
             light: {
                 visible: true,
-                color: 0x88ffaa,
-                intensity: 1.5,
+                color: 0xddeeff,
+                intensity: 1.9,
                 castShadow: true
             }
         },
@@ -948,14 +1031,14 @@ export const Sector3: SectorDef = {
         SectorBuilder.addObstacle(ctx, gateObstacle);
         await yieldIfBudgetExceeded();
 
-        // Stacks of Cars (Maze) - moved northwest and fits inside fence
+        // Stacks of Cars (Maze) - grounded cleanly, ~20% burning!
         for (let i = 0; i < 50; i++) {
             const x = -150 + Math.random() * 100;
             const z = -250 + Math.random() * 140;
             // Don't spawn on dealership building, escape car, or gate path
             const dxShed = x - (-100);
             const dzShed = z - (-200);
-            if (dxShed * dxShed + dzShed * dzShed < 350) continue;
+            if (dxShed * dxShed + dzShed * dzShed < 400) continue;
 
             const dxGate = x - (-100);
             const dzGate = z - (-100);
@@ -963,9 +1046,26 @@ export const Sector3: SectorDef = {
 
             const carStackHeight = 1 + Math.floor(Math.random() * 3);
             const rotY = Math.random() * Math.PI * 2;
-            await SectorBuilder.spawnVehicleStack(ctx, x, z, rotY, carStackHeight);
+            const stack = SectorBuilder.spawnVehicleStack(ctx, x, z, rotY, carStackHeight);
+            if (stack && Math.random() < 0.20) {
+                SectorBuilder.setOnFire(ctx, stack, { smoke: true, intensity: 40, distance: 24, onRoof: true });
+            }
             await yieldIfBudgetExceeded();
         }
+
+        // Shootable explosive oil barrels scattered around the scrapyard & dealership arena
+        const explosiveBarrels: Array<[number, number]> = [
+            [-92, -112], [-108, -115], [-82, -135], [-118, -138],
+            [-68, -155], [-134, -158], [-90, -162], [-112, -165],
+            [-75, -182], [-126, -184], [-86, -190], [-114, -190],
+            [-62, -208], [-138, -210], [-82, -225], [-118, -228],
+            [-98, -240], [-72, -242]
+        ];
+        for (let i = 0; i < explosiveBarrels.length; i++) {
+            const [bx, bz] = explosiveBarrels[i];
+            SectorBuilder.spawnBarrel(ctx, bx, bz, true);
+        }
+        await yieldIfBudgetExceeded();
 
         // Escape car parked next to building
         const escapeCar = await SectorBuilder.spawnDriveableVehicle(
@@ -1119,39 +1219,56 @@ export const Sector3: SectorDef = {
             await yieldIfBudgetExceeded();
         }
 
-        // Highway blocked to the East (right) by burning cars in line standing in both lines
-        const car1 = await SectorBuilder.spawnVehicle(ctx, 39, 2, Math.PI, VehicleID.STATION_WAGON, 0x111111);
-        await SectorBuilder.setOnFire(ctx, car1, { smoke: true, intensity: 3 });
-        await yieldIfBudgetExceeded();
+        // Highway completely blocked to the East (right) across the full 24m width by burning wrecks + solid barrier
+        const highwayWrecks: Array<[number, number, number, VehicleID, number]> = [
+            [39, -10.0, Math.PI * 0.45, VehicleID.TIMBER_TRUCK, 0x222222],
+            [40, -6.2, -Math.PI * 0.35, VehicleID.SEDAN, 0x1c1c1c],
+            [39, -2.2, -Math.PI * 0.52, VehicleID.STATION_WAGON, 0x111111],
+            [41, 1.8, Math.PI * 0.65, VehicleID.SEDAN, 0x252525],
+            [39.5, 5.8, Math.PI * 0.42, VehicleID.STATION_WAGON, 0x181818],
+            [41, 9.8, -Math.PI * 0.48, VehicleID.TIMBER_TRUCK, 0x202020],
+            [43.5, -4.0, Math.PI * 0.8, VehicleID.SEDAN, 0x151515],
+            [43.5, 4.2, -Math.PI * 0.75, VehicleID.STATION_WAGON, 0x191919]
+        ];
+        for (let i = 0; i < highwayWrecks.length; i++) {
+            const [wx, wz, wrot, wtype, wcol] = highwayWrecks[i];
+            const wreck = await SectorBuilder.spawnVehicle(ctx, wx, wz, wrot, wtype, wcol);
+            if (wreck) {
+                SectorBuilder.setOnFire(ctx, wreck, { smoke: true, intensity: 35, distance: 25 });
+            }
+            await yieldIfBudgetExceeded();
+        }
 
-        const car2 = await SectorBuilder.spawnVehicle(ctx, 39, -2, -Math.PI / 2, VehicleID.SEDAN, 0x222222);
-        await SectorBuilder.setOnFire(ctx, car2, { smoke: true, intensity: 3 });
-        await yieldIfBudgetExceeded();
+        // Solid invisible east-highway boundary blocker so the player cannot squeeze around the burning cars
+        SectorBuilder.addObstacle(ctx, {
+            position: new THREE.Vector3(42, 3, 0),
+            collider: { type: ColliderType.BOX, size: new THREE.Vector3(5, 8, 28) }
+        });
 
-        const car3 = await SectorBuilder.spawnVehicle(ctx, 41, 1.5, Math.PI / 1.3 + 0.2, VehicleID.STATION_WAGON, 0x111111);
-        await SectorBuilder.setOnFire(ctx, car3, { smoke: true, intensity: 2.5 });
-        await yieldIfBudgetExceeded();
-
-        const car4 = await SectorBuilder.spawnVehicle(ctx, 41, -2.5, -Math.PI / 1.5 - 0.2, VehicleID.SEDAN, 0x222222);
-        await SectorBuilder.setOnFire(ctx, car4, { smoke: true, intensity: 2.5 });
-        await yieldIfBudgetExceeded();
-
-        // TODO: FIX THIS
-        // Dynamic Environmental zone with dark light and ember weather covering the scrapyard
+        // Dynamic Environmental zone: warm red glow + rising glowing embers across the scrapyard
         SectorBuilder.addEnvironmentalZone(ctx, {
             label: 'Scrapyard Ember Zone',
             x: -100,
             z: -180,
-            outerRadius: 120,
+            innerRadius: 75,
+            outerRadius: 125,
             weather: WeatherType.EMBER,
-            weatherDensity: 2000,
-            bgColor: 0x110500, // Dark amber/red background
-            fogDensity: 30,    // Thick fog
-            ambient: 0.6
+            weatherDensity: 2200,
+            bgColor: 0x3b0c04, // Warm glowing crimson/amber sky & fog
+            fogDensity: 65,
+            ambient: 0.95
         });
 
-        // Nathalie - At the dealership
-        await SectorBuilder.spawnFamily(ctx, FamilyMemberID.NATHALIE, LOCATIONS.SPAWN.FAMILY.x, LOCATIONS.SPAWN.FAMILY.z, Math.PI, { following: false, found: false, visible: true });
+        // Nathalie - Standing visibly in front of the dealership, directly interactable for the final confrontation!
+        const nathalieMesh = SectorBuilder.spawnFamily(ctx, FamilyMemberID.NATHALIE, LOCATIONS.SPAWN.FAMILY.x, LOCATIONS.SPAWN.FAMILY.z, 0, { following: false, found: false, visible: true });
+        if (nathalieMesh) {
+            SectorBuilder.addInteractable(ctx, nathalieMesh, {
+                id: 's3_talk_nathalie',
+                type: InteractionType.SECTOR_SPECIFIC,
+                label: 'ui.interact_talk_nathalie',
+                collider: { type: InteractionShape.SPHERE, radius: 5.5 }
+            });
+        }
     },
 
     setupContent: async (ctx: SectorBuildContext) => {
@@ -1174,18 +1291,6 @@ export const Sector3: SectorDef = {
                 type: TriggerType.EVENT,
                 statusFlags: TriggerStatus.ACTIVE | TriggerStatus.ONCE,
                 actions: [{ type: TriggerActionType.START_CINEMATIC, payload: { sectorId: 3, dialogueId: 1, targetName: 'PLAYER' } }]
-            },
-            // Part 3 — close to the building where Nathalie is hiding.
-            // Starts INACTIVE so it only fires after the player has explored.
-            // Activated in onUpdate after dialogue_2 has played.
-            {
-                id: FamilyMemberID.NATHALIE,
-                position: LOCATIONS.TRIGGERS.FOUND_NATHALIE,
-                familyId: FamilyMemberID.NATHALIE,
-                radius: 18,
-                type: TriggerType.EVENT,
-                statusFlags: TriggerStatus.ONCE, // INACTIVE — activated after Part 2
-                actions: [{ type: TriggerActionType.START_CINEMATIC, payload: { familyId: FamilyMemberID.NATHALIE, sectorId: 3, dialogueId: 2 } }]
             },
 
             { id: ClueID.S3_CREEPY_NOISE, position: LOCATIONS.TRIGGERS.NOISE, radius: 20, type: TriggerType.CLUE, content: "clues.3.0.reaction", statusFlags: TriggerStatus.ACTIVE, actions: [{ type: TriggerActionType.PLAY_SOUND, payload: { id: SoundID.AMBIENT_METAL } }, { type: TriggerActionType.GIVE_REWARD, payload: { xp: 50 } }] },

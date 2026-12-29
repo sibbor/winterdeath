@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { SectorDef, SectorBuildContext, ChestType, SectorEvent, SectorEventState, SectorEventConstraint, BossID } from '../../game/session/SectorTypes';
 import { GroundType } from '../../core/engine/EnvironmentalTypes';
 import { t } from '../../utils/i18n';
@@ -8,7 +9,7 @@ import { SoundID } from '../../utils/audio/AudioTypes';
 import { VEGETATION_TYPE } from '../../content/environment';
 import { VehicleID } from '../../entities/vehicles/VehicleTypes';
 import { CAMERA_HEIGHT } from '../constants';
-import { EnemyType, EnemyDeathState } from '../../entities/enemies/EnemyTypes';
+import { EnemyType, EnemyDeathState, NoiseType } from '../../entities/enemies/EnemyTypes';
 import { FamilyMemberID } from '../constants';
 import { PoiType, PoiID } from '../../content/pois';
 import { ClueID } from '../../content/clues';
@@ -19,6 +20,11 @@ import { MATERIALS } from '../../utils/assets';
 import { ColliderType } from '../../core/world/CollisionResolution';
 import { FXParticleType } from '../../types/FXTypes';
 import { SectorEventID } from '../sector_events';
+import { CutsceneCameraSystem } from '../../systems/CutsceneCameraSystem';
+import { audioEngine } from '../../utils/audio/AudioEngine';
+import { AudioSnapshot } from '../../utils/audio/AudioTypes';
+import { HudStore } from '../../store/HudStore';
+import { DiscoveryType } from '../../components/ui/hud/game/HudTypes';
 
 const LOCATIONS = {
     SPAWN: {
@@ -84,13 +90,112 @@ const LOCATIONS = {
 const _vS2 = new THREE.Vector3();
 
 // Camera cutscene scratch variables (Zero-GC)
-const _camStartPos = new THREE.Vector3();
-const _camStartLookAt = new THREE.Vector3();
 const _tempV1 = new THREE.Vector3();
 const _tempV2 = new THREE.Vector3();
-const _tempV3 = new THREE.Vector3();
+const _ambushPos = new THREE.Vector3();
 
-// Mast light
+// Ambush horde west of the lake: 15 Walkers + 5 Runners rushing the player to drive them north toward the POI path
+const fieldAmbushEvent: SectorEvent = {
+    id: 's2_lake_field_ambush',
+    onStart: (_ctx, eventState) => {
+        eventState.b1 = false;
+    },
+    onUpdate: (ctx, eventState) => {
+        if (eventState.b1) return SectorEventConstraint.NONE;
+        const { playerPos } = ctx;
+        // Trigger when player crosses into the open fields west of the lake (x: 155..232, z: -150..-88)
+        if (playerPos.x > 155 && playerPos.x < 232 && playerPos.z > -150 && playerPos.z < -88) {
+            eventState.b1 = true;
+            // Spawn 15 Walkers + 5 Runners along the southern/western edge of the field west of the lake,
+            // pushing the player northward toward FARM_PATH between the POIs
+            for (let i = 0; i < 15; i++) {
+                const spreadX = 185 + (i % 5) * 9 + (Math.random() - 0.5) * 4;
+                const spreadZ = -102 - Math.floor(i / 5) * 7 + (Math.random() - 0.5) * 3;
+                _ambushPos.set(spreadX, 0, spreadZ);
+                ctx.spawnZombie(EnemyType.WALKER, _ambushPos);
+            }
+            for (let i = 0; i < 5; i++) {
+                const spreadX = 192 + i * 8 + (Math.random() - 0.5) * 3;
+                const spreadZ = -114 + (Math.random() - 0.5) * 6;
+                _ambushPos.set(spreadX, 0, spreadZ);
+                ctx.spawnZombie(EnemyType.RUNNER, _ambushPos);
+            }
+            // Pull the entire ambush horde directly toward the player immediately
+            const detection = ctx.engine.systems.enemyDetection;
+            if (detection && typeof (detection as any).registerNoise === 'function') {
+                (detection as any).registerNoise(playerPos, NoiseType.GUNSHOT, 85);
+            }
+        }
+        return SectorEventConstraint.NONE;
+    },
+    onPlayerRespawn: (_ctx, _state, _engine, eventState) => {
+        eventState.b1 = false;
+    }
+};
+
+// Helper: Build a merged low-poly dry-stone wall (stenmur) along a polyline with physical colliders
+function createStoneWall(ctx: SectorBuildContext, points: THREE.Vector3[], wallHeight = 1.25, wallThickness = 0.85) {
+    if (!points || points.length < 2) return;
+    const geos: THREE.BufferGeometry[] = [];
+    const _a = new THREE.Vector3();
+    const _b = new THREE.Vector3();
+    const _mid = new THREE.Vector3();
+    const _dir = new THREE.Vector3();
+
+    for (let i = 0; i < points.length - 1; i++) {
+        _a.copy(points[i]);
+        _b.copy(points[i + 1]);
+        _dir.subVectors(_b, _a);
+        const segLen = _dir.length();
+        if (segLen < 0.5) continue;
+
+        const angle = Math.atan2(_dir.x, _dir.z);
+        const stonesCount = Math.max(1, Math.round(segLen / 1.15));
+        const step = segLen / stonesCount;
+
+        for (let s = 0; s < stonesCount; s++) {
+            const tFrac = (s + 0.5) / stonesCount;
+            const sx = THREE.MathUtils.lerp(_a.x, _b.x, tFrac);
+            const sz = THREE.MathUtils.lerp(_a.z, _b.z, tFrac);
+            const hVar = wallHeight * (0.85 + Math.sin(i * 7 + s * 3.1) * 0.15);
+            const wVar = wallThickness * (0.9 + Math.cos(i * 5 + s * 2.3) * 0.12);
+
+            const baseGeo = new THREE.BoxGeometry(wVar, hVar, step * 1.05);
+            baseGeo.rotateY(angle + Math.sin(s * 4.7) * 0.04);
+            baseGeo.translate(sx, hVar * 0.5, sz);
+            geos.push(baseGeo);
+
+            // Top coping stone for authentic Swedish stenmur silhouette
+            const capGeo = new THREE.DodecahedronGeometry(wVar * 0.42, 0);
+            capGeo.scale(1.0, 0.55, 1.3);
+            capGeo.rotateY(angle + (s % 2 === 0 ? 0.2 : -0.2));
+            capGeo.translate(sx, hVar + 0.1, sz);
+            geos.push(capGeo);
+        }
+
+        // Solid collider for this wall segment
+        _mid.addVectors(_a, _b).multiplyScalar(0.5);
+        const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), angle);
+        SectorBuilder.addObstacle(ctx, {
+            position: new THREE.Vector3(_mid.x, wallHeight * 0.5, _mid.z),
+            quaternion: q,
+            collider: {
+                type: ColliderType.BOX,
+                size: new THREE.Vector3(wallThickness + 0.2, wallHeight + 0.6, segLen + 0.2)
+            }
+        });
+    }
+
+    if (geos.length > 0) {
+        const merged = BufferGeometryUtils.mergeGeometries(geos);
+        const wallMesh = new THREE.Mesh(merged, MATERIALS.stone);
+        wallMesh.castShadow = true;
+        wallMesh.receiveShadow = true;
+        wallMesh.matrixAutoUpdate = false;
+        wallMesh.updateMatrix();
+        ctx.scene.add(wallMesh);
+    }
+}
 
 const KEYS = {
     mastEventState: 'state',
@@ -139,8 +244,12 @@ const esmeraldaMissionEvent: SectorEvent = {
                 attractorPos: { x: mastPos.x, z: mastPos.z }
             }], {
                 onWaveComplete: () => {
-                    eventState[KEYS.mastEventState] = 5;
-                    eventState[KEYS.mastEventTimer] = ctx.simTime;
+                    ctx.sectorState.waveActive = false;
+                    ctx.sectorState.waveCompleted = true;
+                    if ((eventState[KEYS.mastEventState] || 0) < 5) {
+                        eventState[KEYS.mastEventState] = 5;
+                        eventState[KEYS.mastEventTimer] = ctx.simTime;
+                    }
                     if (ctx.setBubble) {
                         ctx.setBubble(ctx.t('sector_events.2.2.reaction'), 3000);
                     }
@@ -166,156 +275,53 @@ const esmeraldaMissionEvent: SectorEvent = {
         const scene = ctx.scene;
 
         if (mes === 0) {
-            // Step 1: Reaching the mast triggers a speaking ChatBubble for 'pois.2.0.reaction'
+            // Step 1: Reaching the mast launches the global POI Discovery showcase (shoulder shot -> 68m tower climb -> crown orbit),
+            // then seamlessly hands off to Loke's Dialogue Part 1!
             const playerDist = _tempV1.set(playerPos.x, 0, playerPos.z).distanceTo(_tempV2.set(mastPos.x, 0, mastPos.z));
             if (playerDist < 40) {
-                if (ctx.setBubble) {
-                    ctx.setBubble('pois.2.0.reaction', (2 << 16) | 3000); // 2 is ChatBubbleSubtype.SPEAK
-                }
-                eventState[KEYS.mastEventState] = 1;
-                eventState[KEYS.mastEventTimer] = simTime;
-            }
-        }
-        else if (mes === 1) {
-            // Wait for ChatBubble to finish before starting camera handling
-            if (mesElapsed > 2000) {
-                _camStartPos.copy(engine.camera.position);
-                if (engine.camera.lookAtTarget) {
-                    _camStartLookAt.copy(engine.camera.lookAtTarget);
-                } else {
-                    _camStartLookAt.set(playerPos.x, 0, playerPos.z);
-                }
-                engine.camera.setCinematic(true);
-                gameState.ui.cinematicActive = true;
                 eventState[KEYS.mastEventState] = 2;
                 eventState[KEYS.mastEventTimer] = simTime;
+
+                const session = (ctx as any).session || (ctx.ctx as any)?.session;
+                if (ctx.handleDiscovery) {
+                    ctx.handleDiscovery(DiscoveryType.POI, PoiID.S2_MAST, PoiID.S2_MAST);
+                }
+
+                const startLokeDialogue = () => {
+                    audioEngine.setSnapshot(AudioSnapshot.GAMEPLAY, 0.3);
+                    HudStore.setHudVisible(true);
+                    if (ctx.startCinematic) {
+                        const loke = scene?.children.find(
+                            (c: any) => (c.userData.isFamilyMember || c.userData.type === 'family') && c.userData.name === 'Loke'
+                        );
+                        ctx.startCinematic(loke || null, 2, 0); // Sector 2, Dialogue 0 (Part 1)
+                    }
+                    eventState[KEYS.mastEventState] = 2.5;
+                    eventState[KEYS.mastEventTimer] = ctx.simTime;
+                };
+
+                const startedPoi = session
+                    ? CutsceneCameraSystem.startPoi(session, PoiID.S2_MAST, { x: mastPos.x, y: 0, z: mastPos.z }, startLokeDialogue)
+                    : false;
+
+                if (startedPoi) {
+                    HudStore.setHudVisible(false);
+                    audioEngine.setSnapshot(AudioSnapshot.CUTSCENE, 0.35);
+                    audioEngine.playSound(SoundID.UI_CHIME, 0.55);
+                } else {
+                    startLokeDialogue();
+                }
             }
         }
         else if (mes === 2) {
-            // Steps 2 & 3: Camera flies up to the top of the mast, settles/pans, flies down quickly, and pans compound showing building/zombies
-            const basePos = _tempV1.set(mastPos.x - 15, 5, mastPos.z + 15);
-            const topPos = _tempV2.set(mastPos.x - 10, 65, mastPos.z + 10);
-            const lookAtTop = _tempV3.set(mastPos.x, 60, mastPos.z);
-
-            if (mesElapsed < 1500) {
-                // Phase 1: Fly to base
-                const p = mesElapsed / 1500;
-                const smoothP = THREE.MathUtils.smoothstep(p, 0, 1);
-                engine.camera.setPosition(
-                    THREE.MathUtils.lerp(_camStartPos.x, basePos.x, smoothP),
-                    THREE.MathUtils.lerp(_camStartPos.y, basePos.y, smoothP),
-                    THREE.MathUtils.lerp(_camStartPos.z, basePos.z, smoothP)
-                );
-                engine.camera.lookAt(
-                    _tempV3.set(
-                        THREE.MathUtils.lerp(_camStartLookAt.x, mastPos.x, smoothP),
-                        THREE.MathUtils.lerp(_camStartLookAt.y, 2, smoothP),
-                        THREE.MathUtils.lerp(_camStartLookAt.z, mastPos.z, smoothP)
-                    )
-                );
-            }
-            else if (mesElapsed < 3500) {
-                // Phase 2: Fly to top
-                const p = (mesElapsed - 1500) / 2000;
-                const smoothP = THREE.MathUtils.smoothstep(p, 0, 1);
-                engine.camera.setPosition(
-                    THREE.MathUtils.lerp(basePos.x, topPos.x, smoothP),
-                    THREE.MathUtils.lerp(basePos.y, topPos.y, smoothP),
-                    THREE.MathUtils.lerp(basePos.z, topPos.z, smoothP)
-                );
-                engine.camera.lookAt(
-                    _tempV3.set(
-                        THREE.MathUtils.lerp(mastPos.x, lookAtTop.x, smoothP),
-                        THREE.MathUtils.lerp(2, lookAtTop.y, smoothP),
-                        THREE.MathUtils.lerp(mastPos.z, lookAtTop.z, smoothP)
-                    )
-                );
-            }
-            else if (mesElapsed < 11500) {
-                // Phase 3: Settle at the top and pan around
-                const circleElapsed = mesElapsed - 3500;
-                const angle = circleElapsed * 0.0005;
-                const radius = 15;
-                const focusPosX = lookAtTop.x + Math.sin(angle) * radius;
-                const focusPosY = lookAtTop.y + 5;
-                const focusPosZ = lookAtTop.z + Math.cos(angle) * radius;
-
-                engine.camera.setPosition(focusPosX, focusPosY, focusPosZ);
-                engine.camera.lookAt(lookAtTop);
-            }
-            else if (mesElapsed < 12000) {
-                // Phase 4: Quickly fly down (~500 ms) to the base of the mast
-                const lastAngle = 8000 * 0.0005;
-                const lastPosX = lookAtTop.x + Math.sin(lastAngle) * 15;
-                const lastPosY = lookAtTop.y + 5;
-                const lastPosZ = lookAtTop.z + Math.cos(lastAngle) * 15;
-
-                const p = (mesElapsed - 11500) / 500;
-                const smoothP = THREE.MathUtils.smoothstep(p, 0, 1);
-                engine.camera.setPosition(
-                    THREE.MathUtils.lerp(lastPosX, basePos.x, smoothP),
-                    THREE.MathUtils.lerp(lastPosY, basePos.y, smoothP),
-                    THREE.MathUtils.lerp(lastPosZ, basePos.z, smoothP)
-                );
-                engine.camera.lookAt(
-                    _tempV3.set(
-                        THREE.MathUtils.lerp(lookAtTop.x, mastPos.x, smoothP),
-                        THREE.MathUtils.lerp(lookAtTop.y, 2, smoothP),
-                        THREE.MathUtils.lerp(lookAtTop.z, mastPos.z, smoothP)
-                    )
-                );
-            }
-            else if (mesElapsed < 15000) {
-                // Phase 5: Fly over compound showing building and surrounding zombies
-                const p = (mesElapsed - 12000) / 3000;
-                const smoothP = THREE.MathUtils.smoothstep(p, 0, 1);
-                engine.camera.setPosition(
-                    THREE.MathUtils.lerp(basePos.x, mastPos.x - 25, smoothP),
-                    THREE.MathUtils.lerp(basePos.y, 15, smoothP),
-                    THREE.MathUtils.lerp(basePos.z, mastPos.z - 15, smoothP)
-                );
-                engine.camera.lookAt(
-                    _tempV3.set(
-                        THREE.MathUtils.lerp(mastPos.x, mastPos.x, smoothP),
-                        2,
-                        THREE.MathUtils.lerp(mastPos.z, mastPos.z - 15, smoothP)
-                    )
-                );
-            }
-            else if (mesElapsed < 16000) {
-                // Phase 6: Return smoothly to player camera (1000 ms)
-                const p = (mesElapsed - 15000) / 1000;
-                const smoothP = THREE.MathUtils.smoothstep(p, 0, 1);
-                const targetX = playerPos.x;
-                const targetY = playerPos.y + CAMERA_HEIGHT;
-                const targetZ = playerPos.z + 40;
-
-                engine.camera.setPosition(
-                    THREE.MathUtils.lerp(mastPos.x - 25, targetX, smoothP),
-                    THREE.MathUtils.lerp(15, targetY, smoothP),
-                    THREE.MathUtils.lerp(mastPos.z - 15, targetZ, smoothP)
-                );
-                engine.camera.lookAt(
-                    _tempV3.set(
-                        THREE.MathUtils.lerp(mastPos.x, playerPos.x, smoothP),
-                        THREE.MathUtils.lerp(2, playerPos.y, smoothP),
-                        THREE.MathUtils.lerp(mastPos.z - 15, playerPos.z, smoothP)
-                    )
-                );
-            }
-            else {
-                // Camera reaches ground level: end camera override, restore player control
-                engine.camera.setCinematic(false);
-                gameState.ui.cinematicActive = false;
-
-                // Step 3: Trigger Dialogue Part 1 (Sector 2, Dialogue ID 0)
+            // Waiting for CutsceneCameraSystem (Mast flyover) to finish and call startLokeDialogue()
+            if (!CutsceneCameraSystem.poiActive && mesElapsed > 800) {
                 if (ctx.startCinematic) {
                     const loke = scene?.children.find(
                         (c: any) => (c.userData.isFamilyMember || c.userData.type === 'family') && c.userData.name === 'Loke'
                     );
-                    ctx.startCinematic(loke || null, 2, 0); // Sector 2, Dialogue 0 (Part 1)
+                    ctx.startCinematic(loke || null, 2, 0);
                 }
-
                 eventState[KEYS.mastEventState] = 2.5;
                 eventState[KEYS.mastEventTimer] = simTime;
             }
@@ -335,14 +341,18 @@ const esmeraldaMissionEvent: SectorEvent = {
             // Wait for the gate to be destroyed
             const gate = sectorState.gateObstacle;
             if (!gate || gate.isMutated || gate.durability <= 0) {
-                // Gate is destroyed, enable the active zombie wave
+                // Gate is destroyed, ensure wave is marked active until onWaveComplete fires
+                if (!sectorState.waveCompleted) {
+                    sectorState.waveActive = true;
+                }
                 eventState[KEYS.mastEventState] = 4;
                 eventState[KEYS.mastEventTimer] = simTime;
             }
         }
         else if (mes === 4) {
-            // Wait for the ZombieWave to be defeated
-            if (sectorState && !sectorState.waveActive) {
+            // Wait for the ZombieWave to be defeated (onWaveComplete sets waveCompleted = true & mes = 5)
+            const waveSystem = engine.systems.enemyWave;
+            if (sectorState.waveCompleted || (waveSystem && typeof (waveSystem as any).isChainComplete === 'function' && (waveSystem as any).isChainComplete())) {
                 eventState[KEYS.mastEventState] = 5;
                 eventState[KEYS.mastEventTimer] = simTime;
             }
@@ -397,9 +407,10 @@ const esmeraldaMissionEvent: SectorEvent = {
                 );
                 if (esmeralda) {
                     const dist = playerPos.distanceTo(esmeralda.position);
-                    if (dist < 5.0) {
+                    if (dist < 6.0) {
                         eventState[KEYS.mastEventState] = 6;
                         eventState[KEYS.mastEventTimer] = simTime;
+                        sectorState.esmeraldaDialogueStarted = true;
 
                         // Start 2nd part of dialogue (Sector 2, Dialogue ID 1)
                         if (ctx.startCinematic) {
@@ -410,17 +421,26 @@ const esmeraldaMissionEvent: SectorEvent = {
             }
         }
         else if (mes === 6) {
-            // Step 7: Dialogue part 2 finishes, Esmeralda starts following, then boss spawns
-            if (!gameState.ui.cinematicActive) {
+            // Step 7: Dialogue part 2 finishes, Esmeralda starts following, then boss spawns.
+            // Wait at least 500ms so startCinematic has activated before checking !cinematicActive.
+            const flagFired = sectorState.pendingTrigger === 'ESMERALDA_DIALOGUE_DONE';
+            if (flagFired) {
+                sectorState.pendingTrigger = null;
+                sectorState.esmeraldaFlagReceived = true;
+            }
+            if ((mesElapsed > 500 && !gameState.ui.cinematicActive) || (sectorState.esmeraldaFlagReceived && !gameState.ui.cinematicActive)) {
                 eventState[KEYS.mastEventState] = 7;
                 eventState[KEYS.mastEventTimer] = simTime;
             }
         }
         else if (mes === 7) {
-            // Step 8: Boss spawns
-            if (!sectorState.bossSpawned) {
+            // Step 8: Boss spawns (Frekvensen)
+            if (!sectorState.bossSpawned && !gameState.enemies?.bossSpawned) {
                 sectorState.bossSpawned = true;
-                ctx.onAction({ type: TriggerActionType.SPAWN_BOSS, payload: { bossId: BossID.SECTOR_2 } });
+                ctx.onAction({
+                    type: TriggerActionType.SPAWN_BOSS,
+                    payload: { bossId: BossID.SECTOR_2, pos: LOCATIONS.SPAWN.BOSS }
+                });
             }
         }
 
@@ -446,8 +466,10 @@ const esmeraldaMissionEvent: SectorEvent = {
         eventState[KEYS.mastEventState] = 0;
         eventState[KEYS.mastEventTimer] = 0;
         state.sectorState.waveActive = false;
+        state.sectorState.waveCompleted = false;
         state.sectorState.waveDisabled = false;
         state.sectorState.esmeraldaWalkTarget = null;
+        state.sectorState.esmeraldaFlagReceived = false;
         state.sectorState.bossSpawned = false;
 
         const gate = state.sectorState.gateObstacle;
@@ -587,20 +609,25 @@ export const Sector2: SectorDef = {
         fhGravel.receiveShadow = true;
         scene.add(fhGravel);
 
+        const barnGravel = new THREE.Mesh(gravelGeo, gravelMat);
+        barnGravel.position.set(LOCATIONS.POIS.BARN.x, 0.02, LOCATIONS.POIS.BARN.z);
+        barnGravel.receiveShadow = true;
+        scene.add(barnGravel);
+
         await SectorBuilder.spawnChest(ctx, LOCATIONS.SPAWN.BOSS.x, LOCATIONS.SPAWN.BOSS.z, ChestType.BIG);
         await yieldIfBudgetExceeded();
 
         // --- 2. BUILDINGS & PROPS ---
-        // POI - Farm
+        // POI 1 - Farm (Falu-red farmhouse + grain silo + double garage door)
         await SectorBuilder.spawnPoi(ctx, PoiType.FARM, LOCATIONS.POIS.FARM.x, LOCATIONS.POIS.FARM.z, (3 * Math.PI) / 4);
         await yieldIfBudgetExceeded();
 
         await SectorBuilder.spawnDeadBody(ctx, LOCATIONS.POIS.FARM.x + 5, LOCATIONS.POIS.FARM.z + 5, EnemyType.WALKER, Math.random() * Math.PI);
         await SectorBuilder.spawnDeadBody(ctx, LOCATIONS.POIS.FARM.x - 5, LOCATIONS.POIS.FARM.z + 10, EnemyType.RUNNER, Math.random() * Math.PI);
         await SectorBuilder.spawnDeadBody(ctx, LOCATIONS.POIS.FARM.x + 10, LOCATIONS.POIS.FARM.z - 5, EnemyType.TANK, Math.random() * Math.PI);
+        await SectorBuilder.spawnChest(ctx, LOCATIONS.POIS.FARM.x - 16, LOCATIONS.POIS.FARM.z - 6, ChestType.STANDARD);
         await yieldIfBudgetExceeded();
 
-        await SectorBuilder.spawnDriveableVehicle(ctx, LOCATIONS.POIS.FARM.x - 20, LOCATIONS.POIS.FARM.z + 5, (3 * Math.PI) / 2, VehicleID.TRACTOR);
         await SectorBuilder.spawnHaybale(ctx, LOCATIONS.POIS.FARM.x + 15, LOCATIONS.POIS.FARM.z - 5, Math.random() * Math.PI, 1.2);
         await SectorBuilder.spawnHaybale(ctx, LOCATIONS.POIS.FARM.x + 18, LOCATIONS.POIS.FARM.z - 2, Math.random() * Math.PI, 1.1);
         await SectorBuilder.spawnHaybale(ctx, LOCATIONS.POIS.FARM.x + 4, LOCATIONS.POIS.FARM.z - 8, Math.random() * Math.PI, 1.0);
@@ -612,9 +639,26 @@ export const Sector2: SectorDef = {
         await SectorBuilder.spawnDriveableVehicle(ctx, 136, -92, -Math.PI / 3, VehicleID.TIMBER_TRUCK, 0x334433);
         await yieldIfBudgetExceeded();
 
-        // POI - Egg farm
+        // POI 2 - Egg farm (Industrial poultry hall + corrugated roll-up door + chicken pen & crates)
         await SectorBuilder.spawnPoi(ctx, PoiType.EGG_FARM, LOCATIONS.POIS.EGG_FARM.x, LOCATIONS.POIS.EGG_FARM.z, (3 * Math.PI) / 4);
+        await SectorBuilder.spawnChest(ctx, LOCATIONS.POIS.EGG_FARM.x - 14, LOCATIONS.POIS.EGG_FARM.z + 12, ChestType.STANDARD);
+        await SectorBuilder.spawnHaybale(ctx, LOCATIONS.POIS.EGG_FARM.x + 16, LOCATIONS.POIS.EGG_FARM.z - 8, 0.5, 1.1);
+        await SectorBuilder.spawnBarrel(ctx, LOCATIONS.POIS.EGG_FARM.x + 12, LOCATIONS.POIS.EGG_FARM.z + 10, false);
+        await SectorBuilder.spawnBarrel(ctx, LOCATIONS.POIS.EGG_FARM.x + 13.4, LOCATIONS.POIS.EGG_FARM.z + 10.6, false);
+        await yieldIfBudgetExceeded();
+
+        // POI 3 - Burning Barn + Tractor parked beside it + shootable explosive oil barrels!
         await SectorBuilder.spawnPoi(ctx, PoiType.BARN, LOCATIONS.POIS.BARN.x, LOCATIONS.POIS.BARN.z, (3 * Math.PI) / 4);
+        await SectorBuilder.spawnDriveableVehicle(ctx, LOCATIONS.POIS.BARN.x - 16, LOCATIONS.POIS.BARN.z + 10, Math.PI * 0.75, VehicleID.TRACTOR);
+        await SectorBuilder.spawnChest(ctx, LOCATIONS.POIS.BARN.x + 14, LOCATIONS.POIS.BARN.z + 8, ChestType.STANDARD);
+        await SectorBuilder.spawnHaybale(ctx, LOCATIONS.POIS.BARN.x + 16, LOCATIONS.POIS.BARN.z - 6, 0.3, 1.25);
+        await SectorBuilder.spawnHaybale(ctx, LOCATIONS.POIS.BARN.x + 18, LOCATIONS.POIS.BARN.z - 3, 1.1, 1.1);
+        // Shootable explosive oil barrels strategically placed around the burning barn & tractor
+        SectorBuilder.spawnBarrel(ctx, LOCATIONS.POIS.BARN.x - 11, LOCATIONS.POIS.BARN.z + 15, true);
+        SectorBuilder.spawnBarrel(ctx, LOCATIONS.POIS.BARN.x - 9.4, LOCATIONS.POIS.BARN.z + 15.6, true);
+        SectorBuilder.spawnBarrel(ctx, LOCATIONS.POIS.BARN.x - 20, LOCATIONS.POIS.BARN.z + 4, true);
+        SectorBuilder.spawnBarrel(ctx, LOCATIONS.POIS.BARN.x + 6, LOCATIONS.POIS.BARN.z + 16, true);
+        SectorBuilder.spawnBarrel(ctx, LOCATIONS.POIS.BARN.x + 14, LOCATIONS.POIS.BARN.z - 12, true);
         await yieldIfBudgetExceeded();
 
         // Abandoned House 1: North of Farmhouse (Birch Forest)
@@ -715,16 +759,88 @@ export const Sector2: SectorDef = {
         await SectorBuilder.fillVegetation(ctx, VEGETATION_TYPE.SUNFLOWER, sunflowerPoly2, 0.4);
         await yieldIfBudgetExceeded();
 
-        // 4.4 Birch Forest (Wrapping North and East of House 1)
-        const birchPolyL = [
-            new THREE.Vector3(260, 0, -280),
-            new THREE.Vector3(330, 0, -280),
-            new THREE.Vector3(330, 0, -220),
-            new THREE.Vector3(300, 0, -220),
-            new THREE.Vector3(300, 0, -240),
-            new THREE.Vector3(260, 0, -240)
+        // 4.4 Birch Forest — Full Northern Deciduous Boundary + Physical Boundary Colliders
+        // Prevents the player from leaving the northern edge of the map while framing the valley naturally
+        const northBirchWest = [
+            new THREE.Vector3(50, 0, -265),
+            new THREE.Vector3(215, 0, -265),
+            new THREE.Vector3(215, 0, -214),
+            new THREE.Vector3(145, 0, -206),
+            new THREE.Vector3(80, 0, -180),
+            new THREE.Vector3(50, 0, -180)
         ];
-        await SectorBuilder.fillVegetation(ctx, VEGETATION_TYPE.BIRCH, birchPolyL, 15);
+        await SectorBuilder.fillVegetation(ctx, [VEGETATION_TYPE.BIRCH, VEGETATION_TYPE.OAK], northBirchWest, 14);
+        await yieldIfBudgetExceeded();
+
+        const northBirchEast = [
+            new THREE.Vector3(215, 0, -265),
+            new THREE.Vector3(410, 0, -265),
+            new THREE.Vector3(410, 0, -185),
+            new THREE.Vector3(355, 0, -185),
+            new THREE.Vector3(325, 0, -212),
+            new THREE.Vector3(215, 0, -214)
+        ];
+        await SectorBuilder.fillVegetation(ctx, [VEGETATION_TYPE.BIRCH, VEGETATION_TYPE.OAK], northBirchEast, 14);
+        await yieldIfBudgetExceeded();
+
+        // Invisible solid northern map boundary colliders along the birch tree line
+        const northBarrierSegments: Array<{ x: number; z: number; w: number; d: number }> = [
+            { x: 135, z: -214, w: 170, d: 6 },
+            { x: 315, z: -214, w: 195, d: 6 }
+        ];
+        for (let i = 0; i < northBarrierSegments.length; i++) {
+            const b = northBarrierSegments[i];
+            SectorBuilder.addObstacle(ctx, {
+                position: new THREE.Vector3(b.x, 3, b.z),
+                collider: { type: ColliderType.BOX, size: new THREE.Vector3(b.w, 8, b.d) }
+            });
+        }
+
+        // 4.4b Natural non-overlapping fields around buildings (avoiding roads, buildings, and lake)
+        // Wheat field northwest of Farm (between Farm & Northern Birch Forest)
+        const farmNorthField = [
+            new THREE.Vector3(85, 0, -172),
+            new THREE.Vector3(145, 0, -196),
+            new THREE.Vector3(156, 0, -162),
+            new THREE.Vector3(122, 0, -142),
+            new THREE.Vector3(85, 0, -135)
+        ];
+        await SectorBuilder.fillVegetation(ctx, VEGETATION_TYPE.WHEAT, farmNorthField, 0.45);
+        await yieldIfBudgetExceeded();
+
+        // Tall grass & meadow north of Egg Farm (clear of Egg Farm gravel pad & north birch forest)
+        const eggFarmNorthMeadow = [
+            new THREE.Vector3(222, 0, -210),
+            new THREE.Vector3(315, 0, -210),
+            new THREE.Vector3(315, 0, -198),
+            new THREE.Vector3(222, 0, -196)
+        ];
+        await SectorBuilder.fillVegetation(ctx, VEGETATION_TYPE.GRASS, eggFarmNorthMeadow, 0.5);
+        await yieldIfBudgetExceeded();
+
+        // Golden wheat field east of the Burning Barn (clear of Barn & Abandoned House 1)
+        const barnEastField = [
+            new THREE.Vector3(334, 0, -178),
+            new THREE.Vector3(388, 0, -178),
+            new THREE.Vector3(388, 0, -148),
+            new THREE.Vector3(334, 0, -148)
+        ];
+        await SectorBuilder.fillVegetation(ctx, VEGETATION_TYPE.WHEAT, barnEastField, 0.45);
+        await SectorBuilder.createScarecrow(ctx, 360, -163);
+        await yieldIfBudgetExceeded();
+
+        // 4.4c Swedish dry-stone wall (stenmur) following the northern side of FARM_PATH (clear of road & buildings)
+        const farmPathNorthWallPts = PathGenerator.getOffsetPoints(farmPathPts, -4.5)
+            .filter(p => p.x > 164 && p.x < 252);
+        // Sample every ~4 points for crisp, natural wall segments
+        const wallControlPts: THREE.Vector3[] = [];
+        for (let i = 0; i < farmPathNorthWallPts.length; i += 4) {
+            wallControlPts.push(farmPathNorthWallPts[i]);
+        }
+        if (farmPathNorthWallPts.length > 0 && wallControlPts[wallControlPts.length - 1] !== farmPathNorthWallPts[farmPathNorthWallPts.length - 1]) {
+            wallControlPts.push(farmPathNorthWallPts[farmPathNorthWallPts.length - 1]);
+        }
+        createStoneWall(ctx, wallControlPts, 1.25, 0.85);
         await yieldIfBudgetExceeded();
 
         // 4.5 Dead Trees (soth & east the mast)
@@ -755,6 +871,35 @@ export const Sector2: SectorDef = {
         if (lake && boatGroup) {
             lake.registerFloatingProp(boatGroup);
             lake.registerSplashSource(boatGroup);
+        }
+        await yieldIfBudgetExceeded();
+
+        // Scattered rocks/stones of varying sizes south of the lake (avoiding ROAD_TO_MAST)
+        const southLakeRocks: Array<[number, number, number, number]> = [
+            [236, -89, 2.2, 1.4],
+            [243, -86, 3.6, 2.2],
+            [248, -90, 1.5, 0.9],
+            [254, -84, 4.2, 2.6],
+            [259, -89, 1.8, 1.1],
+            [264, -85, 2.9, 1.8],
+            [270, -88, 3.8, 2.4],
+            [276, -86, 1.6, 1.0],
+            [280, -91, 2.4, 1.5],
+            [250, -80, 1.4, 0.8],
+            [261, -79, 2.5, 1.5],
+            [268, -81, 1.9, 1.1],
+            [274, -80, 3.1, 1.9],
+            [240, -82, 1.7, 1.0],
+            [266, -90, 1.3, 0.8],
+            [256, -88, 2.0, 1.2],
+        ];
+        for (let i = 0; i < southLakeRocks.length; i++) {
+            const [rx, rz, rScale, rHeight] = southLakeRocks[i];
+            const st = SectorBuilder.spawnRock(ctx, rx, rz, rScale, rHeight);
+            if (st) {
+                st.position.y = -rHeight * 0.12;
+                st.updateMatrix();
+            }
         }
         await yieldIfBudgetExceeded();
 
@@ -923,7 +1068,7 @@ export const Sector2: SectorDef = {
             },
             */
             { id: PoiID.S2_FARM, position: LOCATIONS.POIS.FARM, radius: 20, type: TriggerType.POI, content: "pois.2.1.reaction", statusFlags: TriggerStatus.ACTIVE, actions: [{ type: TriggerActionType.GIVE_REWARD, payload: { xp: 500 } }] },
-            { id: ClueID.S2_TRACTOR, position: { x: LOCATIONS.POIS.FARM.x + 10, z: LOCATIONS.POIS.FARM.z + 10 }, radius: 8, type: TriggerType.CLUE, content: "clues.2.1.reaction", statusFlags: TriggerStatus.ACTIVE, actions: [{ type: TriggerActionType.GIVE_REWARD, payload: { xp: 50 } }] },
+            { id: ClueID.S2_TRACTOR, position: { x: LOCATIONS.POIS.BARN.x - 16, z: LOCATIONS.POIS.BARN.z + 10 }, radius: 10, type: TriggerType.CLUE, content: "clues.2.1.reaction", statusFlags: TriggerStatus.ACTIVE, actions: [{ type: TriggerActionType.GIVE_REWARD, payload: { xp: 50 } }] },
             { id: PoiID.S2_EGG_FARM, position: LOCATIONS.POIS.EGG_FARM, radius: 20, type: TriggerType.POI, content: "pois.2.2.reaction", statusFlags: TriggerStatus.ACTIVE, actions: [{ type: TriggerActionType.GIVE_REWARD, payload: { xp: 500 } }] },
             { id: PoiID.S2_BARN, position: LOCATIONS.POIS.BARN, radius: 20, type: TriggerType.POI, content: "pois.2.3.reaction", statusFlags: TriggerStatus.ACTIVE, actions: [{ type: TriggerActionType.GIVE_REWARD, payload: { xp: 500 } }] }
         ]);
@@ -955,5 +1100,5 @@ export const Sector2: SectorDef = {
         }
     },
 
-    events: [esmeraldaMissionEvent]
+    events: [esmeraldaMissionEvent, fieldAmbushEvent]
 };

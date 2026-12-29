@@ -13,6 +13,7 @@ import { InputAction } from '../core/engine/InputManager';
 import { DialogueUIHandle } from '../components/ui/hud/game/DialogueUI';
 import { GameSessionLogic } from '../game/session/GameSessionLogic';
 import { PlayerStatusFlags } from '../types/CareerStats';
+import { CutsceneCameraSystem } from './CutsceneCameraSystem';
 
 // Zero-GC Vectors for camera math (Allocated only at startup)
 const _v1 = new THREE.Vector3();
@@ -36,9 +37,16 @@ const _animState = {
     simTime: 0
 };
 
-export class CinematicSystem implements System {
-    readonly systemId = SystemID.CINEMATIC;
-    id = 'cinematic';
+function shortestAngleDelta(a: number, b: number): number {
+    let d = (b - a) % (Math.PI * 2);
+    if (d > Math.PI) d -= Math.PI * 2;
+    if (d < -Math.PI) d += Math.PI * 2;
+    return d;
+}
+
+export class DialogueSystem implements System {
+    readonly systemId = SystemID.DIALOGUE;
+    id = 'dialogue';
     enabled = true;
     persistent = false;
 
@@ -304,173 +312,16 @@ export class CinematicSystem implements System {
             this.playerMeshRef.current.getWorldPosition(playerPos);
         }
 
-        // --- CAMERA ORBIT MATH ---
+        // --- CAMERA ORBIT MATH (delegated to CutsceneCameraSystem) ---
         if (cinematic.active || cinematic.isClosing) {
-            let t = 0;
-            // NOTE: t is computed FIRST so all camera branches can use it.
-            // There must be NO early return before the auto-advance check at the bottom.
-            if (cinematic.active && !cinematic.isClosing) {
-                t = Math.min(1.0, totalElapsed / 2000);
-                t = 1.0 - Math.pow(1.0 - t, 3); // Cubic ease-out
-            } else if (cinematic.isClosing) {
-                const elapsedSinceClose = now - cinematic.closeStartTime;
-                t = 1.0 - Math.min(1.0, Math.pow(elapsedSinceClose / 1500, 2));
-                if (elapsedSinceClose >= 1500) {
-                    cinematic.isClosing = false;
-                    this.camera.setCinematic(false); // Strictly Inject here to avoid matrix fighting
-                    return; // Only safe early-return: closing animation fully done
-                }
-            }
-
-            if (cinematic.customPath === 'mast_flyover' && cinematic.target) {
-                const targetPos = _v3;
-                cinematic.target.getWorldPosition(targetPos);
-
-                const basePos = _v1.copy(targetPos).add({ x: -15, y: 5, z: 15 } as any);
-                const topPos = _v2.copy(targetPos).add({ x: -10, y: 65, z: 10 } as any);
-                const lookAtTop = _v3.copy(targetPos).add({ x: 0, y: 60, z: 0 } as any);
-
-                if (totalElapsed < 1500) {
-                    const p1 = totalElapsed / 1500;
-                    const smoothP = THREE.MathUtils.smoothstep(p1, 0, 1);
-                    this.camera.setPosition(
-                        THREE.MathUtils.lerp(cinematic.startPos.x, basePos.x, smoothP),
-                        THREE.MathUtils.lerp(cinematic.startPos.y, basePos.y, smoothP),
-                        THREE.MathUtils.lerp(cinematic.startPos.z, basePos.z, smoothP)
-                    );
-                    this.camera.lookAt(
-                        THREE.MathUtils.lerp(cinematic.startLookAt.x, targetPos.x, smoothP),
-                        THREE.MathUtils.lerp(cinematic.startLookAt.y, targetPos.y, smoothP),
-                        THREE.MathUtils.lerp(cinematic.startLookAt.z, targetPos.z, smoothP)
-                    );
-                } else if (totalElapsed < 3500) {
-                    const p2 = (totalElapsed - 1500) / 2000;
-                    const smoothP = THREE.MathUtils.smoothstep(p2, 0, 1);
-                    this.camera.setPosition(
-                        THREE.MathUtils.lerp(basePos.x, topPos.x, smoothP),
-                        THREE.MathUtils.lerp(basePos.y, topPos.y, smoothP),
-                        THREE.MathUtils.lerp(basePos.z, topPos.z, smoothP)
-                    );
-                    this.camera.lookAt(
-                        THREE.MathUtils.lerp(targetPos.x, lookAtTop.x, smoothP),
-                        THREE.MathUtils.lerp(targetPos.y, lookAtTop.y, smoothP),
-                        THREE.MathUtils.lerp(targetPos.z, lookAtTop.z, smoothP)
-                    );
-                } else if (totalElapsed < 9500) {
-                    const circleElapsed = totalElapsed - 3500;
-                    const angle = circleElapsed * 0.0005;
-                    const radius = 15;
-                    const focusPosX = lookAtTop.x + Math.sin(angle) * radius;
-                    const focusPosY = lookAtTop.y + 5;
-                    const focusPosZ = lookAtTop.z + Math.cos(angle) * radius;
-
-                    this.camera.setPosition(focusPosX, focusPosY, focusPosZ);
-                    this.camera.lookAt(lookAtTop);
-                } else if (totalElapsed < 10000) {
-                    const panAngle = 6000 * 0.0005;
-                    const radius = 15;
-                    const panPosX = lookAtTop.x + Math.sin(panAngle) * radius;
-                    const panPosY = lookAtTop.y + 5;
-                    const panPosZ = lookAtTop.z + Math.cos(panAngle) * radius;
-
-                    const p4 = (totalElapsed - 9500) / 500;
-                    const smoothP = THREE.MathUtils.smoothstep(p4, 0, 1);
-                    this.camera.setPosition(
-                        THREE.MathUtils.lerp(panPosX, basePos.x, smoothP),
-                        THREE.MathUtils.lerp(panPosY, basePos.y, smoothP),
-                        THREE.MathUtils.lerp(panPosZ, basePos.z, smoothP)
-                    );
-                    this.camera.lookAt(
-                        THREE.MathUtils.lerp(lookAtTop.x, targetPos.x, smoothP),
-                        THREE.MathUtils.lerp(lookAtTop.y, targetPos.y, smoothP),
-                        THREE.MathUtils.lerp(lookAtTop.z, targetPos.z, smoothP)
-                    );
-                } else if (totalElapsed < 13000) {
-                    this.camera.setPosition(basePos.x, basePos.y, basePos.z);
-                    this.camera.lookAt(targetPos);
-                } else {
-                    if (!cinematic.script || cinematic.script.length === 0) {
-                        this.endCinematic();
-                    }
-                }
-            } else if (cinematic.hasTarget && cinematic.target) {
-                if (cinematic.targetPos && cinematic.lookAtPos && cinematic.rotationSpeed === 0) {
-                    this.camera.setPosition(cinematic.targetPos.x, cinematic.targetPos.y, cinematic.targetPos.z);
-                    this.camera.lookAt(cinematic.lookAtPos);
-                } else {
-                    // Mesh orbit: smooth entry from player camera into midpoint orbit between
-                    // the player and the target NPC.
-                    // Special case for Sector 3 Dialogues 0 & 1, or when target is the player group:
-                    // Focus on the player and following family members.
-                    const isSector3IntroDialogue = cinematic.sectorId === 3 && (cinematic.dialogueId === 0 || cinematic.dialogueId === 1);
-                    const isPlayerTarget = cinematic.target === (session as any).playerGroup || cinematic.target?.userData?.isPlayer;
-
-                    if (isSector3IntroDialogue || isPlayerTarget) {
-                        _v3.copy(playerPos);
-                        let count = 1;
-                        const family = this.activeFamilyMembers.current;
-                        if (family) {
-                            for (let i = 0; i < family.length; i++) {
-                                const fm = family[i];
-                                if (fm.mesh && fm.following && fm.mesh.visible) {
-                                    _v1.setFromMatrixPosition(fm.mesh.matrixWorld);
-                                    _v3.add(_v1);
-                                    count++;
-                                }
-                            }
-                        }
-                        _v3.divideScalar(count);
-                        _v1.copy(_v3);
-                    } else {
-                        cinematic.target.getWorldPosition(_v3);
-                        _v1.set(
-                            (_v3.x + playerPos.x) * 0.5,
-                            (_v3.y + playerPos.y) * 0.5,
-                            (_v3.z + playerPos.z) * 0.5
-                        );
-                    }
-
-                    const zoomFactor = 1.0 - (t * (cinematic.zoom || 0.4));
-                    const angle = totalElapsed * (cinematic.rotationSpeed || 0.00015);
-                    const focusPosX = _v1.x + Math.sin(angle) * (15 * zoomFactor);
-                    const focusPosY = _v1.y + (12 * zoomFactor);
-                    const focusPosZ = _v1.z + Math.cos(angle) * (15 * zoomFactor);
-
-                    this.camera.setPosition(
-                        THREE.MathUtils.lerp(cinematic.startPos.x, focusPosX, t),
-                        THREE.MathUtils.lerp(cinematic.startPos.y, focusPosY, t),
-                        THREE.MathUtils.lerp(cinematic.startPos.z, focusPosZ, t)
-                    );
-
-                    // Lerp lookAt from startLookAt — NOT from the lagged camera.lookAtTarget,
-                    // which would compound drift further every frame.
-                    _v1.y += 1.5;
-                    this.camera.lookAt(
-                        THREE.MathUtils.lerp(cinematic.startLookAt.x, _v1.x, t),
-                        THREE.MathUtils.lerp(cinematic.startLookAt.y, _v1.y, t),
-                        THREE.MathUtils.lerp(cinematic.startLookAt.z, _v1.z, t)
-                    );
-                }
-            } else if (cinematic.hasTarget && cinematic.targetPos) {
-                // Mesh-less orbit: fixed world coordinate (Sector 3 path triggers).
-                _v1.copy(cinematic.targetPos);
-                const tFast = Math.min(1.0, t * 2); // faster entry for static positions
-                const angle = totalElapsed * (cinematic.rotationSpeed || 0.00015);
-                const radius = 25 * (cinematic.zoom || 0.4);
-
-                this.camera.setPosition(
-                    THREE.MathUtils.lerp(cinematic.startPos.x, _v1.x + Math.cos(angle) * radius, tFast),
-                    THREE.MathUtils.lerp(cinematic.startPos.y, _v1.y + 15 * (cinematic.zoom || 0.4), tFast),
-                    THREE.MathUtils.lerp(cinematic.startPos.z, _v1.z + Math.sin(angle) * radius, tFast)
-                );
-
-                const lookTarget = cinematic.lookAtPos || _v1;
-                this.camera.lookAt(
-                    THREE.MathUtils.lerp(cinematic.startLookAt.x, lookTarget.x, tFast),
-                    THREE.MathUtils.lerp(cinematic.startLookAt.y, lookTarget.y, tFast),
-                    THREE.MathUtils.lerp(cinematic.startLookAt.z, lookTarget.z, tFast)
-                );
-            }
+            const closedDone = CutsceneCameraSystem.updateDialogueCamera(
+                session,
+                cinematic,
+                playerPos,
+                this.activeFamilyMembers.current,
+                now
+            );
+            if (closedDone) return;
         }
 
         if (cinematic.isClosing) return;
@@ -500,14 +351,70 @@ export class CinematicSystem implements System {
             VoiceSounds.playDialogueBeep(speakerId);
         }
 
-        // --- ZERO-GC ANIMATOR SYNC ---
+        // --- ZERO-GC ANIMATOR & GAZE SYNC ---
         const currentSpeakerId = cinematic.currentSpeakerId;
+
+        // Resolve speaker mesh and primary conversation partner so speakers automatically face each other
+        let speakerMesh: THREE.Object3D | null = null;
+        if (currentSpeakerId === FamilyMemberID.ROBERT) {
+            speakerMesh = this.playerMeshRef.current;
+        } else {
+            for (let i = 0; i < familyMembers.length; i++) {
+                if (familyMembers[i]?.id === currentSpeakerId && familyMembers[i]?.mesh?.visible) {
+                    speakerMesh = familyMembers[i].mesh;
+                    break;
+                }
+            }
+        }
+
+        // Listener for the speaker to look at: if Robert speaks, look at dialogue target or nearest visible family member;
+        // if a family member speaks, look at Robert (playerMesh).
+        let listenerMesh: THREE.Object3D | null = null;
+        if (currentSpeakerId === FamilyMemberID.ROBERT) {
+            if (cinematic.target && cinematic.target !== this.playerMeshRef.current && cinematic.target.visible) {
+                listenerMesh = cinematic.target;
+            } else {
+                let bestDistSq = Infinity;
+                const pPos = this.playerMeshRef.current?.position;
+                for (let i = 0; i < familyMembers.length; i++) {
+                    const fm = familyMembers[i];
+                    if (!fm?.mesh || !fm.mesh.visible) continue;
+                    if (pPos) {
+                        const dx = fm.mesh.position.x - pPos.x;
+                        const dz = fm.mesh.position.z - pPos.z;
+                        const dSq = dx * dx + dz * dz;
+                        if (dSq < bestDistSq) {
+                            bestDistSq = dSq;
+                            listenerMesh = fm.mesh;
+                        }
+                    } else {
+                        listenerMesh = fm.mesh;
+                        break;
+                    }
+                }
+            }
+        } else {
+            listenerMesh = this.playerMeshRef.current;
+        }
+
+        const turnAlpha = Math.min(1.0, delta * 7.5);
 
         for (let i = -1; i < familyMembers.length; i++) {
             const mesh = i === -1 ? this.playerMeshRef.current : familyMembers[i]?.mesh;
             const memberId = i === -1 ? FamilyMemberID.ROBERT : familyMembers[i]?.id;
 
-            if (!mesh) continue;
+            if (!mesh || !mesh.visible) continue;
+
+            // Automatically turn participants toward each other while speaking
+            const lookTarget = (mesh === speakerMesh) ? listenerMesh : speakerMesh;
+            if (lookTarget && lookTarget !== mesh) {
+                const dx = lookTarget.position.x - mesh.position.x;
+                const dz = lookTarget.position.z - mesh.position.z;
+                if (dx * dx + dz * dz > 0.04) {
+                    const targetYaw = Math.atan2(dx, dz);
+                    mesh.rotation.y += shortestAngleDelta(mesh.rotation.y, targetYaw) * turnAlpha;
+                }
+            }
 
             const isCurrentSpeaker = memberId === currentSpeakerId;
             const isSpeaking = isCurrentSpeaker && timeInLine < cinematic.typingDuration;

@@ -94,8 +94,8 @@ export const GameSessionUI: React.FC<GameSessionUIProps> = memo(({ refs, uiState
             {/* Mobile Touch Controls 
                 VINTERDÖD FIX: Corrected prop name mismatch (isRushing -> isGameRunning).
                 Also ensured inputState is safely derived from either the store or the engine ref. */}
-            {/* Mobile Controls Overlay */}
-            {gameProps.isMobileDevice && gameProps.isGameRunning && !gameProps.isPaused && !uiState.bossIntroActive && !gameProps.isSideBannerActive && (
+            {/* Mobile Controls Overlay (hidden during all cutscenes) */}
+            {gameProps.isMobileDevice && gameProps.isGameRunning && !gameProps.isPaused && !uiState.bossIntroActive && !uiState.cinematicActive && !gameProps.isSideBannerActive && (
                 <div className="absolute inset-0 pointer-events-none z-[120] animate-hudFadeIn">
                     <TouchController
                         inputState={refs.engineRef.current?.input.state}
@@ -104,13 +104,19 @@ export const GameSessionUI: React.FC<GameSessionUIProps> = memo(({ refs, uiState
                 </div>
             )}<div ref={refs.chatOverlayRef} className="absolute inset-0 pointer-events-none overflow-hidden z-50" />
 
-            {/* Cinematic Letterboxing */}
+            {/* Unified Dialogue Letterboxing + Vignette */}
+            {uiState.cinematicActive && (
+                <div
+                    className="absolute inset-0 z-30 pointer-events-none transition-opacity duration-500"
+                    style={{ background: 'radial-gradient(ellipse at center, rgba(0,0,0,0) 42%, rgba(0,0,0,0.62) 100%)' }}
+                />
+            )}
             <div
-                className="absolute top-0 left-0 right-0 bg-black z-40 transition-all duration-700 ease-in-out pointer-events-none"
-                style={{ height: uiState.cinematicActive ? '12%' : '0%' }}
+                className="absolute top-0 left-0 right-0 bg-black z-40 transition-all duration-700 ease-in-out pointer-events-none border-b border-white/10"
+                style={{ height: uiState.cinematicActive ? '10%' : '0%' }}
             />
             <div
-                className="absolute bottom-0 left-0 right-0 bg-black z-40 transition-all duration-700 ease-in-out pointer-events-none"
+                className="absolute bottom-0 left-0 right-0 bg-black z-40 transition-all duration-700 ease-in-out pointer-events-none border-t border-white/10"
                 style={{ height: uiState.cinematicActive ? '12%' : '0%' }}
             />
 

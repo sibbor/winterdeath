@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { GameCanvasProps } from '../../types/CanvasTypes';
 import { SectorStats } from '../../types/StateTypes';
 import { WinterEngine } from '../../core/engine/WinterEngine';
+import { CutsceneCameraSystem } from '../../systems/CutsceneCameraSystem';
 import { GameSessionLogic } from './GameSessionLogic';
 import { InputAction, INPUT_KEY_MAP } from '../../core/engine/InputManager';
 import { audioEngine } from '../../utils/audio/AudioEngine';
@@ -477,11 +478,11 @@ const GameSession = React.forwardRef<GameSessionHandle, GameCanvasProps>((props,
                     }
                 }
 
-                // Cinematic
-                const cinematic = refs.gameSessionRef.current?.systems.cinematic;
-                if (cinematic && refs.gameSessionRef.current) {
+                // Dialogue
+                const dialogueSys = refs.gameSessionRef.current?.systems.dialogue;
+                if (dialogueSys && refs.gameSessionRef.current) {
                     const sectorId = payload.sectorId !== undefined ? payload.sectorId : props.gameState.currentSector;
-                    cinematic.startCinematic(refs.gameSessionRef.current, target, sectorId, payload.dialogueId, payload);
+                    dialogueSys.startCinematic(refs.gameSessionRef.current, target, sectorId, payload.dialogueId, payload);
                 }
                 break;
             }
@@ -731,7 +732,7 @@ const GameSession = React.forwardRef<GameSessionHandle, GameCanvasProps>((props,
         triggerCinematicNext: () => {
             const wasTyping = refs.dialogueRef.current?.finishTyping();
             if (!wasTyping) {
-                const sys = refs.gameSessionRef.current?.systems.cinematic;
+                const sys = refs.gameSessionRef.current?.systems.dialogue;
                 if (sys && sys.cinematicRef.current.active) {
                     sys.playLine(sys.cinematicRef.current.lineIndex + 1);
                 }
@@ -821,8 +822,39 @@ const GameSession = React.forwardRef<GameSessionHandle, GameCanvasProps>((props,
                         startLookAt: new THREE.Vector3().copy(engine.camera.lookAtTarget)
                     };
 
+                    const finishBossIntroSequence = () => {
+                        if (refs.bossIntroTimerRef.current) {
+                            clearTimeout(refs.bossIntroTimerRef.current);
+                            refs.bossIntroTimerRef.current = null;
+                        }
+                        if (!refs.bossIntroRef.current.active) return;
+                        refs.bossIntroRef.current.active = false;
+                        setupContextRef.current?.ui.setBossIntroActive(false);
+
+                        // Immediately engage the player when the boss intro finishes or is skipped
+                        if (boss && boss.hp > 0) {
+                            const eng = refs.engineRef.current;
+                            const st = refs.stateRef.current;
+                            boss.state = AIState.CHASE;
+                            boss.awareness = 1.0;
+                            boss.idleTimer = 0;
+                            boss.lastSeenTime = eng ? eng.simTime : 0;
+                            if (st?.player?.position) {
+                                boss.lastKnownPosition.copy(st.player.position);
+                            }
+                        }
+
+                        if (refs.engineRef.current) {
+                            CutsceneCameraSystem.endBossIntro(
+                                refs.engineRef.current,
+                                refs.playerGroupRef.current,
+                                refs.activeFamilyMembers.current
+                            );
+                        }
+                    };
+
                     if (refs.engineRef.current) {
-                        refs.engineRef.current.camera.setCinematic(true);
+                        CutsceneCameraSystem.startBossIntro(refs.engineRef.current, boss.mesh, 4500, finishBossIntroSequence);
                     }
 
                     const bossNameKey = boss.bossId !== undefined && boss.bossId !== BossID.NONE ? DataResolver.getBossName(boss.bossId) : 'ui.boss';
@@ -839,27 +871,7 @@ const GameSession = React.forwardRef<GameSessionHandle, GameCanvasProps>((props,
                     audioEngine.duckMix(0.45, 0.25, 0.8);
 
                     if (refs.bossIntroTimerRef.current) clearTimeout(refs.bossIntroTimerRef.current);
-                    refs.bossIntroTimerRef.current = setTimeout(() => {
-                        refs.bossIntroRef.current.active = false;
-                        setupContextRef.current?.ui.setBossIntroActive(false);
-
-                        // Immediately engage the player when the boss intro finishes
-                        if (boss && boss.hp > 0) {
-                            const eng = refs.engineRef.current;
-                            const st = refs.stateRef.current;
-                            boss.state = AIState.CHASE;
-                            boss.awareness = 1.0;
-                            boss.idleTimer = 0;
-                            boss.lastSeenTime = eng ? eng.simTime : 0;
-                            if (st?.player?.position) {
-                                boss.lastKnownPosition.copy(st.player.position);
-                            }
-                        }
-
-                        if (refs.engineRef.current) {
-                            refs.engineRef.current.camera.setCinematic(false);
-                        }
-                    }, 4500);
+                    refs.bossIntroTimerRef.current = setTimeout(finishBossIntroSequence, 4500);
                 }
                 break;
             }
@@ -1173,7 +1185,7 @@ const GameSession = React.forwardRef<GameSessionHandle, GameCanvasProps>((props,
                         const hData = HudStore.getState();
 
                         if (val) {
-                            hData.cinematicActive = true;
+                            hData.dialogueCinematicActive = true;
                             hData.dialogueActive = true;
                             hData.dialogueSpeaker = val.speaker !== undefined ? val.speaker : '';
                             hData.dialogueText = val.text || '';

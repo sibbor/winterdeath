@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MATERIALS, ModelFactory } from '../../utils/assets';
 import { EffectType, SubEffectType } from '../../systems/EffectManager';
 import { FXParticleType } from '../../types/FXTypes';
@@ -33,6 +34,7 @@ import { VehicleID } from '../../entities/vehicles/VehicleTypes';
 import { PhysicsGroup, ColliderType } from './CollisionResolution';
 import { warmupProceduralTextures, isProceduralTexturesReady } from '../../utils/assets/procedural';
 import { GroundType } from '../engine/EnvironmentalTypes';
+import { SoundID } from '../../utils/audio/AudioTypes';
 
 // --- PERFORMANCE SCRATCHPADS (Zero-GC) ---
 const _v1_sg = new THREE.Vector3();
@@ -1192,17 +1194,19 @@ export const SectorBuilder = {
             _v1_sg.set(0, 0, 0);
             _box_sg.getSize(_v1_sg);
             const vehicleHeight = _v1_sg.y;
+            const minY = _box_sg.min.y;
 
             const offsetX = (Math.random() - 0.5) * posJitter;
             const offsetZ = (Math.random() - 0.5) * posJitter;
 
-            vehicle.position.set(offsetX, currentY + (vehicleHeight / 2), offsetZ);
+            // Ground vehicle wheels cleanly at currentY (minY is 0 for VehicleGenerator meshes)
+            vehicle.position.set(offsetX, currentY - minY, offsetZ);
             vehicle.rotation.y = (Math.random() - 0.5) * toRad(maxJitter);
             vehicle.rotation.x = 0;
             vehicle.rotation.z = 0;
 
             vehicleStack.add(vehicle);
-            currentY += vehicleHeight;
+            currentY += vehicleHeight * 0.92;
         }
 
         GeneratorUtils.freeze(vehicleStack);
@@ -1216,6 +1220,8 @@ export const SectorBuilder = {
             quaternion: vehicleStack.quaternion,
             collider: { type: ColliderType.BOX, size: new THREE.Vector3(stackSize.x, stackSize.y, stackSize.z) }
         });
+
+        return vehicleStack;
     },
 
     spawnTree: (ctx: SectorBuildContext, type: 'spruce' | 'pine' | 'birch', x: number, z: number, scaleMultiplier: number = 1.0) => {
@@ -1248,35 +1254,128 @@ export const SectorBuilder = {
         barrel.position.set(x, 0, z);
         GeneratorUtils.freeze(barrel);
         ctx.scene.add(barrel);
-        SectorBuilder.addObstacle(ctx, {
+        const obstacle: any = {
             mesh: barrel,
             position: barrel.position,
             collider: { type: ColliderType.SPHERE, radius: 0.6 },
             logicId: logicId
-        });
+        };
+        if (explosive) {
+            obstacle.durability = 25;
+            obstacle.maxDurability = 25;
+            obstacle.excludedWeapons = [];
+            obstacle.onDestroyObject = (session: any, obs: any) => {
+                const bx = obs.position.x;
+                const bz = obs.position.z;
+                // Fiery explosion visuals + scorch decal
+                if (session.spawnParticle) {
+                    session.spawnParticle(bx, 0.8, bz, FXParticleType.CAMPFIRE_FLAME, 18);
+                    session.spawnParticle(bx, 1.0, bz, FXParticleType.SPARK, 22);
+                    session.spawnParticle(bx, 1.2, bz, FXParticleType.SMOKE, 10);
+                    session.spawnParticle(bx, 0.5, bz, FXParticleType.DEBRIS, 14);
+                }
+                if (session.spawnDecal) {
+                    session.spawnDecal(bx, bz, 3.8, undefined, 'scorch');
+                }
+                if (session.callbacks?.cameraShake) {
+                    session.callbacks.cameraShake(0.9);
+                }
+                if (session.callbacks?.playSound) {
+                    session.callbacks.playSound(SoundID.EXPLOSION);
+                }
+                if (session.systems?.weaponFX?.spawnDynamicLight) {
+                    session.systems.weaponFX.spawnDynamicLight(bx, 1.6, bz, 0xff6611, 22, 18, 450);
+                }
+                // AoE 2D XZ blast damage to enemies (8.5m radius)
+                const enemies = session.state?.enemies?.pool;
+                if (enemies && session.callbacks?.handleEnemyHit) {
+                    const blastRadiusSq = 8.5 * 8.5;
+                    for (let i = 0; i < enemies.length; i++) {
+                        const enemy = enemies[i];
+                        if (!enemy || enemy.hp <= 0 || !enemy.mesh) continue;
+                        const dx = enemy.mesh.position.x - bx;
+                        const dz = enemy.mesh.position.z - bz;
+                        const dSq = dx * dx + dz * dz;
+                        if (dSq < blastRadiusSq) {
+                            const falloff = 1.0 - (Math.sqrt(dSq) / 8.5) * 0.5;
+                            session.callbacks.handleEnemyHit(enemy, Math.round(220 * falloff), DamageType.EXPLOSION, DamageID.GRENADE, true);
+                        }
+                    }
+                }
+            };
+        }
+        SectorBuilder.addObstacle(ctx, obstacle);
+        return barrel;
     },
 
     spawnGenerator: (ctx: SectorBuildContext, x: number, z: number, rotation: number = 0) => {
         const group = new THREE.Group();
         group.name = 'cave_generator';
 
-        const baseGeo = new THREE.BoxGeometry(1.6, 1.2, 1.0);
-        const base = new THREE.Mesh(baseGeo, MATERIALS.blackMetal);
-        base.position.y = 0.6;
-        base.castShadow = true;
-        base.receiveShadow = true;
-        group.add(base);
+        // Concrete plinth raised slightly above wet cave floor
+        const plinth = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.28, 1.9), MATERIALS.concrete);
+        plinth.position.y = 0.14;
+        plinth.receiveShadow = true;
+        group.add(plinth);
 
-        const panelGeo = new THREE.BoxGeometry(0.8, 0.4, 0.2);
-        const panel = new THREE.Mesh(panelGeo, MATERIALS.steel);
-        panel.position.set(0, 1.0, 0.35);
-        group.add(panel);
+        // Heavy high-visibility industrial yellow diesel housing
+        const bodyMat = new THREE.MeshStandardMaterial({ color: 0xc8961c, roughness: 0.55, metalness: 0.45 });
+        const body = new THREE.Mesh(new THREE.BoxGeometry(2.3, 1.35, 1.35), bodyMat);
+        body.position.y = 0.95;
+        body.castShadow = true;
+        body.receiveShadow = true;
+        group.add(body);
 
-        const buttonGeo = new THREE.SphereGeometry(0.08);
-        const button = new THREE.Mesh(buttonGeo, new THREE.MeshBasicMaterial({ color: 0xff0000 }));
-        button.position.set(-0.2, 1.0, 0.45);
+        // Dark metal protective cage, cooling slats, twin exhaust stacks & base frame
+        const metalParts: THREE.BufferGeometry[] = [];
+        const topRail = new THREE.BoxGeometry(2.42, 0.12, 1.46);
+        topRail.translate(0, 1.68, 0);
+        metalParts.push(topRail);
+        const exhaust1 = new THREE.CylinderGeometry(0.11, 0.11, 0.95, 8);
+        exhaust1.translate(-0.75, 2.05, -0.35);
+        metalParts.push(exhaust1);
+        const exhaust2 = new THREE.CylinderGeometry(0.11, 0.11, 0.72, 8);
+        exhaust2.translate(-0.42, 1.94, -0.35);
+        metalParts.push(exhaust2);
+        // Side radiator slats
+        for (let s = 0; s < 4; s++) {
+            const slat = new THREE.BoxGeometry(0.85, 0.08, 1.42);
+            slat.translate(0.55, 0.65 + s * 0.2, 0);
+            metalParts.push(slat);
+        }
+        // Control console panel on front face
+        const panel = new THREE.BoxGeometry(0.95, 0.62, 0.22);
+        panel.translate(-0.35, 1.05, 0.72);
+        metalParts.push(panel);
+        // Beacon pedestal on roof
+        const ped = new THREE.CylinderGeometry(0.16, 0.22, 0.22, 8);
+        ped.translate(0.75, 1.84, 0.25);
+        metalParts.push(ped);
+        const metalMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(metalParts), MATERIALS.blackMetal);
+        metalMesh.castShadow = true;
+        group.add(metalMesh);
+
+        // Bright status beacon lamp (`generator_light` toggled red/green by Sector1.ts)
+        const button = new THREE.Mesh(
+            new THREE.SphereGeometry(0.2, 10, 10),
+            new THREE.MeshBasicMaterial({ color: 0xff2211 })
+        );
+        button.position.set(0.75, 2.06, 0.25);
         button.name = 'generator_light';
         group.add(button);
+
+        // Subtle console dial glow so player always spots the generator in pitch darkness
+        const screenGlow = new THREE.Mesh(
+            new THREE.PlaneGeometry(0.45, 0.24),
+            new THREE.MeshBasicMaterial({ color: 0x33ffaa })
+        );
+        screenGlow.position.set(-0.35, 1.12, 0.84);
+        group.add(screenGlow);
+
+        // Local amber/red visibility beacon light (always gently lit so player never misses it)
+        const genLight = new THREE.PointLight(0xff4422, 12, 14, 1.5);
+        genLight.position.set(0.6, 2.35, 0.6);
+        group.add(genLight);
 
         group.position.set(x, 0, z);
         group.rotation.y = rotation;
@@ -1285,7 +1384,7 @@ export const SectorBuilder = {
 
         SectorBuilder.addObstacle(ctx, {
             mesh: group,
-            collider: { type: ColliderType.BOX, size: new THREE.Vector3(1.6, 1.2, 1.0) }
+            collider: { type: ColliderType.BOX, size: new THREE.Vector3(2.8, 2.0, 1.9) }
         });
 
         return group;

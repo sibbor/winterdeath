@@ -137,7 +137,7 @@ export const ScreenTerminalUI: React.FC<ScreenTerminalUIProps> = ({ onClose, isM
         saveToggleStates(initialToggles);
         
         HudStore.patch({
-            cinematicActive: false,
+            dialogueCinematicActive: false,
             dialogueActive: false,
             dialogueSpeaker: '',
             dialogueText: '',
@@ -272,7 +272,7 @@ export const ScreenTerminalUI: React.FC<ScreenTerminalUIProps> = ({ onClose, isM
     const runTriggerDialogue = () => {
         HudStore.update({
             ...HudStore.getState(),
-            cinematicActive: true,
+            dialogueCinematicActive: true,
             dialogueActive: true,
             dialogueSpeaker: dialogueSpeaker,
             dialogueText: dialogueText
@@ -282,7 +282,7 @@ export const ScreenTerminalUI: React.FC<ScreenTerminalUIProps> = ({ onClose, isM
         setTimeout(() => {
             HudStore.update({
                 ...HudStore.getState(),
-                cinematicActive: false,
+                dialogueCinematicActive: false,
                 dialogueActive: false,
                 dialogueSpeaker: '',
                 dialogueText: ''

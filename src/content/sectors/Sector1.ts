@@ -14,6 +14,7 @@ import { PoiType, PoiID } from '../../content/pois';
 import { ClueID } from '../../content/clues';
 import { CollectibleID } from '../../content/collectibles';
 import { generateCaveSystem } from './Sector1_Cave';
+import { buildCaveEntranceModel } from '../../components/ui/core/PoiPreview';
 import { audioEngine } from '../../utils/audio/AudioEngine';
 import { SoundID, FXID } from '../../utils/audio/AudioTypes';
 import { CAMERA_HEIGHT } from '../constants';
@@ -759,6 +760,13 @@ export const Sector1: SectorDef = {
             rotation: Math.PI / 2,
             cutoutLength: 50
         });
+
+        // Place the inviting timbered Cave Entrance POI model (open interior so player walks straight in!)
+        const cavePortal = buildCaveEntranceModel(true);
+        cavePortal.position.set(LOCATIONS.POIS.CAVE_ENTRANCE.x, 0, LOCATIONS.POIS.CAVE_ENTRANCE.z);
+        cavePortal.rotation.y = Math.PI / 2; // Facing East toward the player approach
+        cavePortal.scale.setScalar(1.35);
+        ctx.scene.add(cavePortal);
         await yieldIfBudgetExceeded();
 
         // --- VISUAL MOUNTAIN BLOCKS TO COVER THE VOID BEHIND THE MOUNTAIN (x > 158) ---
@@ -898,16 +906,63 @@ export const Sector1: SectorDef = {
             if (audioEngine.audioContext) {
                 audioEngine.setReverb(insideCave ? 0.35 : 0);
             }
+        }
 
-            // Toggle visibility of outside terrain to render cave cleanly from inside
-            const sceneHost = (events as any).scene || (gameState as any).scene;
-            const scene = sceneHost as THREE.Scene;
-            if (scene) {
-                const mountain = scene.getObjectByName("Mountain");
-                if (mountain) mountain.visible = !insideCave;
+        // Hysteresis on hiding outside mountain/ground so walking near the cave threshold never flickers!
+        const deepInsideCave = insideCave && playerPos.z < -81;
+        const clearlyOutsideCave = !insideCave && playerPos.z > -74;
+        if (deepInsideCave || clearlyOutsideCave) {
+            const hideOutside = deepInsideCave;
+            if (sectorState._outsideHidden !== hideOutside) {
+                sectorState._outsideHidden = hideOutside;
+                const sceneHost = (events as any).scene || (gameState as any).scene;
+                const scene = sceneHost as THREE.Scene;
+                if (scene) {
+                    const mountain = scene.getObjectByName("Mountain");
+                    if (mountain) mountain.visible = !hideOutside;
 
-                const ground = scene.getObjectByName("GROUND");
-                if (ground) ground.visible = !insideCave;
+                    const ground = scene.getObjectByName("GROUND");
+                    if (ground) ground.visible = !hideOutside;
+
+                    const voidFloor = scene.getObjectByName("Cave_Void_Backdrop");
+                    if (voidFloor) voidFloor.visible = hideOutside;
+
+                    // Fade everything outside the cave smoothly to pure black via vignette-like dark fog
+                    if (hideOutside) {
+                        sectorState.envOverride = {
+                            bgColor: 0x000000,
+                            fogColor: 0x000000,
+                            fogDensity: 220,
+                            weather: WeatherType.NONE
+                        };
+                    } else {
+                        sectorState.envOverride = null;
+                    }
+                }
+            }
+        }
+
+        // Smooth non-blocking camera tilt/zoom when approaching the cave entrance so the player sees the beams & opening clearly
+        // (Never uses setCameraOverride, because cameraOverride sets session.inputDisabled = true!)
+        const caveX = LOCATIONS.POIS.CAVE_ENTRANCE.x;
+        const caveZ = LOCATIONS.POIS.CAVE_ENTRANCE.z;
+        const dxCave = playerPos.x - caveX;
+        const dzCave = playerPos.z - caveZ;
+        const distCaveSq = dxCave * dxCave + dzCave * dzCave;
+        const inEntranceViewZone = !deepInsideCave && !gameState.ui.cinematicActive && distCaveSq < 28 * 28 && playerPos.z > -80;
+        const cam = (ctx as any)?.engine?.camera || (events as any)?.engine?.camera;
+        if (cam && typeof cam.setHeightMod === 'function' && typeof cam.setAngle === 'function') {
+            if (inEntranceViewZone) {
+                if (!sectorState._caveCamZoomActive) {
+                    sectorState._caveCamZoomActive = true;
+                    // Exact angle & height verified from live debug overlay: Player (113.9, -77.5) -> Cam (152.8, 10, -86.9)
+                    cam.setHeightMod(10 - CAMERA_HEIGHT, false);
+                    cam.setAngle(Math.atan2(38.9, -9.4), false);
+                }
+            } else if (sectorState._caveCamZoomActive) {
+                sectorState._caveCamZoomActive = false;
+                cam.setHeightMod(0, false);
+                cam.setAngle(0, false);
             }
         }
 
