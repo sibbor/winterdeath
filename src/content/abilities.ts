@@ -1,6 +1,6 @@
 import { DamageType, AbilityID } from '../entities/player/CombatTypes';
 
-const PNG_PATH = '/assets/icons/abilities/';
+const PNG_PATH = `${import.meta.env.BASE_URL}assets/icons/abilities/`;
 
 export interface AbilityStats {
     name: AbilityID;

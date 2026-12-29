@@ -116,7 +116,7 @@ interface SkillCardProps {
     onUpgrade: (statId: StatID, cost: number, value: number) => void;
 }
 
-const UI_ICON_PATH = '/assets/icons/ui/';
+const UI_ICON_PATH = `${import.meta.env.BASE_URL}assets/icons/ui/`;
 
 const SkillCard: React.FC<SkillCardProps> = React.memo(({ skill, currentVal, availableSP, isMobileDevice, onUpgrade }) => {
     const cost = skill.cost;

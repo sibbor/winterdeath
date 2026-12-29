@@ -1,5 +1,6 @@
 // Service Worker for Vinterdöd - Survival Project (Complete Offline PWA)
 const CACHE_NAME = '__VINTERDOD_CACHE_NAME__';
+const BASE_PATH = '__VINTERDOD_BASE_PATH__';
 
 // Auto-populated at `npm run build` with EVERY chunk, sector, icon, portrait & texture in dist/
 const PRECACHE_ASSETS = [
@@ -66,22 +67,23 @@ self.addEventListener('fetch', (event) => {
     }
 
     // 1. Navigation requests (HTML document): Network-First with offline cache fallback
-    if (event.request.mode === 'navigate' || url.pathname === '/' || url.pathname === '/index.html') {
+    const indexPath = `${BASE_PATH}index.html`;
+    if (event.request.mode === 'navigate' || url.pathname === BASE_PATH || url.pathname === indexPath) {
         event.respondWith(
             fetch(event.request)
                 .then((response) => {
                     if (response && response.status === 200) {
                         const copy = response.clone();
                         caches.open(CACHE_NAME).then((cache) => {
-                            cache.put('/', copy.clone());
-                            cache.put('/index.html', copy);
+                            cache.put(BASE_PATH, copy.clone());
+                            cache.put(indexPath, copy);
                         });
                     }
                     return response;
                 })
                 .catch(async () => {
                     console.log('[SW] Network unavailable. Serving offline cached index.html');
-                    const cached = await caches.match('/index.html') || await caches.match('/');
+                    const cached = await caches.match(indexPath) || await caches.match(BASE_PATH);
                     if (cached) return cached;
                     return new Response('Offline', { status: 503, headers: { 'Content-Type': 'text/plain' } });
                 })

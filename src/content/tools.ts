@@ -8,7 +8,7 @@ export interface ToolStats {
     useTime?: number; // Hur lång tid den tar att använda
 }
 
-const PNG_PATH = '/assets/icons/weapons/'; // Kanske byta till /tools/ i framtiden
+const PNG_PATH = `${import.meta.env.BASE_URL}assets/icons/weapons/`; // Kanske byta till /tools/ i framtiden
 
 export const TOOLS: ToolStats[] = [];
 

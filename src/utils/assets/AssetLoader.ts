@@ -158,12 +158,12 @@ export class AssetLoader {
 const loader = AssetLoader.getInstance();
 
 export const TEXTURES = {
-    stone_bump: loader.loadTexture('/assets/textures/stone_bump.png'),
-    asphalt_bump: loader.loadTexture('/assets/textures/asphalt_bump.png'),
-    snow_bump: loader.loadTexture('/assets/textures/snow_bump.png'),
-    bark_rough_bump: loader.loadTexture('/assets/textures/bark_rough_bump.png'),
-    bark_birch_bump: loader.loadTexture('/assets/textures/bark_birch_bump.png'),
-    concrete_bump: loader.loadTexture('/assets/textures/concrete_bump.png'),
-    brick_bump: loader.loadTexture('/assets/textures/brick_bump.png'),
+    stone_bump: loader.loadTexture(`${import.meta.env.BASE_URL}assets/textures/stone_bump.png`),
+    asphalt_bump: loader.loadTexture(`${import.meta.env.BASE_URL}assets/textures/asphalt_bump.png`),
+    snow_bump: loader.loadTexture(`${import.meta.env.BASE_URL}assets/textures/snow_bump.png`),
+    bark_rough_bump: loader.loadTexture(`${import.meta.env.BASE_URL}assets/textures/bark_rough_bump.png`),
+    bark_birch_bump: loader.loadTexture(`${import.meta.env.BASE_URL}assets/textures/bark_birch_bump.png`),
+    concrete_bump: loader.loadTexture(`${import.meta.env.BASE_URL}assets/textures/concrete_bump.png`),
+    brick_bump: loader.loadTexture(`${import.meta.env.BASE_URL}assets/textures/brick_bump.png`),
     water_ripple: createFallbackTexture(),
 };

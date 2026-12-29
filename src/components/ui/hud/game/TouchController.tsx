@@ -447,13 +447,13 @@ const TouchController: React.FC<TouchControllerProps> = React.memo(({ inputState
                 style={{ pointerEvents: 'none' }}
             >
                 <button data-action={InputAction.FLASHLIGHT} className="w-11 h-11 rounded-full border border-white/20 bg-black/60 flex items-center justify-center p-2 opacity-80 transition-all duration-75" onTouchStart={handleActionTouchStart} onTouchEnd={handleActionTouchEnd} onTouchCancel={handleActionTouchEnd}>
-                    <img src="/assets/icons/ui/icon_flashlight.png" alt="F" className="w-full h-full object-contain pointer-events-none" />
+                    <img src={`${import.meta.env.BASE_URL}assets/icons/ui/icon_flashlight.png`} alt="F" className="w-full h-full object-contain pointer-events-none" />
                 </button>
                 <button data-action={InputAction.RELOAD} className="w-12 h-12 rounded-full border border-white/20 bg-black/60 flex items-center justify-center p-2.5 opacity-80 transition-all duration-75" onTouchStart={handleActionTouchStart} onTouchEnd={handleActionTouchEnd} onTouchCancel={handleActionTouchEnd}>
-                    <img src="/assets/icons/ui/icon_reload.png" alt="R" className="w-full h-full object-contain pointer-events-none" />
+                    <img src={`${import.meta.env.BASE_URL}assets/icons/ui/icon_reload.png`} alt="R" className="w-full h-full object-contain pointer-events-none" />
                 </button>
                 <button data-action={InputAction.DODGE} className="w-14 h-14 rounded-full border border-red-400/35 bg-black/65 flex items-center justify-center p-3 shadow-[0_0_16px_rgba(255,0,0,0.35)] opacity-85 transition-all duration-75" onTouchStart={handleActionTouchStart} onTouchEnd={handleActionTouchEnd} onTouchCancel={handleActionTouchEnd}>
-                    <img src="/assets/icons/ui/icon_dodge.png" alt="Dodge" className="w-full h-full object-contain pointer-events-none" />
+                    <img src={`${import.meta.env.BASE_URL}assets/icons/ui/icon_dodge.png`} alt="Dodge" className="w-full h-full object-contain pointer-events-none" />
                 </button>
             </div>
         </div>

@@ -10,7 +10,8 @@ import basicSsl from '@vitejs/plugin-basic-ssl';
  * Every JS chunk (including all Sectors, Three.js, React), CSS, texture, icon & portrait
  * is automatically cached on PWA install so the entire game works offline before playing a single sector.
  */
-function fullOfflineSwPlugin() {
+function fullOfflineSwPlugin(basePath: string) {
+  const normalizedBase = basePath.endsWith('/') ? basePath : `${basePath}/`;
   const CACHEABLE_EXT = new Set([
     '.html', '.js', '.css', '.json', '.ico',
     '.png', '.jpg', '.jpeg', '.webp', '.svg',
@@ -23,11 +24,11 @@ function fullOfflineSwPlugin() {
       if (entry.isDirectory()) {
         walkDist(full, root, out);
       } else {
-        const rel = '/' + path.relative(root, full).replace(/\\/g, '/');
-        if (rel === '/sw.js' || rel.endsWith('.map')) continue;
+        const rel = path.relative(root, full).replace(/\\/g, '/');
+        if (rel === 'sw.js' || rel.endsWith('.map')) continue;
         const ext = path.extname(entry.name).toLowerCase();
         if (CACHEABLE_EXT.has(ext)) {
-          out.push(rel);
+          out.push(`${normalizedBase}${rel}`);
         }
       }
     }
@@ -38,10 +39,27 @@ function fullOfflineSwPlugin() {
     apply: 'build' as const,
     closeBundle() {
       const distDir = path.resolve(__dirname, 'dist');
+
+      // Rewrite dist/manifest.json paths so PWA install works cleanly under both '/' and '/winterdeath/'
+      const manifestPath = path.join(distDir, 'manifest.json');
+      if (fs.existsSync(manifestPath)) {
+        const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+        manifest.id = `${normalizedBase}?source=pwa`;
+        manifest.start_url = normalizedBase;
+        manifest.scope = normalizedBase;
+        if (Array.isArray(manifest.icons)) {
+          manifest.icons = manifest.icons.map((ic: any) => ({
+            ...ic,
+            src: `${normalizedBase}${String(ic.src || '').replace(/^\/+/, '')}`
+          }));
+        }
+        fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 4), 'utf-8');
+      }
+
       const swPath = path.join(distDir, 'sw.js');
       if (!fs.existsSync(swPath)) return;
 
-      const urls = ['/'];
+      const urls = [normalizedBase];
       walkDist(distDir, distDir, urls);
       urls.sort();
 
@@ -55,11 +73,15 @@ function fullOfflineSwPlugin() {
         `const CACHE_NAME = '${cacheName}';`
       );
       sw = sw.replace(
+        /const BASE_PATH = '[^']*';/,
+        `const BASE_PATH = '${normalizedBase}';`
+      );
+      sw = sw.replace(
         /const PRECACHE_ASSETS = \[[\s\S]*?\]; \/\/ __VINTERDOD_PRECACHE_END__/,
         `const PRECACHE_ASSETS = ${JSON.stringify(urls, null, 4)}; // __VINTERDOD_PRECACHE_END__`
       );
       fs.writeFileSync(swPath, sw, 'utf-8');
-      console.log(`[vinterdod-full-offline-sw] Injected ${urls.length} offline assets into dist/sw.js (${cacheName})`);
+      console.log(`[vinterdod-full-offline-sw] Injected ${urls.length} offline assets into dist/sw.js (${cacheName}, base=${normalizedBase})`);
     }
   };
 }
@@ -67,13 +89,15 @@ function fullOfflineSwPlugin() {
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', '');
   const useHttps = mode === 'https' || env.HTTPS === 'true';
+  const base = process.env.VITE_BASE_PATH || env.VITE_BASE_PATH || '/';
 
-  const plugins: any[] = [react(), fullOfflineSwPlugin()];
+  const plugins: any[] = [react(), fullOfflineSwPlugin(base)];
   if (useHttps) {
     plugins.push(basicSsl());
   }
 
   return {
+    base,
     server: {
       port: 3000,
       host: '0.0.0.0',

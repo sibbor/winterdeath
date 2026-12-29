@@ -103,7 +103,7 @@ export const WEAPON_CATEGORY_NAMES: Record<WeaponCategory, string> = {
   [WeaponCategory.SPECIAL]: 'categories.special',
 };
 
-const PNG_PATH = '/assets/icons/weapons/';
+const PNG_PATH = `${import.meta.env.BASE_URL}assets/icons/weapons/`;
 
 // ============================================================================
 // 3. STRICT WEAPON DATABASE (Indexed by WeaponID SMI)
