@@ -36,8 +36,13 @@
         errDiv.appendChild(item);
       }
       window.addEventListener('error', function(e) {
+        var target = e.target;
+        if (target && target !== window && (target.src || target.href)) {
+          showErr('[LOAD ERROR] Failed to load: ' + (target.src || target.href));
+          return;
+        }
         showErr('[ERROR] ' + (e.message || e.reason) + ' (' + (e.filename || '').split('/').pop() + ':' + (e.lineno || '?') + ')');
-      });
+      }, true);
       window.addEventListener('unhandledrejection', function(e) {
         var reason = e.reason ? (e.reason.message || e.reason) : 'Unknown Promise Rejection';
         showErr('[UNHANDLED PROMISE] ' + reason);
