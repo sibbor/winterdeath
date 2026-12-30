@@ -1,4 +1,4 @@
-import React, { useRef, useCallback } from 'react';
+import React, { useRef, useCallback, useEffect } from 'react';
 import { useUIEventBridge } from '../../../../hooks/useUIEventBridge';
 import { UIEventType } from '../../../../systems/ui/UIEventRingBuffer';
 import { t } from '../../../../utils/i18n';
@@ -37,6 +37,15 @@ const LevelUpBanner: React.FC = () => {
     }, []);
 
     useUIEventBridge(handleLevelUp);
+
+    useEffect(() => {
+        return () => {
+            if (timeoutRef.current) {
+                clearTimeout(timeoutRef.current);
+                timeoutRef.current = null;
+            }
+        };
+    }, []);
 
     return (
         <div

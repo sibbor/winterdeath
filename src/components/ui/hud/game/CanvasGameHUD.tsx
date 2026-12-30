@@ -235,8 +235,46 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
             if (data.interactionLabel !== undefined) live.interactionLabel = data.interactionLabel;
         });
 
-        // Interactive hitboxes rebuilt each frame (Zero-GC: reuse objects in pool)
-        const hitRects: HitRect[] = [];
+        // Interactive hitboxes rebuilt each frame using a fixed Zero-GC pool (0 object allocs/frame!)
+        const MAX_HIT_RECTS = 32;
+        const hitRects: HitRect[] = new Array(MAX_HIT_RECTS);
+        for (let i = 0; i < MAX_HIT_RECTS; i++) {
+            hitRects[i] = { id: '', kind: 'slot', x: 0, y: 0, w: 0, h: 0, slot: undefined, tooltip: undefined };
+        }
+        let hitRectCount = 0;
+        const pushHitRect = (id: string, kind: 'slot' | 'perk' | 'interact', x: number, y: number, w: number, h: number, slot?: string, tooltip?: string) => {
+            if (hitRectCount >= MAX_HIT_RECTS) return;
+            const r = hitRects[hitRectCount++];
+            r.id = id; r.kind = kind; r.x = x; r.y = y; r.w = w; r.h = h; r.slot = slot; r.tooltip = tooltip;
+        };
+
+        // Pre-allocated 5-slot array (Zero-GC)
+        const slotEntries = [
+            { slot: '1', type: 0 as number },
+            { slot: '2', type: 0 as number },
+            { slot: '3', type: 0 as number },
+            { slot: '4', type: 0 as number },
+            { slot: '5', type: ToolID.RADIO as number }
+        ];
+
+        // Cached static uppercase strings & numeric string caches (0 t()/String() churn at 60Hz!)
+        const lblKills = t('ui.kills').toUpperCase();
+        const lblSp = t('ui.sp').toUpperCase();
+        const lblScrap = t('ui.scrap').toUpperCase();
+        const lblSpeedUnit = t('ui.speed_unit').toUpperCase();
+        const lblLocated = t('ui.located').toUpperCase();
+        const lblTap = t('ui.tap').toUpperCase();
+        const lblWaveCleared = (t('ui.wave_cleared') || 'WAVE CLEARED').toUpperCase();
+        const perkTipCache = new Map<number, string>();
+        const weaponTipCache = new Map<number, string>();
+
+        let cHpVal = -1, cMaxHpVal = -1, cHpText = '';
+        let cStVal = -1, cMaxStVal = -1, cStText = '';
+        let cKillsVal = -1, cKillsText = '0';
+        let cScrapVal = -1, cScrapText = '0';
+        let cSpVal = -1, cSpText = '0';
+        let cTipKey = '', cTipViewW = 0, cTipLines: string[] = [], cTipWidest = 0;
+
         let hoveredId: string | null = null;
         let hoveredKind: 'slot' | 'perk' | 'interact' | null = null;
         let hoveredTooltip: string | null = null;
@@ -247,7 +285,7 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
         let mobileTooltipTimer = 0;
 
         const findHit = (cx: number, cy: number): HitRect | null => {
-            for (let i = hitRects.length - 1; i >= 0; i--) {
+            for (let i = hitRectCount - 1; i >= 0; i--) {
                 const r = hitRects[i];
                 if (cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h) return r;
             }
@@ -326,16 +364,44 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
         window.addEventListener('pointerup', onPointerUp, { passive: true });
         window.addEventListener('pointercancel', onPointerUp, { passive: true });
 
-        // Resize handler (DPR capped at 1.5 for crisp text & blazing mobile fill-rate)
+        // Resize handler + cached linear gradients (0 createLinearGradient() calls per frame!)
         let viewW = window.innerWidth;
         let viewH = window.innerHeight;
         let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        let topG: CanvasGradient | null = null;
+        let botG: CanvasGradient | null = null;
+        let bossG: CanvasGradient | null = null;
+        let topGH = 120;
+        let botGH = 165;
+        let wasCleared = false;
+
+        const rebuildGradients = () => {
+            const mobile = propsRef.current.isMobileDevice;
+            topGH = mobile ? 80 : 120;
+            botGH = mobile ? 110 : 165;
+            topG = ctx.createLinearGradient(0, 0, 0, topGH);
+            topG.addColorStop(0, 'rgba(0,0,0,0.72)');
+            topG.addColorStop(1, 'rgba(0,0,0,0)');
+
+            botG = ctx.createLinearGradient(0, viewH - botGH, 0, viewH);
+            botG.addColorStop(0, 'rgba(0,0,0,0)');
+            botG.addColorStop(1, 'rgba(0,0,0,0.82)');
+
+            const bW = mobile ? 250 : 500;
+            const bX = (viewW - bW) * 0.5;
+            bossG = ctx.createLinearGradient(bX, 0, bX + bW, 0);
+            bossG.addColorStop(0, '#b91c1c');
+            bossG.addColorStop(1, '#ef4444');
+        };
+
         const resize = () => {
             viewW = window.innerWidth;
             viewH = window.innerHeight;
             dpr = Math.min(window.devicePixelRatio || 1, 1.5);
             canvas.width = Math.max(1, Math.floor(viewW * dpr));
             canvas.height = Math.max(1, Math.floor(viewH * dpr));
+            rebuildGradients();
+            wasCleared = false;
         };
         resize();
         window.addEventListener('resize', resize);
@@ -392,28 +458,37 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
             const showWave = live.waveActive || live.waveKilledTimer > 0;
             live.waveAlpha += ((showWave ? 1 : 0) - live.waveAlpha) * Math.min(1, dt * (showWave ? 6.0 : 2.8));
 
+            // Fast skip when HUD is completely hidden (cutscenes/menus/death -> 0% canvas fill-rate!)
+            const anythingVisible = live.hudAlpha > 0.01 || live.bossAlpha > 0.01 || (live.interactionActive && !state.dialogueCinematicActive && !poiCinematic);
+            if (!anythingVisible) {
+                hitRectCount = 0;
+                if (!wasCleared) {
+                    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                    ctx.clearRect(0, 0, viewW, viewH);
+                    wasCleared = true;
+                }
+                return;
+            }
+            wasCleared = false;
+
             // Clear frame
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
             ctx.clearRect(0, 0, viewW, viewH);
-            hitRects.length = 0;
+            hitRectCount = 0;
 
             if (live.hudAlpha > 0.01) {
                 ctx.save();
                 ctx.globalAlpha = live.hudAlpha;
 
-                // Subtle top & bottom readability vignettes (very cheap linear gradients)
-                const topG = ctx.createLinearGradient(0, 0, 0, mobile ? 80 : 120);
-                topG.addColorStop(0, 'rgba(0,0,0,0.72)');
-                topG.addColorStop(1, 'rgba(0,0,0,0)');
-                ctx.fillStyle = topG;
-                ctx.fillRect(0, 0, viewW, mobile ? 80 : 120);
-
-                const botH = mobile ? 110 : 165;
-                const botG = ctx.createLinearGradient(0, viewH - botH, 0, viewH);
-                botG.addColorStop(0, 'rgba(0,0,0,0)');
-                botG.addColorStop(1, 'rgba(0,0,0,0.82)');
-                ctx.fillStyle = botG;
-                ctx.fillRect(0, viewH - botH, viewW, botH);
+                // Subtle top & bottom readability vignettes (pre-cached gradients)
+                if (topG) {
+                    ctx.fillStyle = topG;
+                    ctx.fillRect(0, 0, viewW, topGH);
+                }
+                if (botG) {
+                    ctx.fillStyle = botG;
+                    ctx.fillRect(0, viewH - botGH, viewW, botGH);
+                }
 
                 // ============================================================
                 // 1. TOP-LEFT: VITALS (HP, Stamina, XP)
@@ -441,12 +516,17 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                 ctx.lineWidth = 1;
                 ctx.strokeRect(padX + 0.5, padY + 0.5, vitalsW - 1, hpH - 1);
 
-                // HP value only (no text label)
-                ctx.font = `700 ${mobile ? 10 : 12}px monospace`;
+                // HP value only (cached string — 0 allocs when unchanged!)
+                const curHpInt = Math.ceil(live.hp);
+                if (curHpInt !== cHpVal || live.maxHp !== cMaxHpVal) {
+                    cHpVal = curHpInt; cMaxHpVal = live.maxHp;
+                    cHpText = `${curHpInt} / ${live.maxHp}`;
+                }
+                ctx.font = mobile ? '700 10px monospace' : '700 12px monospace';
                 ctx.fillStyle = '#ffffff';
                 ctx.textBaseline = 'middle';
                 ctx.textAlign = 'right';
-                ctx.fillText(`${Math.ceil(live.hp)} / ${live.maxHp}`, padX + vitalsW - 6, padY + hpH * 0.5);
+                ctx.fillText(cHpText, padX + vitalsW - 6, padY + hpH * 0.5);
 
                 // Stamina bar
                 const stY = padY + hpH + 4;
@@ -458,11 +538,17 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                 ctx.strokeStyle = 'rgba(255,255,255,0.18)';
                 ctx.strokeRect(padX + 0.5, stY + 0.5, vitalsW - 1, stH - 1);
 
-                // Stamina value only (no text label)
-                ctx.font = `700 ${mobile ? 8 : 10}px monospace`;
+                // Stamina value only (cached string — 0 allocs when unchanged!)
+                const curStInt = Math.ceil(live.stamina);
+                const curMaxStInt = Math.round(live.maxStamina);
+                if (curStInt !== cStVal || curMaxStInt !== cMaxStVal) {
+                    cStVal = curStInt; cMaxStVal = curMaxStInt;
+                    cStText = `${curStInt} / ${curMaxStInt}`;
+                }
+                ctx.font = mobile ? '700 8px monospace' : '700 10px monospace';
                 ctx.fillStyle = 'rgba(255,255,255,0.92)';
                 ctx.textAlign = 'right';
-                ctx.fillText(`${Math.ceil(live.stamina)} / ${Math.round(live.maxStamina)}`, padX + vitalsW - 6, stY + stH * 0.5);
+                ctx.fillText(cStText, padX + vitalsW - 6, stY + stH * 0.5);
 
                 // XP bar
                 const xpY = stY + stH + 4;
@@ -485,9 +571,13 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                     const isHov = hoveredId === key;
                     const perksMap = DataResolver.getPerks();
                     const icon = perksMap[id]?.icon || '⚡';
-                    const nameKey = DataResolver.getPerkName(id);
-                    const descKey = DataResolver.getPerkDescription(id);
-                    const tip = nameKey ? `${t(nameKey)}: ${t(descKey)}` : String(id);
+                    let tip = perkTipCache.get(id);
+                    if (tip === undefined) {
+                        const nameKey = DataResolver.getPerkName(id);
+                        const descKey = DataResolver.getPerkDescription(id);
+                        tip = nameKey ? `${t(nameKey)}: ${t(descKey)}` : String(id);
+                        perkTipCache.set(id, tip);
+                    }
 
                     ctx.save();
                     ctx.fillStyle = 'rgba(0,0,0,0.82)';
@@ -515,7 +605,7 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                     ctx.fillText(icon, perkX + perkSize * 0.5, perkY + perkSize * 0.5 + 1);
                     ctx.restore();
 
-                    hitRects.push({ id: key, kind: 'perk', x: perkX, y: perkY, w: perkSize, h: perkSize, tooltip: tip });
+                    pushHitRect(key, 'perk', perkX, perkY, perkSize, perkSize, undefined, tip);
                     perkX += perkSize + perkGap;
                 };
 
@@ -535,14 +625,18 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                 // 3. TOP-RIGHT: KILLS & CURRENCY (Scrap = Gold, SP = Purple)
                 // ============================================================
                 const rightX = viewW - (mobile ? 16 : 40);
+                if (live.kills !== cKillsVal) { cKillsVal = live.kills; cKillsText = String(live.kills); }
+                if (live.scrap !== cScrapVal) { cScrapVal = live.scrap; cScrapText = String(live.scrap); }
+                if (live.sp !== cSpVal) { cSpVal = live.sp; cSpText = String(live.sp); }
+
                 ctx.textAlign = 'right';
                 ctx.textBaseline = 'top';
-                ctx.font = `900 ${mobile ? 22 : 34}px monospace`;
+                ctx.font = mobile ? '900 22px monospace' : '900 34px monospace';
                 ctx.fillStyle = '#ffffff';
-                ctx.fillText(String(live.kills), rightX, padY - 2);
-                ctx.font = `700 ${mobile ? 9 : 11}px monospace`;
+                ctx.fillText(cKillsText, rightX, padY - 2);
+                ctx.font = mobile ? '700 9px monospace' : '700 11px monospace';
                 ctx.fillStyle = 'rgba(255,255,255,0.45)';
-                ctx.fillText(t('ui.kills').toUpperCase(), rightX, padY + (mobile ? 22 : 34));
+                ctx.fillText(lblKills, rightX, padY + (mobile ? 22 : 34));
 
                 const boxSz = mobile ? 42 : 52;
                 const currY = padY + (mobile ? 42 : 58);
@@ -560,12 +654,12 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                 ctx.strokeRect(-boxSz * 0.5, -boxSz * 0.5, boxSz, boxSz);
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'middle';
-                ctx.font = `700 ${mobile ? 8 : 9}px monospace`;
+                ctx.font = mobile ? '700 8px monospace' : '700 9px monospace';
                 ctx.fillStyle = '#c084fc';
-                ctx.fillText(t('ui.sp').toUpperCase(), 0, -boxSz * 0.22);
-                ctx.font = `900 ${mobile ? 14 : 18}px monospace`;
+                ctx.fillText(lblSp, 0, -boxSz * 0.22);
+                ctx.font = mobile ? '900 14px monospace' : '900 18px monospace';
                 ctx.fillStyle = '#e9d5ff';
-                ctx.fillText(String(live.sp), 0, boxSz * 0.14);
+                ctx.fillText(cSpText, 0, boxSz * 0.14);
                 ctx.restore();
 
                 // Scrap box (Gold/Yellow — matches Camp!)
@@ -581,12 +675,12 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                 ctx.strokeRect(-boxSz * 0.5, -boxSz * 0.5, boxSz, boxSz);
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'middle';
-                ctx.font = `700 ${mobile ? 8 : 9}px monospace`;
+                ctx.font = mobile ? '700 8px monospace' : '700 9px monospace';
                 ctx.fillStyle = '#facc15';
-                ctx.fillText(t('ui.scrap').toUpperCase(), 0, -boxSz * 0.22);
-                ctx.font = `900 ${mobile ? 14 : 18}px monospace`;
+                ctx.fillText(lblScrap, 0, -boxSz * 0.22);
+                ctx.font = mobile ? '900 14px monospace' : '900 18px monospace';
                 ctx.fillStyle = '#fef08a';
-                ctx.fillText(String(live.scrap), 0, boxSz * 0.14);
+                ctx.fillText(cScrapText, 0, boxSz * 0.14);
                 ctx.restore();
 
                 // ============================================================
@@ -605,8 +699,8 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                     ctx.textBaseline = 'bottom';
                     ctx.font = `900 ${mobile ? 13 : 20}px monospace`;
                     ctx.fillStyle = isCleared ? '#4ade80' : '#f87171';
-                    const titleTxt = isCleared ? (t('ui.wave_cleared') || 'WAVE CLEARED') : (live.waveName ? t(live.waveName) : 'WAVE');
-                    ctx.fillText(titleTxt.toUpperCase(), viewW * 0.5, wY - 6);
+                    const titleTxt = isCleared ? lblWaveCleared : (live.waveName ? t(live.waveName).toUpperCase() : 'WAVE');
+                    ctx.fillText(titleTxt, viewW * 0.5, wY - 6);
 
                     ctx.fillStyle = 'rgba(0,0,0,0.68)';
                     ctx.fillRect(wX, wY, wW, wH);
@@ -670,7 +764,7 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                     ctx.fillText(String(Math.round(live.vehicleSpeed)), cx, cy - 4);
                     ctx.font = `700 10px monospace`;
                     ctx.fillStyle = 'rgba(255,255,255,0.45)';
-                    ctx.fillText(t('ui.speed_unit').toUpperCase(), cx, cy + 20);
+                    ctx.fillText(lblSpeedUnit, cx, cy + 20);
 
                     // Pedals (Gas / Skid / Brake)
                     const py = cy + 36;
@@ -688,16 +782,14 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                     drawLed(14, live.throttleState < 0, '#ef4444');
                     ctx.restore();
                 } else {
-                    const slots = [
-                        { slot: '1', type: lo.primary },
-                        { slot: '2', type: lo.secondary },
-                        { slot: '3', type: lo.throwable },
-                        { slot: '4', type: lo.special },
-                        { slot: '5', type: ToolID.RADIO }
-                    ];
+                    slotEntries[0].type = lo.primary;
+                    slotEntries[1].type = lo.secondary;
+                    slotEntries[2].type = lo.throwable;
+                    slotEntries[3].type = lo.special;
+                    slotEntries[4].type = ToolID.RADIO;
                     const slotSz = mobile ? 58 : 76;
                     const gap = mobile ? 6 : 12;
-                    const totalW = slots.length * slotSz + (slots.length - 1) * gap;
+                    const totalW = 5 * slotSz + 4 * gap;
                     const startX = (viewW - totalW) * 0.5;
                     const baseY = viewH - slotSz - (mobile ? 18 : 26);
 
@@ -730,10 +822,10 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                         ctx.restore();
                     }
 
-                    // Render 5 weapon slots
-                    for (let i = 0; i < slots.length; i++) {
-                        const { slot, type } = slots[i];
-                        const wData = DataResolver.getWeapons()[Number(type)];
+                    // Render 5 weapon slots (Zero-GC)
+                    for (let i = 0; i < 5; i++) {
+                        const { slot, type } = slotEntries[i];
+                        const wData = DataResolver.getWeapons()[type];
                         if (!wData) continue;
 
                         const sx = startX + i * (slotSz + gap);
@@ -743,9 +835,13 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                         const isHov = hoveredId === hitId;
                         const isPressed = pressedId === hitId;
                         const cColor = WeaponCategoryColors[wData.category] || COLORS.WHITE;
-                        const tipText = wData.displayName ? t(wData.displayName) : String(wData.id);
+                        let tipText = weaponTipCache.get(type);
+                        if (tipText === undefined) {
+                            tipText = wData.displayName ? t(wData.displayName) : String(wData.id);
+                            weaponTipCache.set(type, tipText);
+                        }
 
-                        hitRects.push({ id: hitId, kind: 'slot', x: sx, y: sy, w: slotSz, h: slotSz, slot, tooltip: tipText });
+                        pushHitRect(hitId, 'slot', sx, sy, slotSz, slotSz, slot, tipText);
 
                         const scale = isPressed ? 0.92 : (isActive ? 1.10 : (isHov ? 1.04 : 1.0));
                         ctx.save();
@@ -823,7 +919,7 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                             ctx.fillStyle = '#93c5fd';
                             ctx.textAlign = 'center';
                             ctx.textBaseline = 'bottom';
-                            ctx.fillText(t('ui.located').toUpperCase(), 0, slotSz * 0.5 - 6);
+                            ctx.fillText(lblLocated, 0, slotSz * 0.5 - 6);
                         }
 
                         ctx.restore();
@@ -839,33 +935,35 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                     const padXTip = 12;
                     const padYTip = 8;
                     const lineH = 16;
-                    const maxTextW = Math.min(340, viewW - 48);
 
-                    // Word-wrap into lines that fit comfortably inside maxTextW
-                    const words = hoveredTooltip.split(' ');
-                    const lines: string[] = [];
-                    let cur = '';
-                    for (let wi = 0; wi < words.length; wi++) {
-                        const test = cur ? `${cur} ${words[wi]}` : words[wi];
-                        if (ctx.measureText(test).width > maxTextW && cur) {
-                            lines.push(cur);
-                            cur = words[wi];
-                        } else {
-                            cur = test;
+                    // Cache wrapped lines per (hoveredTooltip, viewW) — 0 split()/array allocs while hovering!
+                    if (hoveredTooltip !== cTipKey || viewW !== cTipViewW) {
+                        cTipKey = hoveredTooltip;
+                        cTipViewW = viewW;
+                        const maxTextW = Math.min(340, viewW - 48);
+                        const words = hoveredTooltip.split(' ');
+                        cTipLines = [];
+                        let cur = '';
+                        for (let wi = 0; wi < words.length; wi++) {
+                            const test = cur ? `${cur} ${words[wi]}` : words[wi];
+                            if (ctx.measureText(test).width > maxTextW && cur) {
+                                cTipLines.push(cur);
+                                cur = words[wi];
+                            } else {
+                                cur = test;
+                            }
+                        }
+                        if (cur) cTipLines.push(cur);
+                        cTipWidest = 0;
+                        for (let li = 0; li < cTipLines.length; li++) {
+                            const w = ctx.measureText(cTipLines[li]).width;
+                            if (w > cTipWidest) cTipWidest = w;
                         }
                     }
-                    if (cur) lines.push(cur);
 
-                    let widest = 0;
-                    for (let li = 0; li < lines.length; li++) {
-                        const w = ctx.measureText(lines[li]).width;
-                        if (w > widest) widest = w;
-                    }
-
-                    const tw = Math.min(viewW - 24, widest + padXTip * 2);
-                    const th = lines.length * lineH + padYTip * 2;
+                    const tw = Math.min(viewW - 24, cTipWidest + padXTip * 2);
+                    const th = cTipLines.length * lineH + padYTip * 2;
                     const bx = Math.max(12, Math.min(viewW - tw - 12, hoveredX - tw * 0.5));
-                    // Place perk tooltips BELOW badges so they never overlap HP/Stamina bars!
                     const rawBy = hoveredKind === 'perk' ? (hoveredBottom + 10) : (hoveredY - th - 10);
                     const by = Math.max(12, Math.min(viewH - th - 12, rawBy));
 
@@ -879,8 +977,8 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                     ctx.fillStyle = '#fb923c';
                     ctx.textAlign = 'left';
                     ctx.textBaseline = 'middle';
-                    for (let li = 0; li < lines.length; li++) {
-                        ctx.fillText(lines[li], bx + padXTip, by + padYTip + li * lineH + lineH * 0.5);
+                    for (let li = 0; li < cTipLines.length; li++) {
+                        ctx.fillText(cTipLines[li], bx + padXTip, by + padYTip + li * lineH + lineH * 0.5);
                     }
                     ctx.restore();
                 }
@@ -909,10 +1007,7 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                 ctx.fillRect(bX, bY, bW, bH);
                 ctx.fillStyle = 'rgba(251,146,60,0.5)';
                 ctx.fillRect(bX, bY, bW * live.bossTrailP, bH);
-                const g = ctx.createLinearGradient(bX, bY, bX + bW, bY);
-                g.addColorStop(0, '#b91c1c');
-                g.addColorStop(1, '#ef4444');
-                ctx.fillStyle = g;
+                ctx.fillStyle = bossG || '#dc2626';
                 ctx.fillRect(bX, bY, bW * live.bossHpP, bH);
 
                 // 25% / 50% / 75% ticks
@@ -936,7 +1031,7 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                     ? live.interactionLabel
                     : cfg.key;
                 const labelTxt = (t(rawKey) || rawKey).toUpperCase();
-                const keyTxt = mobile ? t('ui.tap').toUpperCase() : 'E';
+                const keyTxt = mobile ? lblTap : 'E';
 
                 const scale = (mobile ? 1.25 : 1.0) * (pressedId === 'interact' ? 0.92 : (hoveredId === 'interact' ? 1.04 : 1.0));
                 const pulseA = cfg.pulse ? (0.7 + 0.3 * Math.sin(tSec * 8)) : 1.0;
@@ -952,7 +1047,7 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
 
                 const hitW = boxW * scale;
                 const hitH = boxH * scale;
-                hitRects.push({ id: 'interact', kind: 'interact', x: cx - hitW * 0.5, y: cy - hitH * 0.5, w: hitW, h: hitH });
+                pushHitRect('interact', 'interact', cx - hitW * 0.5, cy - hitH * 0.5, hitW, hitH);
 
                 ctx.translate(cx, cy);
                 ctx.scale(scale, scale);

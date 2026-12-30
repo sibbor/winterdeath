@@ -985,7 +985,14 @@ export class GameSessionSetup {
         session.attachSystem(new DamageNumberSystem(engine.scene));
 
         // --- ZERO-GC PARTICLE RENDERER ---
+        // Dispose any previous ParticleRenderer to prevent InstancedMesh GPU buffer leaks across sector reloads!
+        const prevPR = (engine as any)._particleRenderer as ParticleRenderer | undefined;
+        if (prevPR) {
+            prevPR.dispose();
+            (engine as any)._particleRenderer = undefined;
+        }
         const particleRenderer = new ParticleRenderer(engine.scene);
+        (engine as any)._particleRenderer = particleRenderer;
         engine.onPreRender = () => {
             particleRenderer.render();
         };

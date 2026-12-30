@@ -1663,15 +1663,24 @@ export const FXSystem = {
             }
 
             if (!mat) mat = MATERIALS.sparks;
-            const imesh = new THREE.InstancedMesh(geo, mat, MAX_INSTANCES_PER_MESH);
+            // Per-type capacity avoids allocating 10,000-slot GPU buffers (~760 KB each) for rare wave/flash effects
+            let capacity = 2048;
+            if (meshKey === FXParticleType.FIRE || meshKey === FXParticleType.FLAMETHROWER_FIRE || meshKey === FXParticleType.SMOKE || meshKey === FXParticleType.SPARK || meshKey === FXParticleType.BLOOD_SPLATTER) {
+                capacity = 4096;
+            } else if (meshKey === FXParticleType.SHOCKWAVE || meshKey === FXParticleType.FROST_NOVA || meshKey === FXParticleType.SCREECH_WAVE || meshKey === FXParticleType.FLASH || meshKey === FXParticleType.BLAST_RADIUS || meshKey === FXParticleType.ELECTRIC_BEAM) {
+                capacity = 256;
+            }
+            const imesh = new THREE.InstancedMesh(geo, mat, Math.min(capacity, MAX_INSTANCES_PER_MESH));
+            imesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
             imesh.frustumCulled = false;
             imesh.userData.isSharedAsset = true;
             imesh.userData.isEngineStatic = true;
-            if (meshKey === FXParticleType.DEBRIS || meshKey === FXParticleType.GLASS) {
-                imesh.castShadow = true; imesh.receiveShadow = !(imesh.material as any).isMeshBasicMaterial;
-            } else if (meshKey === FXParticleType.GORE) {
+            if (meshKey === FXParticleType.GORE) {
                 imesh.castShadow = false; imesh.receiveShadow = true;
-            } else { imesh.castShadow = false; imesh.receiveShadow = false; }
+            } else {
+                // Disable shadow casting on tiny particles (GLASS/DEBRIS) to save Directional + 6-pass PointLight shadow draws
+                imesh.castShadow = false; imesh.receiveShadow = false;
+            }
             const isPriorityFire = (meshKey === FXParticleType.FIRE || meshKey === FXParticleType.FLAMETHROWER_FIRE);
             imesh.renderOrder = isPriorityFire ? 85 : 60;
             if (!imesh.instanceColor) imesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_INSTANCES_PER_MESH * 3), 3);

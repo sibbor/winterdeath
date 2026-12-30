@@ -235,8 +235,13 @@ export class WaterSystem implements System {
         }
 
         if (seaweed.length > 0) {
-            const geo = new THREE.PlaneGeometry(0.3, 1.5, 2, 4);
-            geo.translate(0, 0.75, 0);
+            let geo = (WaterSystem as any)._seaweedGeo as THREE.PlaneGeometry | undefined;
+            if (!geo) {
+                geo = new THREE.PlaneGeometry(0.3, 1.5, 2, 4);
+                geo.translate(0, 0.75, 0);
+                geo.userData.isSharedAsset = true;
+                (WaterSystem as any)._seaweedGeo = geo;
+            }
 
             const chunkBuckets = new Map<number, THREE.Matrix4[]>();
             const seaweedLen = seaweed.length;
@@ -258,7 +263,8 @@ export class WaterSystem implements System {
                         bucket = [];
                         chunkBuckets.set(key, bucket);
                     }
-                    bucket.push(_floraMatPool[_floraMatPoolIdx++ % 512].copy(_sharedDummy.matrix));
+                    if (_floraMatPoolIdx >= _floraMatPool.length) _floraMatPool.push(new THREE.Matrix4());
+                    bucket.push(_floraMatPool[_floraMatPoolIdx++].copy(_sharedDummy.matrix));
                 }
             }
 
@@ -276,11 +282,22 @@ export class WaterSystem implements System {
         }
 
         if (lilies.length > 0) {
-            const padGeo = new THREE.CylinderGeometry(0.5, 0.5, 0.05, 8);
-            const stemLength = 1.5;
-            const stemGeo = new THREE.CylinderGeometry(0.03, 0.03, stemLength, 4);
-            stemGeo.translate(0, -stemLength / 2, 0);
-            const flowerGeo = new THREE.ConeGeometry(0.15, 0.2, 5);
+            let padGeo = (WaterSystem as any)._padGeo as THREE.CylinderGeometry | undefined;
+            let stemGeo = (WaterSystem as any)._stemGeo as THREE.CylinderGeometry | undefined;
+            let flowerGeo = (WaterSystem as any)._flowerGeo as THREE.ConeGeometry | undefined;
+            if (!padGeo || !stemGeo || !flowerGeo) {
+                padGeo = new THREE.CylinderGeometry(0.5, 0.5, 0.05, 8);
+                padGeo.userData.isSharedAsset = true;
+                const stemLength = 1.5;
+                stemGeo = new THREE.CylinderGeometry(0.03, 0.03, stemLength, 4);
+                stemGeo.translate(0, -stemLength / 2, 0);
+                stemGeo.userData.isSharedAsset = true;
+                flowerGeo = new THREE.ConeGeometry(0.15, 0.2, 5);
+                flowerGeo.userData.isSharedAsset = true;
+                (WaterSystem as any)._padGeo = padGeo;
+                (WaterSystem as any)._stemGeo = stemGeo;
+                (WaterSystem as any)._flowerGeo = flowerGeo;
+            }
 
             const chunkBuckets = new Map<number, { matrices: THREE.Matrix4[], flowerMatrices: THREE.Matrix4[] }>();
             const liliesLen = lilies.length;
@@ -298,7 +315,8 @@ export class WaterSystem implements System {
                 _sharedDummy.rotation.y = l.rotationY;
                 _sharedDummy.scale.set(l.scale.x, 1, l.scale.z * 0.8);
                 _sharedDummy.updateMatrix();
-                const mat = _floraMatPool[_floraMatPoolIdx++ % 512].copy(_sharedDummy.matrix);
+                if (_floraMatPoolIdx >= _floraMatPool.length) _floraMatPool.push(new THREE.Matrix4());
+                const mat = _floraMatPool[_floraMatPoolIdx++].copy(_sharedDummy.matrix);
                 bucket.matrices.push(mat);
 
                 if (Math.random() > 0.6) {
@@ -308,7 +326,8 @@ export class WaterSystem implements System {
                     _sharedDummyFlower.position.z += 0.1 * l.scale.z;
                     _sharedDummyFlower.rotation.set((Math.random() - 0.5) * 0.4, 0, (Math.random() - 0.5) * 0.4);
                     _sharedDummyFlower.updateMatrix();
-                    bucket.flowerMatrices.push(_floraMatPool[_floraMatPoolIdx++ % 512].copy(_sharedDummyFlower.matrix));
+                    if (_floraMatPoolIdx >= _floraMatPool.length) _floraMatPool.push(new THREE.Matrix4());
+                    bucket.flowerMatrices.push(_floraMatPool[_floraMatPoolIdx++].copy(_sharedDummyFlower.matrix));
                 }
             }
 

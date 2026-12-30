@@ -683,6 +683,8 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
                     refs.interactionTypeRef.current = currentInter;
                     (state as any).lastInteractionLabel = currentLabel;
 
+                    // Update live HudStore fields in-place; HudSystem.emitFastUpdate streams them at 60Hz Zero-GC
+                    // (avoids triggering full 100-field HudStore.update() + React selector re-evals at 60Hz!)
                     const hData = HudStore.getState();
                     hData.interactionActive = true;
                     hData.interactionType = currentInter;
@@ -690,15 +692,11 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
                     hData.interactionTargetId = state.triggers.interaction.targetId;
                     hData.interactionX = screenX;
                     hData.interactionY = screenY;
-
-                    HudStore.update(hData);
                 }
             } else {
                 if (refs.interactionTypeRef.current !== InteractionType.NONE) {
                     refs.interactionTypeRef.current = InteractionType.NONE;
-                    const hData = HudStore.getState();
-                    hData.interactionActive = false;
-                    HudStore.update(hData);
+                    HudStore.getState().interactionActive = false;
                 }
             }
         } else {
@@ -706,10 +704,7 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
                 refs.interactionTypeRef.current = InteractionType.NONE;
                 refs.lastInteractionPosRef.current = null;
                 (state as any).lastInteractionLabel = null;
-
-                const hData = HudStore.getState();
-                hData.interactionActive = false;
-                HudStore.update(hData);
+                HudStore.getState().interactionActive = false;
             }
         }
 
@@ -903,9 +898,12 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
             state.metrics.drawCalls = engine.renderer.info.render.calls;
             state.metrics.triangles = engine.renderer.info.render.triangles;
 
-            (hudData as any).debugMode = propsRef.current.gameState.settings.debugMode;
+            const isDebugOn = !!propsRef.current.gameState.settings.debugMode;
+            (hudData as any).debugMode = isDebugOn;
             (hudData as any).hudEffectsQuality = propsRef.current.gameState.settings.hudEffectsQuality !== false;
-            (hudData as any).systems = session.getSystems();
+            if (isDebugOn) {
+                (hudData as any).systems = session.getSystems();
+            }
             (hudData as any).interactionActive = HudStore.getState().interactionActive;
 
             HudStore.update(hudData);

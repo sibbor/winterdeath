@@ -12,6 +12,7 @@ import * as THREE from 'three';
  */
 class SharedPreviewRendererImpl {
     private renderer: THREE.WebGLRenderer | null = null;
+    private pmremRenderTarget: THREE.WebGLRenderTarget | null = null;
     private pmremEnvMap: THREE.Texture | null = null;
     private curW = 0;
     private curH = 0;
@@ -30,8 +31,26 @@ class SharedPreviewRendererImpl {
         renderer.outputColorSpace = THREE.SRGBColorSpace;
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
         renderer.toneMappingExposure = 1.28;
+        renderer.domElement.addEventListener('webglcontextlost', (e) => {
+            e.preventDefault();
+            this.dispose();
+        }, false);
         this.renderer = renderer;
         return renderer;
+    }
+
+    public dispose(): void {
+        if (this.pmremRenderTarget) {
+            this.pmremRenderTarget.dispose();
+            this.pmremRenderTarget = null;
+        }
+        this.pmremEnvMap = null;
+        if (this.renderer) {
+            this.renderer.dispose();
+            this.renderer = null;
+        }
+        this.curW = 0;
+        this.curH = 0;
     }
 
     /**
@@ -68,6 +87,7 @@ class SharedPreviewRendererImpl {
         const rt = pmrem.fromEquirectangular(raw);
         raw.dispose();
         pmrem.dispose();
+        this.pmremRenderTarget = rt;
         this.pmremEnvMap = rt.texture;
         return this.pmremEnvMap;
     }

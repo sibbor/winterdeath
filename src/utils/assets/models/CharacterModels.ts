@@ -32,6 +32,44 @@ const HALF_H = HUMAN_HEIGHT * 0.5; // 1.375
 
 // --- SHARED RESOURCES (Skapas bara en gång) ---
 let cachedLaserAssets: { geometry: THREE.BufferGeometry; material: THREE.Material } | null = null;
+let cachedFlashlightBeamAssets: { geometry: THREE.BufferGeometry; material: THREE.MeshBasicMaterial } | null = null;
+
+const getFlashlightBeamAssets = () => {
+    if (cachedFlashlightBeamAssets) return cachedFlashlightBeamAssets;
+    const coneLen = 22;
+    const coneRadius = Math.tan(FLASHLIGHT.angle * 0.62) * coneLen;
+    const coneGeo = new THREE.ConeGeometry(coneRadius, coneLen, 20, 1, true);
+    coneGeo.translate(0, -coneLen * 0.5, 0);
+    coneGeo.rotateX(-Math.PI * 0.5);
+    coneGeo.userData.isSharedAsset = true;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 4;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d')!;
+    const grad = ctx.createLinearGradient(0, 0, 0, 128);
+    grad.addColorStop(0.0, 'rgba(220, 238, 255, 0.24)');
+    grad.addColorStop(0.25, 'rgba(200, 226, 255, 0.13)');
+    grad.addColorStop(0.7, 'rgba(180, 210, 255, 0.04)');
+    grad.addColorStop(1.0, 'rgba(160, 195, 255, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 4, 128);
+
+    const beamTex = new THREE.CanvasTexture(canvas);
+    const coneMat = new THREE.MeshBasicMaterial({
+        map: beamTex,
+        color: 0xd8ecff,
+        transparent: true,
+        opacity: 0.75,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide
+    });
+    coneMat.userData = { isSharedAsset: true };
+
+    cachedFlashlightBeamAssets = { geometry: coneGeo, material: coneMat };
+    return cachedFlashlightBeamAssets;
+};
 
 const getLaserAssets = () => {
     if (cachedLaserAssets) return cachedLaserAssets;
@@ -317,11 +355,11 @@ function createLongDrapedHairGeometry(): THREE.BufferGeometry {
  * down to a crisp springy ringlet tip (y=-length, uv.y=0 flowing).
  */
 function createCorkscrewCurlGeometry(length = 0.56, helixRadius = 0.064, tubeRadius = 0.042, turns = 3.5): THREE.BufferGeometry {
-    const tubularSegs = 28;
-    const radialSegs = 6;
+    const tubularSegs = 14;
+    const radialSegs = 5;
     const pts: THREE.Vector3[] = [];
-    for (let i = 0; i <= 20; i++) {
-        const t = i / 20;
+    for (let i = 0; i <= 12; i++) {
+        const t = i / 12;
         const angle = t * turns * Math.PI * 2;
         // Wide & lush near the crown (t ~ 0.05..0.3), then gracefully tapering narrower toward the bottom tip!
         const rootBlend = Math.min(1.0, 0.45 + t * 5.0);
@@ -426,7 +464,9 @@ function hexToRgbStr(hex: number, mult = 1.0): string {
  */
 function getHeadSkinTexture(style: CharacterStyle): THREE.CanvasTexture | null {
     if (typeof document === 'undefined') return null;
-    const key = `head_skin_v3_${style.id}`;
+    const key = style.id === 'generic'
+        ? `head_skin_v3_g_${style.skin.toString(16)}_${style.hairStyle}_${style.hair.toString(16)}_${style.hasStubble ? 1 : 0}_${style.isChild ? 1 : 0}`
+        : `head_skin_v3_${style.id}`;
     const existing = textureCache.get(key);
     if (existing) return existing;
 
@@ -508,7 +548,9 @@ function getHeadSkinTexture(style: CharacterStyle): THREE.CanvasTexture | null {
  */
 function getJacketTexture(style: CharacterStyle): THREE.CanvasTexture | null {
     if (typeof document === 'undefined') return null;
-    const key = `jacket_v3_${style.id}`;
+    const key = style.id === 'generic'
+        ? `jacket_v3_g_${style.jacket.toString(16)}_${style.hasPufferBands ? 1 : 0}_${style.hasParkaSkirt ? 1 : 0}`
+        : `jacket_v3_${style.id}`;
     const existing = textureCache.get(key);
     if (existing) return existing;
 
@@ -774,13 +816,14 @@ function addPart(
     rz = 0,
     sx = 1,
     sy = 1,
-    sz = 1
+    sz = 1,
+    castShadow = true
 ): THREE.Mesh {
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.set(x, y, z);
     if (rx !== 0 || ry !== 0 || rz !== 0) mesh.rotation.set(rx, ry, rz);
     if (sx !== 1 || sy !== 1 || sz !== 1) mesh.scale.set(sx, sy, sz);
-    mesh.castShadow = true;
+    mesh.castShadow = castShadow;
     mesh.receiveShadow = true;
     parent.add(mesh);
     return mesh;
@@ -1041,9 +1084,9 @@ function buildArticulatedHuman(style: CharacterStyle, isPlayer: boolean): { body
             addPart(knee, CHAR_GEO.bootVamp, matBoots, 0, -0.565, 0.045, 0.12, 0, 0, 1.0, 0.85, 0.96);
             addPart(knee, CHAR_GEO.sneakerToe, matBootSole, 0, -0.605, 0.135, 0, 0, 0, 1.02, 0.95, 1.15);
             addPart(knee, CHAR_GEO.sneakerMidsole, matBootSole, 0, -0.628, 0.048);
-            // Crisp white sneaker laces
-            addPart(knee, CHAR_GEO.bootLace, matLace, 0, -0.525, 0.095, 0.4, 0, 0);
-            addPart(knee, CHAR_GEO.bootLace, matLace, 0, -0.550, 0.120, 0.4, 0, 0);
+            // Crisp white sneaker laces (no shadow-map cost)
+            addPart(knee, CHAR_GEO.bootLace, matLace, 0, -0.525, 0.095, 0.4, 0, 0, 1, 1, 1, false);
+            addPart(knee, CHAR_GEO.bootLace, matLace, 0, -0.550, 0.120, 0.4, 0, 0, 1, 1, 1, false);
         } else {
             // Sculpted lace-up winter hiking boots (Robert, Esmeralda, Nathalie, Jordan)
             addPart(knee, CHAR_GEO.bootShaft, matBoots, 0, -0.495, -0.005);
@@ -1051,10 +1094,10 @@ function buildArticulatedHuman(style: CharacterStyle, isPlayer: boolean): { body
             addPart(knee, CHAR_GEO.bootToe, matBoots, 0, -0.605, 0.145, 0, 0, 0, 1.02, 1.05, 1.18);
             addPart(knee, CHAR_GEO.bootSole, matBootSole, 0, -0.628, 0.055);
             addPart(knee, CHAR_GEO.bootHeel, matBootSole, 0, -0.625, -0.035);
-            // Three laced eyelets climbing the front of the boot
-            addPart(knee, CHAR_GEO.bootLace, matLace, 0, -0.465, 0.082, 0.25, 0, 0);
-            addPart(knee, CHAR_GEO.bootLace, matLace, 0, -0.502, 0.095, 0.30, 0, 0);
-            addPart(knee, CHAR_GEO.bootLace, matLace, 0, -0.538, 0.115, 0.35, 0, 0);
+            // Three laced eyelets climbing the front of the boot (no shadow-map cost)
+            addPart(knee, CHAR_GEO.bootLace, matLace, 0, -0.465, 0.082, 0.25, 0, 0, 1, 1, 1, false);
+            addPart(knee, CHAR_GEO.bootLace, matLace, 0, -0.502, 0.095, 0.30, 0, 0, 1, 1, 1, false);
+            addPart(knee, CHAR_GEO.bootLace, matLace, 0, -0.538, 0.115, 0.35, 0, 0, 1, 1, 1, false);
         }
 
         return { hip, knee };
@@ -1195,12 +1238,12 @@ function buildArticulatedHuman(style: CharacterStyle, isPlayer: boolean): { body
         const handGeo = style.isChild ? CHAR_GEO.mitten : CHAR_GEO.hand;
         const handMat = useIce ? matIce! : matGloves;
         addPart(hand, handGeo, handMat, 0, -0.06, 0);
-        // Sculpted angled thumb
-        addPart(hand, CHAR_GEO.thumb, handMat, -side * 0.062, -0.045, 0.022, 0.15, 0, side * 0.45);
+        // Sculpted angled thumb & rings (micro-details: skip shadow map)
+        addPart(hand, CHAR_GEO.thumb, handMat, -side * 0.062, -0.045, 0.022, 0.15, 0, side * 0.45, 1, 1, 1, false);
 
         if (matSilver && !useIce) {
-            addPart(hand, CHAR_GEO.ring, matSilver, 0, -0.045, 0.062);
-            addPart(hand, CHAR_GEO.ring, matSilver, side * 0.028, -0.055, 0.056);
+            addPart(hand, CHAR_GEO.ring, matSilver, 0, -0.045, 0.062, 0, 0, 0, 1, 1, 1, false);
+            addPart(hand, CHAR_GEO.ring, matSilver, side * 0.028, -0.055, 0.056, 0, 0, 0, 1, 1, 1, false);
         }
 
         return { shoulder, elbow, hand };
@@ -1247,14 +1290,14 @@ function buildArticulatedHuman(style: CharacterStyle, isPlayer: boolean): { body
         CHAR_GEO.headJordan;
     addPart(head, headGeo, matFace, 0, 0, 0);
 
-    // Sculpted 3D Ears (+ gold hoop earrings for Nathalie)
+    // Sculpted 3D Ears (+ gold hoop earrings for Nathalie) — micro-details skip shadow map
     const earX = style.isChild ? 0.312 : (style.headVariant === 'robert' ? 0.246 : 0.232);
-    addPart(head, CHAR_GEO.ear, matSkin, -earX, -0.008, -0.015, 0, 0, 0, 0.55, 1.32, 0.90);
-    addPart(head, CHAR_GEO.ear, matSkin, earX, -0.008, -0.015, 0, 0, 0, 0.55, 1.32, 0.90);
+    addPart(head, CHAR_GEO.ear, matSkin, -earX, -0.008, -0.015, 0, 0, 0, 0.55, 1.32, 0.90, false);
+    addPart(head, CHAR_GEO.ear, matSkin, earX, -0.008, -0.015, 0, 0, 0, 0.55, 1.32, 0.90, false);
     if (style.hasEarrings) {
         const matGold = makeMat(0xe5b848, 0.22, 0.88);
-        addPart(head, CHAR_GEO.earringHoop, matGold, -earX - 0.006, -0.058, -0.010, 0, Math.PI * 0.45, 0);
-        addPart(head, CHAR_GEO.earringHoop, matGold, earX + 0.006, -0.058, -0.010, 0, -Math.PI * 0.45, 0);
+        addPart(head, CHAR_GEO.earringHoop, matGold, -earX - 0.006, -0.058, -0.010, 0, Math.PI * 0.45, 0, 1, 1, 1, false);
+        addPart(head, CHAR_GEO.earringHoop, matGold, earX + 0.006, -0.058, -0.010, 0, -Math.PI * 0.45, 0, 1, 1, 1, false);
     }
 
     // --- 4B. REAL 3D EYES, EYEBROWS, NOSE, LIPS & MUSTACHE ---
@@ -1279,16 +1322,16 @@ function buildArticulatedHuman(style: CharacterStyle, isPlayer: boolean): { body
         eyeGroup.rotation.y = side * 0.24;
         head.add(eyeGroup);
 
-        // White sclera nestled cleanly onto the face curve
-        addPart(eyeGroup, CHAR_GEO.eyeSclera, matSclera, 0, 0, -0.004, 0, 0, 0, 1.18 * eyeScale, (isChild ? 1.02 : 0.80) * eyeScale, 0.42);
+        // White sclera nestled cleanly onto the face curve (facial micro-details skip shadow pass)
+        addPart(eyeGroup, CHAR_GEO.eyeSclera, matSclera, 0, 0, -0.004, 0, 0, 0, 1.18 * eyeScale, (isChild ? 1.02 : 0.80) * eyeScale, 0.42, false);
         // Colored iris
-        addPart(eyeGroup, CHAR_GEO.eyeIris, matIris, 0, -0.001, 0.008, 0, 0, 0, eyeScale, eyeScale, 0.36);
+        addPart(eyeGroup, CHAR_GEO.eyeIris, matIris, 0, -0.001, 0.008, 0, 0, 0, eyeScale, eyeScale, 0.36, false);
         // Dark pupil
-        addPart(eyeGroup, CHAR_GEO.eyePupil, matPupil, 0, -0.001, 0.015, 0, 0, 0, eyeScale, eyeScale, 0.32);
+        addPart(eyeGroup, CHAR_GEO.eyePupil, matPupil, 0, -0.001, 0.015, 0, 0, 0, eyeScale, eyeScale, 0.32, false);
         // Specular catchlight glint
-        addPart(eyeGroup, CHAR_GEO.eyeGlint, matGlint, -0.008 * eyeScale, 0.008 * eyeScale, 0.019, 0, 0, 0, eyeScale, eyeScale, 0.4);
+        addPart(eyeGroup, CHAR_GEO.eyeGlint, matGlint, -0.008 * eyeScale, 0.008 * eyeScale, 0.019, 0, 0, 0, eyeScale, eyeScale, 0.4, false);
         // Upper eyelid / lash arch
-        addPart(eyeGroup, CHAR_GEO.eyeLid, matLash, 0, (isChild ? 0.033 : 0.027) * eyeScale, 0.008, 0.12, 0, side * (isFemale ? -0.10 : -0.04), eyeScale * 1.08, isFemale ? 1.15 : 0.82, 0.9);
+        addPart(eyeGroup, CHAR_GEO.eyeLid, matLash, 0, (isChild ? 0.033 : 0.027) * eyeScale, 0.008, 0.12, 0, side * (isFemale ? -0.10 : -0.04), eyeScale * 1.08, isFemale ? 1.15 : 0.82, 0.9, false);
 
         // 3D Sculpted Eyebrow positioned cleanly above eye
         const browTilt =
@@ -1310,7 +1353,8 @@ function buildArticulatedHuman(style: CharacterStyle, isPlayer: boolean): { body
             browTilt,
             isChild ? 1.06 : (isFemale ? 0.96 : 1.08),
             isFemale ? 0.72 : (style.headVariant === 'robert' ? 1.15 : 0.98),
-            0.95
+            0.95,
+            false
         );
     }
 
@@ -1324,7 +1368,9 @@ function buildArticulatedHuman(style: CharacterStyle, isPlayer: boolean): { body
         isChild ? 0.328 : 0.268,
         0.08,
         0,
-        0
+        0,
+        1, 1, 1,
+        false
     );
 
     // 3D Sculpted Mouth / Lips
@@ -1332,18 +1378,18 @@ function buildArticulatedHuman(style: CharacterStyle, isPlayer: boolean): { body
     const mouthZ = isChild ? 0.304 : 0.244;
     const lipScaleX = isChild ? 0.82 : (style.headVariant === 'nathalie' ? 1.12 : (isFemale ? 0.98 : 0.94));
     const lipScaleY = isFemale ? 1.08 : 0.78;
-    addPart(head, CHAR_GEO.lipUpper, matLip, 0, mouthY + 0.006, mouthZ, 0.10, 0, 0, lipScaleX, lipScaleY, 0.9);
-    addPart(head, CHAR_GEO.lipLower, matLip, 0, mouthY - 0.008, mouthZ - 0.002, -0.10, 0, 0, lipScaleX * 0.92, lipScaleY, 0.9);
+    addPart(head, CHAR_GEO.lipUpper, matLip, 0, mouthY + 0.006, mouthZ, 0.10, 0, 0, lipScaleX, lipScaleY, 0.9, false);
+    addPart(head, CHAR_GEO.lipLower, matLip, 0, mouthY - 0.008, mouthZ - 0.002, -0.10, 0, 0, lipScaleX * 0.92, lipScaleY, 0.9, false);
 
     // Robert's signature 3D sculpted bushy golden-brown mustache (Robert.jpeg!)
     if (style.hasMustache) {
         const matStache = makeMat(style.mustacheColor ?? style.hair, 0.82, 0.02);
         const my = -0.098;
         const mz = 0.258;
-        addPart(head, CHAR_GEO.mustacheCenter, matStache, 0, my + 0.006, mz + 0.004, 0, 0, 0, 1.15, 0.88, 0.92);
+        addPart(head, CHAR_GEO.mustacheCenter, matStache, 0, my + 0.006, mz + 0.004, 0, 0, 0, 1.15, 0.88, 0.92, false);
         for (const side of [-1, 1]) {
-            addPart(head, CHAR_GEO.mustacheWing, matStache, side * 0.044, my - 0.003, mz - 0.002, 0.08, side * 0.22, side * -0.34, 1.25, 0.72, 0.75);
-            addPart(head, CHAR_GEO.mustacheWing, matStache, side * 0.080, my - 0.018, mz - 0.018, 0.12, side * 0.36, side * -0.58, 0.88, 0.56, 0.62);
+            addPart(head, CHAR_GEO.mustacheWing, matStache, side * 0.044, my - 0.003, mz - 0.002, 0.08, side * 0.22, side * -0.34, 1.25, 0.72, 0.75, false);
+            addPart(head, CHAR_GEO.mustacheWing, matStache, side * 0.080, my - 0.018, mz - 0.018, 0.12, side * 0.36, side * -0.58, 0.88, 0.56, 0.62, false);
         }
     }
 
@@ -1377,7 +1423,7 @@ function buildArticulatedHuman(style: CharacterStyle, isPlayer: boolean): { body
         ];
         for (let i = 0; i < curls.length; i++) {
             const [cx, cy, cz, cs, alt] = curls[i];
-            addPart(head, CHAR_GEO.hairCurl, alt ? matHairDark : matHair, cx, cy, cz, i * 0.7, i * 1.1, i * 0.5, cs, cs * 0.88, cs);
+            addPart(head, CHAR_GEO.hairCurl, alt ? matHairDark : matHair, cx, cy, cz, i * 0.7, i * 1.1, i * 0.5, cs, cs * 0.88, cs, false);
         }
     } else if (style.hairStyle === 'wavy_long') {
         // Esmeralda: LUSH FULL HEAD OF DARK-PURPLE CORKSCREW CURLS ("massor av korkskruvslockar")!
@@ -1417,27 +1463,26 @@ function buildArticulatedHuman(style: CharacterStyle, isPlayer: boolean): { body
         ];
         for (let i = 0; i < crownCurls.length; i++) {
             const [cx, cy, cz, rx, ry, rz, alt] = crownCurls[i];
-            addPart(head, CHAR_GEO.hairCorkscrewTop, alt ? matPurpleRich : matPurpleBase, cx, cy, cz, rx, ry, rz);
+            addPart(head, CHAR_GEO.hairCorkscrewTop, alt ? matPurpleRich : matPurpleBase, cx, cy, cz, rx, ry, rz, 1, 1, 1, false);
         }
 
-        // 3. Outer & lower cascading 3D corkscrew ringlets (18 lush corkscrews starting HIGH & WIDE on crown/temples,
-        // tapering smoothly narrower down past her shoulders — zero skull clipping!)
+        // 3. Outer & lower cascading 3D corkscrew ringlets (head skull/cap already casts shadow, skip per-curl shadow pass!)
         for (const side of [-1, 1]) {
             // Front-side temple corkscrews framing her face cleanly from high up
-            addPart(head, CHAR_GEO.hairCorkscrewM, matHair, side * 0.245, 0.22, 0.105, 0.04, side * 0.4, side * -0.14);
-            addPart(head, CHAR_GEO.hairCorkscrewL, matHair, side * 0.285, 0.21, 0.035, 0.05, side * 1.5, side * -0.16);
-            addPart(head, CHAR_GEO.hairCorkscrewM, matHair, side * 0.265, 0.11, 0.085, 0.04, side * 2.7, side * -0.12);
+            addPart(head, CHAR_GEO.hairCorkscrewM, matHair, side * 0.245, 0.22, 0.105, 0.04, side * 0.4, side * -0.14, 1, 1, 1, false);
+            addPart(head, CHAR_GEO.hairCorkscrewL, matHair, side * 0.285, 0.21, 0.035, 0.05, side * 1.5, side * -0.16, 1, 1, 1, false);
+            addPart(head, CHAR_GEO.hairCorkscrewM, matHair, side * 0.265, 0.11, 0.085, 0.04, side * 2.7, side * -0.12, 1, 1, 1, false);
             // Mid-side & behind-ear corkscrews
-            addPart(head, CHAR_GEO.hairCorkscrewL, matHair, side * 0.295, 0.19, -0.055, 0.08, side * 0.9, side * -0.14);
-            addPart(head, CHAR_GEO.hairCorkscrewL, matHair, side * 0.265, 0.18, -0.155, 0.10, side * 2.2, side * -0.10);
-            addPart(head, CHAR_GEO.hairCorkscrewM, matHair, side * 0.245, 0.08, -0.105, 0.08, side * 3.8, side * -0.10);
+            addPart(head, CHAR_GEO.hairCorkscrewL, matHair, side * 0.295, 0.19, -0.055, 0.08, side * 0.9, side * -0.14, 1, 1, 1, false);
+            addPart(head, CHAR_GEO.hairCorkscrewL, matHair, side * 0.265, 0.18, -0.155, 0.10, side * 2.2, side * -0.10, 1, 1, 1, false);
+            addPart(head, CHAR_GEO.hairCorkscrewM, matHair, side * 0.245, 0.08, -0.105, 0.08, side * 3.8, side * -0.10, 1, 1, 1, false);
             // Back-side corkscrews
-            addPart(head, CHAR_GEO.hairCorkscrewL, matHair, side * 0.185, 0.20, -0.245, 0.14, side * 1.1, side * -0.06);
-            addPart(head, CHAR_GEO.hairCorkscrewL, matHair, side * 0.105, 0.21, -0.285, 0.15, side * 2.9, side * -0.04);
+            addPart(head, CHAR_GEO.hairCorkscrewL, matHair, side * 0.185, 0.20, -0.245, 0.14, side * 1.1, side * -0.06, 1, 1, 1, false);
+            addPart(head, CHAR_GEO.hairCorkscrewL, matHair, side * 0.105, 0.21, -0.285, 0.15, side * 2.9, side * -0.04, 1, 1, 1, false);
         }
         // Center-back cascading corkscrews
-        addPart(head, CHAR_GEO.hairCorkscrewL, matHair, 0.0, 0.22, -0.305, 0.16, 0.5, 0);
-        addPart(head, CHAR_GEO.hairCorkscrewM, matHair, 0.0, 0.11, -0.285, 0.14, 3.3, 0);
+        addPart(head, CHAR_GEO.hairCorkscrewL, matHair, 0.0, 0.22, -0.305, 0.16, 0.5, 0, 1, 1, 1, false);
+        addPart(head, CHAR_GEO.hairCorkscrewM, matHair, 0.0, 0.11, -0.285, 0.14, 3.3, 0, 1, 1, 1, false);
     } else if (style.hairStyle === 'pixie') {
         // Nathalie: stylish short cropped side-parted dark-brown/black pixie cut (Nathalie.jpeg — ZERO horns!)
         const matPixieHighlight = makeMat(0x362d27, 0.72, 0.03);
@@ -1537,35 +1582,8 @@ export const CharacterModels = {
         // Dead Nation volumetric flashlight beam cone (soft additive haze cutting through winter night)
         if (typeof document !== 'undefined') {
             const coneLen = 15.0;
-            const coneRadius = Math.tan(FLASHLIGHT.angle * 0.62) * coneLen;
-            const coneGeo = new THREE.ConeGeometry(coneRadius, coneLen, 20, 1, true);
-            // Tip at origin (0,0,0), expanding forward along +Z
-            coneGeo.translate(0, -coneLen * 0.5, 0);
-            coneGeo.rotateX(-Math.PI * 0.5);
-
-            const canvas = document.createElement('canvas');
-            canvas.width = 4;
-            canvas.height = 128;
-            const ctx = canvas.getContext('2d')!;
-            const grad = ctx.createLinearGradient(0, 0, 0, 128);
-            grad.addColorStop(0.0, 'rgba(220, 238, 255, 0.24)');
-            grad.addColorStop(0.25, 'rgba(200, 226, 255, 0.13)');
-            grad.addColorStop(0.7, 'rgba(180, 210, 255, 0.04)');
-            grad.addColorStop(1.0, 'rgba(160, 195, 255, 0.0)');
-            ctx.fillStyle = grad;
-            ctx.fillRect(0, 0, 4, 128);
-
-            const beamTex = new THREE.CanvasTexture(canvas);
-            const coneMat = new THREE.MeshBasicMaterial({
-                map: beamTex,
-                color: 0xd8ecff,
-                transparent: true,
-                opacity: 0.75,
-                blending: THREE.AdditiveBlending,
-                depthWrite: false,
-                side: THREE.DoubleSide
-            });
-            const beamCone = new THREE.Mesh(coneGeo, coneMat);
+            const beamAssets = getFlashlightBeamAssets();
+            const beamCone = new THREE.Mesh(beamAssets.geometry, beamAssets.material);
             beamCone.name = 'FLASHLIGHT_BEAM';
             beamCone.position.set(0, -0.35, 0.25);
             beamCone.rotation.x = 0.08;

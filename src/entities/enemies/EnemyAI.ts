@@ -1153,8 +1153,18 @@ export const EnemyAI = {
             }
         }
 
-        // --- 10. PROCEDURAL ANIMATION ---
-        EnemyAnimator.updateAttackAnim(enemy, renderTime, delta);
+        // --- 10. PROCEDURAL ANIMATION (Tiered LoD: skip invisible/Tier4, throttle Tier3 to 20Hz) ---
+        const isBossOrAttacking =
+            (enemy.statusFlags & EnemyFlags.BOSS) !== 0 ||
+            enemy.state === AIState.ATTACKING ||
+            enemy.state === AIState.ATTACK_CHARGE;
+        if (isBossOrAttacking || (enemy.mesh.visible && !isTier4)) {
+            if (isBossOrAttacking || isTier1 || isTier2) {
+                EnemyAnimator.updateAttackAnim(enemy, renderTime, delta);
+            } else if (((frameOffset + enemy.id.charCodeAt(enemy.id.length - 1)) % 3) === 0) {
+                EnemyAnimator.updateAttackAnim(enemy, renderTime, Math.min(0.1, delta * 3));
+            }
+        }
     }
 };
 

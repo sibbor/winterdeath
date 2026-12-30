@@ -147,10 +147,9 @@ export class WeatherSystem implements System {
     }
 
     public clear(): void {
+        // Keep persistent GPU particle geometry alive across sector reloads — just hide it!
         if (this.weatherMesh) {
-            this.scene.remove(this.weatherMesh);
-            this.weatherMesh.geometry.dispose();
-            this.weatherMesh = null;
+            this.weatherMesh.visible = false;
         }
         this._activeUniforms = null;
         this.type = WeatherType.NONE;

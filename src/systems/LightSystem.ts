@@ -206,13 +206,13 @@ export class LightSystem implements System {
                 const shadowProxy = this.proxyPool[proxyIdx];
                 this.mapToProxy(shadowProxy, bestShadow, renderTime);
 
-                // Lazy cubemap shadow update: only re-render the 6 shadow faces when light changed/moved or every 4th frame
+                // Lazy cubemap shadow update: only re-render the 6 shadow faces when light changed/moved or every 8th frame (~7.5Hz)
                 const dx = shadowProxy.position.x - this._lastShadowX;
                 const dy = shadowProxy.position.y - this._lastShadowY;
                 const dz = shadowProxy.position.z - this._lastShadowZ;
                 const moved = (dx * dx + dy * dy + dz * dz) > 0.0025;
                 this._shadowTickCounter++;
-                if (bestShadow !== prevShadowLight || moved || (this._shadowTickCounter & 3) === 0) {
+                if (bestShadow !== prevShadowLight || moved || (this._shadowTickCounter & 7) === 0) {
                     shadowProxy.shadow.needsUpdate = shadowProxy.intensity > 0.01;
                     this._lastShadowX = shadowProxy.position.x;
                     this._lastShadowY = shadowProxy.position.y;

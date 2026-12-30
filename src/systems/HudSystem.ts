@@ -630,43 +630,45 @@ export const HudSystem = {
 
         _current.discoveryActive = false;
 
-        // Debug mapping
-        if (input.aimVector) {
-            _current.debugInfo.aim.x = truncate2(input.aimVector.x);
-            _current.debugInfo.aim.y = truncate2(input.aimVector.y);
-        } else {
-            _current.debugInfo.aim.x = 0; _current.debugInfo.aim.y = 0;
+        // Debug mapping — gated strictly behind debugMode so normal gameplay pays 0 CPU/GC for telemetry formatting!
+        if (props?.gameState?.settings?.debugMode) {
+            if (input.aimVector) {
+                _current.debugInfo.aim.x = truncate2(input.aimVector.x);
+                _current.debugInfo.aim.y = truncate2(input.aimVector.y);
+            } else {
+                _current.debugInfo.aim.x = 0; _current.debugInfo.aim.y = 0;
+            }
+
+            const perfMon = (engine || WinterEngine.getInstance()).systems.performanceMonitor!;
+            const gcInfo = perfMon.getFormattedGcInfo();
+            const dbgActs = input.actions;
+
+            _current.debugInfo.input.w = dbgActs[InputAction.UP] ? 1 : 0;
+            _current.debugInfo.input.a = dbgActs[InputAction.LEFT] ? 1 : 0;
+            _current.debugInfo.input.s = dbgActs[InputAction.DOWN] ? 1 : 0;
+            _current.debugInfo.input.d = dbgActs[InputAction.RIGHT] ? 1 : 0;
+            _current.debugInfo.input.fire = dbgActs[InputAction.FIRE] ? 1 : 0;
+            _current.debugInfo.input.reload = dbgActs[InputAction.RELOAD] ? 1 : 0;
+            _current.debugInfo.cam.x = truncate1(camera.position.x);
+            _current.debugInfo.cam.y = truncate1(camera.position.y);
+            _current.debugInfo.cam.z = truncate1(camera.position.z);
+            _current.debugInfo.camera.x = _current.debugInfo.cam.x;
+            _current.debugInfo.camera.y = _current.debugInfo.cam.y;
+            _current.debugInfo.camera.z = _current.debugInfo.cam.z;
+            _current.debugInfo.camera.rotX = camera.rotation.x;
+            _current.debugInfo.camera.rotY = camera.rotation.y;
+            _current.debugInfo.camera.rotZ = camera.rotation.z;
+            _current.debugInfo.camera.fov = (camera as THREE.PerspectiveCamera).fov;
+            _current.debugInfo.coords.x = truncate1(playerPos.x);
+            _current.debugInfo.coords.z = truncate1(playerPos.z);
+            _current.debugInfo.performance.cpu = perfMon.getTimings();
+            _current.debugInfo.performance.memory.heapLimit = gcInfo.heapLimitMB;
+            _current.debugInfo.performance.memory.heapTotal = gcInfo.heapLimitMB;
+            _current.debugInfo.performance.memory.heapUsed = gcInfo.heapUsedMB;
+            _current.debugInfo.modes = state.triggers.interaction.active ? state.triggers.interaction.type : InteractionType.NONE;
+            _current.debugInfo.enemies = enemies.length;
+            _current.debugInfo.objects = state.world.obstacles?.length || 0;
         }
-
-        const perfMon = (engine || WinterEngine.getInstance()).systems.performanceMonitor!;
-        const gcInfo = perfMon.getFormattedGcInfo();
-        const dbgActs = input.actions;
-
-        _current.debugInfo.input.w = dbgActs[InputAction.UP] ? 1 : 0;
-        _current.debugInfo.input.a = dbgActs[InputAction.LEFT] ? 1 : 0;
-        _current.debugInfo.input.s = dbgActs[InputAction.DOWN] ? 1 : 0;
-        _current.debugInfo.input.d = dbgActs[InputAction.RIGHT] ? 1 : 0;
-        _current.debugInfo.input.fire = dbgActs[InputAction.FIRE] ? 1 : 0;
-        _current.debugInfo.input.reload = dbgActs[InputAction.RELOAD] ? 1 : 0;
-        _current.debugInfo.cam.x = truncate1(camera.position.x);
-        _current.debugInfo.cam.y = truncate1(camera.position.y);
-        _current.debugInfo.cam.z = truncate1(camera.position.z);
-        _current.debugInfo.camera.x = _current.debugInfo.cam.x;
-        _current.debugInfo.camera.y = _current.debugInfo.cam.y;
-        _current.debugInfo.camera.z = _current.debugInfo.cam.z;
-        _current.debugInfo.camera.rotX = camera.rotation.x;
-        _current.debugInfo.camera.rotY = camera.rotation.y;
-        _current.debugInfo.camera.rotZ = camera.rotation.z;
-        _current.debugInfo.camera.fov = (camera as THREE.PerspectiveCamera).fov;
-        _current.debugInfo.coords.x = truncate1(playerPos.x);
-        _current.debugInfo.coords.z = truncate1(playerPos.z);
-        _current.debugInfo.performance.cpu = perfMon.getTimings();
-        _current.debugInfo.performance.memory.heapLimit = gcInfo.heapLimitMB;
-        _current.debugInfo.performance.memory.heapTotal = gcInfo.heapLimitMB;
-        _current.debugInfo.performance.memory.heapUsed = gcInfo.heapUsedMB;
-        _current.debugInfo.modes = state.triggers.interaction.active ? state.triggers.interaction.type : InteractionType.NONE;
-        _current.debugInfo.enemies = enemies.length;
-        _current.debugInfo.objects = state.world.obstacles?.length || 0;
 
         return _current;
     },

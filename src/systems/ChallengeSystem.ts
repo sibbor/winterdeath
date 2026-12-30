@@ -18,26 +18,28 @@ export class ChallengeSystem implements System {
 
     init(session: GameSessionLogic) {
         this.lastEvalTime = 0;
+        this.hasSyncedInitial = false;
     }
 
     clear() {
         this.lastEvalTime = 0;
+        this.hasSyncedInitial = false;
     }
 
     private lastEvalTime = 0;
+    private hasSyncedInitial = false;
 
     update(session: GameSessionLogic, delta: number, simTime: number, renderTime: number) {
         if (!session || !session.state || !session.state.world || session.state.world.isPlayground) return;
         const stats = session.state.careerStats;
         if (!stats) return;
 
-        // Run evaluation logic
-        // Optimized: Only run evaluation every 500ms (2Hz)
-        // to save CPU cycles, as challenges are long-term goals.
-        const isFirstEval = simTime < 100; // Initial burst to sync tiers silently
+        // Run evaluation logic at 2Hz (every 500ms), plus 1 initial silent sync on first tick
+        const isFirstEval = !this.hasSyncedInitial;
 
         if (!isFirstEval && simTime - this.lastEvalTime < 500) return;
         this.lastEvalTime = simTime;
+        this.hasSyncedInitial = true;
 
         this.evaluateAll(session, isFirstEval);
     }

@@ -18,7 +18,7 @@ export const WaterGeometryPool = {
         const key = `${shape}_${width}_${depth}`;
         let geo = _geometryCache.get(key);
         if (!geo) {
-            const res = Math.min(128, Math.max(32, Math.floor(Math.max(width, depth) * 0.8)));
+            const res = Math.min(64, Math.max(24, Math.floor(Math.max(width, depth) * 0.55)));
             const w = shape === WaterShape.CIRCLE ? Math.max(width, depth) : width;
             const d = shape === WaterShape.CIRCLE ? Math.max(width, depth) : depth;
             geo = new THREE.PlaneGeometry(w, d, res, res);
@@ -313,19 +313,9 @@ const fragmentShader = `
     varying vec3 vLocalPos;
     varying float vWaveHeight;
 
-    // Organic wind-driven value noise (NO artificial line/circle caustic grids)
-    float hash21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
-    float vnoise(vec2 p) {
-        vec2 i = floor(p); vec2 f = fract(p);
-        f = f * f * (3.0 - 2.0 * f);
-        float a = hash21(i), b = hash21(i + vec2(1.0, 0.0));
-        float c = hash21(i + vec2(0.0, 1.0)), d = hash21(i + vec2(1.0, 1.0));
-        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-    }
-
-    // 2-octave wind-aligned fBm for smooth, natural Nordic lake ripples
-    float waterFbm(vec2 p) {
-        return vnoise(p) * 0.65 + vnoise(p * 2.13 + vec2(11.7, 5.3)) * 0.35;
+    // Pre-baked hardware-filtered noise lookup (replaces 10 procedural vnoise / 40 hash21 calls per pixel!)
+    vec2 sampleRipple(vec2 p) {
+        return texture2D(uNoiseTexture, p * 0.14).rg;
     }
 
     void main() {
@@ -381,13 +371,11 @@ const fragmentShader = `
         float bw = abs(2.0 * ph1 - 1.0);
 
         float speedFlow = 0.75 + uWaveStrength * 0.65;
-        float r1 = waterFbm(anisoUV - vec2(ph1 * speedFlow * 2.2, 0.0));
-        float r2 = waterFbm(anisoUV - vec2(ph2 * speedFlow * 2.2, 0.0) + vec2(17.3, 9.1));
-        float fl = mix(r1, r2, bw);
-
-        float r1b = waterFbm(anisoUV * 1.45 + vec2(7.1, 3.7) - vec2(ph1 * speedFlow * 2.8, 0.0));
-        float r2b = waterFbm(anisoUV * 1.45 + vec2(7.1, 3.7) - vec2(ph2 * speedFlow * 2.8, 0.0) + vec2(13.9, 21.4));
-        float flb = mix(r1b, r2b, bw);
+        vec2 s1 = sampleRipple(anisoUV - vec2(ph1 * speedFlow * 2.2, 0.0));
+        vec2 s2 = sampleRipple(anisoUV - vec2(ph2 * speedFlow * 2.2, 0.0) + vec2(17.3, 9.1));
+        vec2 flPair = mix(s1, s2, bw);
+        float fl = flPair.x;
+        float flb = flPair.y;
 
         // Wind-perturbed surface normal
         vec3 normal = normalize(geoN + vec3((fl - 0.5) * 0.24, 0.0, (flb - 0.5) * 0.24));
@@ -441,9 +429,8 @@ const fragmentShader = `
                 objProximity += prox * op.w;
             }
         }
-        float edgeN1 = vnoise(vWorldPos.xz * 2.4 - vec2(uTime * 0.14, -uTime * 0.11) + vec2(fl * 0.6, flb * 0.6));
-        float edgeN2 = vnoise(vWorldPos.xz * 5.2 + vec2(uTime * 0.08, uTime * 0.10));
-        float foamNoise = edgeN1 * 0.68 + edgeN2 * 0.32;
+        vec2 foamTap = texture2D(uNoiseTexture, vWorldPos.xz * 0.34 - vec2(uTime * 0.025, -uTime * 0.018) + vec2(fl * 0.08, flb * 0.08)).rg;
+        float foamNoise = foamTap.x * 0.68 + foamTap.y * 0.32;
 
         // --- Conical V-shaped Kelvin wake foam behind boats and swimming players/family ---
         float wakeFoamSum = 0.0;

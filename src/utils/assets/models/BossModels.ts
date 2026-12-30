@@ -63,13 +63,14 @@ function addPart(
     material: THREE.Material,
     x: number, y: number, z: number,
     rx = 0, ry = 0, rz = 0,
-    sx = 1, sy = 1, sz = 1
+    sx = 1, sy = 1, sz = 1,
+    castShadow = true
 ): THREE.Mesh {
     const m = new THREE.Mesh(geo, material);
     m.position.set(x, y, z);
     if (rx || ry || rz) m.rotation.set(rx, ry, rz);
     if (sx !== 1 || sy !== 1 || sz !== 1) m.scale.set(sx, sy, sz);
-    m.castShadow = true;
+    m.castShadow = castShadow;
     m.receiveShadow = true;
     parent.add(m);
     return m;
@@ -93,10 +94,10 @@ function addClawedHand(
     parent.add(hand);
 
     addPart(hand, B_GEO.dod, palmMat, 0, 0, 0, 0, 0, 0, 0.22, 0.14, 0.22);
-    // Three crooked bony claws
-    addPart(hand, B_GEO.cone, clawMat, -0.08, -0.14, 0.06, Math.PI * 0.85, 0, 0.25, 0.055, 0.24, 0.055);
-    addPart(hand, B_GEO.cone, clawMat, 0.0, -0.16, 0.08, Math.PI * 0.88, 0, 0, 0.06, 0.28, 0.06);
-    addPart(hand, B_GEO.cone, clawMat, 0.08, -0.14, 0.06, Math.PI * 0.85, 0, -0.25, 0.055, 0.24, 0.055);
+    // Three crooked bony claws (micro-details: skip shadow map)
+    addPart(hand, B_GEO.cone, clawMat, -0.08, -0.14, 0.06, Math.PI * 0.85, 0, 0.25, 0.055, 0.24, 0.055, false);
+    addPart(hand, B_GEO.cone, clawMat, 0.0, -0.16, 0.08, Math.PI * 0.88, 0, 0, 0.06, 0.28, 0.06, false);
+    addPart(hand, B_GEO.cone, clawMat, 0.08, -0.14, 0.06, Math.PI * 0.85, 0, -0.25, 0.055, 0.24, 0.055, false);
 }
 
 /**
@@ -453,9 +454,9 @@ function buildBossBody(bossId: number, bossColorHex: number): { body: THREE.Grou
                 pivot.visible = li < mountedCount;
                 parentObj.add(pivot);
 
-                // Alternating 90°-rotated oval iron chain links (always 1:1 scale — NEVER stretched!)
+                // Alternating 90°-rotated oval iron chain links (skip per-link shadow pass for 40 links!)
                 const rotY = (li & 1) === 0 ? 0 : Math.PI * 0.5;
-                const linkMesh = addPart(pivot, B_GEO.torus, linkMat, 0, -linkStep * 0.5, 0, 0, rotY, 0, 0.13, 0.19, 0.13);
+                const linkMesh = addPart(pivot, B_GEO.torus, linkMat, 0, -linkStep * 0.5, 0, 0, rotY, 0, 0.13, 0.19, 0.13, false);
                 linkMesh.userData.isChainLink = true;
 
                 links.push(pivot);
@@ -650,7 +651,6 @@ export const BossModels = {
                     else if (li === 8) { dragBendX = 0.62; dragBendZ = s * 0.12; }
                     else if (li >= 9) { dragBendX = 0.22; dragBendZ = s * 0.08 + lagZ * 1.6; }
                     ch.links[li].rotation.set(dragBendX + lagX + ch.swingX * 0.10, 0, dragBendZ + lagZ + ch.swingZ * 0.08);
-                    ch.links[li].scale.setScalar(1.0);
                 }
             } else {
                 // DETACHED / 360° WHIRLWIND SWEEP:
@@ -667,7 +667,6 @@ export const BossModels = {
                     const slitherX = Math.sin(wavePhase) * (0.08 + frac * 0.14) * ch.detachedFactor;
                     const slitherZ = Math.cos(wavePhase * 0.9) * (0.06 + frac * 0.10) * ch.detachedFactor;
                     ch.links[li].rotation.set(slitherX, whipLagY, slitherZ);
-                    ch.links[li].scale.setScalar(1.0);
                 }
             }
         }

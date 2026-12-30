@@ -214,9 +214,6 @@ export class WinterEngine {
         // Register the AssetPreloader as a passive system
         this.registerSystem(SystemID.ASSET_PRELOADER, AssetPreloader);
 
-        // Pre-allocate & pre-compile the cutscene DoF/Bloom post-pass at startup so starting a dialogue never stalls
-        this.warmupPoiPostPass();
-
         window.addEventListener('resize', this.handleResize);
     }
 

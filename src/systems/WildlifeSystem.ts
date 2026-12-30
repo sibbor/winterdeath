@@ -18,21 +18,52 @@ import { t } from '../utils/i18n';
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _screenPos = new THREE.Vector3();
+// Static 5-direction shoreline probe offsets (slot 0 overwritten in-place with player forward vector)
+const _shoreDirs = new Float32Array([0, 0, 1, 0, -1, 0, 0, 1, 0, -1]);
 
 // ============================================================================
 // PROCEDURAL WILDLIFE AUDIO (Zero external assets, lightweight WebAudio)
 // ============================================================================
 const WildlifeAudio = {
+    _sharedNoiseBuf: null as AudioBuffer | null,
+    _timers: [] as ReturnType<typeof setTimeout>[],
+
+    _schedule(fn: () => void, ms: number) {
+        const id = setTimeout(() => {
+            const idx = this._timers.indexOf(id);
+            if (idx >= 0) this._timers.splice(idx, 1);
+            fn();
+        }, ms);
+        this._timers.push(id);
+    },
+
+    clearTimers() {
+        for (let i = 0; i < this._timers.length; i++) clearTimeout(this._timers[i]);
+        this._timers.length = 0;
+    },
+
+    _getNoiseBuffer(ctx: AudioContext): AudioBuffer {
+        if (this._sharedNoiseBuf && this._sharedNoiseBuf.sampleRate === ctx.sampleRate) {
+            return this._sharedNoiseBuf;
+        }
+        const len = Math.floor(ctx.sampleRate * 0.6);
+        const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+        this._sharedNoiseBuf = buf;
+        return buf;
+    },
+
     _playTone(freqStart: number, freqEnd: number, duration: number, type: OscillatorType, gainPeak: number, noiseMix = 0) {
         try {
-            const ctx = (audioEngine as any).ctx as AudioContext | undefined;
+            const ctx = (audioEngine as any).audioContext as AudioContext | undefined;
             if (!ctx || ctx.state !== 'running') return;
             const now = ctx.currentTime;
             const gain = ctx.createGain();
             gain.gain.setValueAtTime(0.0001, now);
             gain.gain.linearRampToValueAtTime(gainPeak, now + 0.02);
             gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-            gain.connect((audioEngine as any).sfxGain || ctx.destination);
+            gain.connect((audioEngine as any).sfxUserGain || ctx.destination);
 
             const osc = ctx.createOscillator();
             osc.type = type;
@@ -43,14 +74,13 @@ const WildlifeAudio = {
             osc.stop(now + duration + 0.02);
 
             if (noiseMix > 0) {
-                const len = Math.floor(ctx.sampleRate * duration);
-                const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-                const data = buf.getChannelData(0);
-                for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * noiseMix;
+                const nGain = ctx.createGain();
+                nGain.gain.value = noiseMix;
                 const src = ctx.createBufferSource();
-                src.buffer = buf;
-                src.connect(gain);
-                src.start(now);
+                src.buffer = this._getNoiseBuffer(ctx);
+                src.connect(nGain);
+                nGain.connect(gain);
+                src.start(now, 0, duration);
             }
         } catch {
             // Audio context not ready
@@ -60,40 +90,33 @@ const WildlifeAudio = {
     playStartle(species: WildlifeSpecies) {
         switch (species) {
             case WildlifeSpecies.CROW:
-                // Double crow caw + wing rustle
                 this._playTone(760, 480, 0.20, 'sawtooth', 0.14, 0.35);
-                setTimeout(() => this._playTone(720, 450, 0.22, 'sawtooth', 0.12, 0.3), 170);
+                this._schedule(() => this._playTone(720, 450, 0.22, 'sawtooth', 0.12, 0.3), 170);
                 break;
             case WildlifeSpecies.DEER:
-                // Sharp deer snort / bark
                 this._playTone(460, 210, 0.18, 'triangle', 0.16, 0.45);
                 break;
             case WildlifeSpecies.MOOSE:
-                // Deep moose grunt
                 this._playTone(135, 82, 0.42, 'sawtooth', 0.20, 0.25);
                 break;
             case WildlifeSpecies.LYNX:
-                // Sharp lynx hiss
                 this._playTone(950, 620, 0.26, 'sawtooth', 0.10, 0.85);
                 break;
             case WildlifeSpecies.CAT:
-                // Quick startled meow
                 this._playTone(620, 880, 0.22, 'sine', 0.12, 0);
                 break;
             case WildlifeSpecies.DOG:
-                // Sharp dog bark
                 this._playTone(340, 175, 0.15, 'sawtooth', 0.16, 0.2);
-                setTimeout(() => this._playTone(360, 185, 0.14, 'sawtooth', 0.14, 0.2), 160);
+                this._schedule(() => this._playTone(360, 185, 0.14, 'sawtooth', 0.14, 0.2), 160);
                 break;
             case WildlifeSpecies.FISH:
                 this._playTone(280, 120, 0.16, 'sine', 0.10, 0.5);
                 break;
             case WildlifeSpecies.CHICKEN:
-                // Panicked clucking / cackling ("bawk-bawk-bawk-bawk!")
                 this._playTone(540, 860, 0.10, 'triangle', 0.16, 0.25);
-                setTimeout(() => this._playTone(620, 940, 0.11, 'triangle', 0.15, 0.25), 110);
-                setTimeout(() => this._playTone(580, 980, 0.14, 'sawtooth', 0.13, 0.30), 230);
-                setTimeout(() => this._playTone(520, 740, 0.12, 'triangle', 0.11, 0.20), 370);
+                this._schedule(() => this._playTone(620, 940, 0.11, 'triangle', 0.15, 0.25), 110);
+                this._schedule(() => this._playTone(580, 980, 0.14, 'sawtooth', 0.13, 0.30), 230);
+                this._schedule(() => this._playTone(520, 740, 0.12, 'triangle', 0.11, 0.20), 370);
                 break;
         }
     },
@@ -108,12 +131,12 @@ const WildlifeAudio = {
 
     playFishingBite() {
         this._playTone(420, 680, 0.14, 'sine', 0.18, 0.55);
-        setTimeout(() => this._playTone(310, 160, 0.18, 'sine', 0.15, 0.5), 110);
+        this._schedule(() => this._playTone(310, 160, 0.18, 'sine', 0.15, 0.5), 110);
     },
 
     playFishingCatch() {
         this._playTone(440, 880, 0.18, 'triangle', 0.18, 0);
-        setTimeout(() => this._playTone(660, 990, 0.22, 'triangle', 0.16, 0), 120);
+        this._schedule(() => this._playTone(660, 990, 0.22, 'triangle', 0.16, 0), 120);
     }
 };
 
@@ -221,12 +244,27 @@ export class WildlifeSystem implements System {
     }
 
     clear() {
+        WildlifeAudio.clearTimers();
         this.cancelFishing();
         this.stopCarving(null);
 
         if (this.scene) {
             for (let i = 0; i < this.entities.length; i++) {
-                this.scene.remove(this.entities[i].mesh);
+                const mesh = this.entities[i].mesh;
+                this.scene.remove(mesh);
+                mesh.traverse((child: any) => {
+                    if (!child.isMesh) return;
+                    if (child.geometry && !child.geometry.userData?.isSharedAsset) child.geometry.dispose();
+                    if (child.material) {
+                        if (Array.isArray(child.material)) {
+                            for (let m = 0; m < child.material.length; m++) {
+                                if (child.material[m] && !child.material[m].userData?.isSharedAsset) child.material[m].dispose();
+                            }
+                        } else if (!child.material.userData?.isSharedAsset) {
+                            child.material.dispose();
+                        }
+                    }
+                });
             }
         }
         this.entities.length = 0;
@@ -680,16 +718,12 @@ export class WildlifeSystem implements System {
         // Player must stand on dry shore / shallow edge
         if (water.sampleWaterStatic(px, pz)) return false;
 
-        // Probe water ahead of player (and fallback around 4 directions)
-        const sin = Math.sin(rotY);
-        const cos = Math.cos(rotY);
-        const dirs = [
-            [sin, cos],
-            [1, 0], [-1, 0], [0, 1], [0, -1]
-        ];
-        for (let d = 0; d < dirs.length; d++) {
-            const tx = px + dirs[d][0] * 5.2;
-            const tz = pz + dirs[d][1] * 5.2;
+        // Probe water ahead of player (and fallback around 4 directions) — Zero-GC
+        _shoreDirs[0] = Math.sin(rotY);
+        _shoreDirs[1] = Math.cos(rotY);
+        for (let d = 0; d < 10; d += 2) {
+            const tx = px + _shoreDirs[d] * 5.2;
+            const tz = pz + _shoreDirs[d + 1] * 5.2;
             if (water.sampleWaterStatic(tx, tz)) {
                 this.shoreWaterX = tx;
                 this.shoreWaterZ = tz;
@@ -1043,6 +1077,7 @@ export class WildlifeSystem implements System {
         const flashlightOn = !!session.state.ui?.flashlightOn;
         const flDirX = Math.sin(pRotY);
         const flDirZ = Math.cos(pRotY);
+        const frameTick = (renderTime * 0.06) | 0; // ~60Hz monotonic counter for staggered LoD
 
         // Step every wildlife entity
         for (let i = 0; i < this.entities.length; i++) {
@@ -1053,17 +1088,29 @@ export class WildlifeSystem implements System {
             const dzP = e.z - pz;
             const distSq = dxP * dxP + dzP * dzP;
 
-            // Distance cull far animals (> 115m)
-            if (distSq > 13225) {
-                e.mesh.visible = false;
+            // Tight distance cull far animals (> 80m)
+            if (distSq > 6400) {
+                if (e.mesh.visible) e.mesh.visible = false;
                 continue;
             }
-            e.mesh.visible = true;
+            if (!e.mesh.visible) e.mesh.visible = true;
 
             if (e.state === WildlifeState.DEAD) {
+                // Once the carcass has settled on its side, stop running terrain & animator updates forever!
+                if (e.mesh.userData._wlDeadSettled) continue;
                 const gY = ground ? ground.getGroundHeight(e.x, e.z, session) : 0;
                 WildlifeAnimator.update(e.mesh, e.species, 'dead', e.animPhase, renderTime * 0.001, delta, gY, true);
+                if (Math.abs(e.mesh.rotation.z - Math.PI * 0.5) < 0.01 && Math.abs(e.mesh.rotation.x) < 0.01) {
+                    e.mesh.userData._wlDeadSettled = true;
+                }
                 continue;
+            }
+
+            // Tiered LoD: animals between 38m and 80m update at 15Hz (every 4th frame, staggered by id)
+            let stepDelta = delta;
+            if (distSq > 1444 && e.state !== WildlifeState.FLEE && e.state !== WildlifeState.FLY_AWAY) {
+                if (((frameTick + e.id) & 3) !== 0) continue;
+                stepDelta = Math.min(0.1, delta * 4);
             }
 
             const spec = WILDLIFE_SPECS[e.species];
@@ -1113,12 +1160,12 @@ export class WildlifeSystem implements System {
             // --- FISH SWIMMING ---
             if (e.species === WildlifeSpecies.FISH) {
                 const fishMode = WildlifeAnimator.stateToMode(e.species, e.state, true);
-                e.animPhase += delta * WildlifeAnimator.getPhaseRate(e.species, fishMode);
+                e.animPhase += stepDelta * WildlifeAnimator.getPhaseRate(e.species, fishMode);
                 if (e.state === WildlifeState.FLEE) {
-                    e.stateTimer -= delta;
+                    e.stateTimer -= stepDelta;
                     const spd = spec.fleeSpeed;
-                    e.x += Math.sin(e.rotY) * spd * delta;
-                    e.z += Math.cos(e.rotY) * spd * delta;
+                    e.x += Math.sin(e.rotY) * spd * stepDelta;
+                    e.z += Math.cos(e.rotY) * spd * stepDelta;
                     if (e.stateTimer <= 0) e.state = WildlifeState.SWIM;
                 } else {
                     if (distSq < spec.fleeRadius * spec.fleeRadius) {
@@ -1128,8 +1175,8 @@ export class WildlifeSystem implements System {
                         const tx = e.spawnX + Math.cos(orbitAngle) * e.swimRadius;
                         const tz = e.spawnZ + Math.sin(orbitAngle) * e.swimRadius;
                         e.rotY = Math.atan2(tx - e.x, tz - e.z);
-                        e.x += (tx - e.x) * delta * 1.4;
-                        e.z += (tz - e.z) * delta * 1.4;
+                        e.x += (tx - e.x) * stepDelta * 1.4;
+                        e.z += (tz - e.z) * stepDelta * 1.4;
                     }
                 }
                 if (water) water.sampleWaterStatic(e.x, e.z);
@@ -1137,22 +1184,22 @@ export class WildlifeSystem implements System {
                 e.y = wY - 0.15;
                 e.mesh.position.set(e.x, e.y, e.z);
                 e.mesh.rotation.y = e.rotY;
-                WildlifeAnimator.update(e.mesh, e.species, fishMode, e.animPhase, tSec, delta, e.y, false);
+                WildlifeAnimator.update(e.mesh, e.species, fishMode, e.animPhase, tSec, stepDelta, e.y, false);
                 continue;
             }
 
             // --- CROW FLIGHT, PECKING, HOPPING & PERCHING ---
             if (e.species === WildlifeSpecies.CROW) {
                 if (e.state === WildlifeState.FLY_AWAY) {
-                    e.animPhase += delta * WildlifeAnimator.getPhaseRate(e.species, 'fly');
-                    e.stateTimer -= delta;
-                    e.x += Math.sin(e.rotY) * spec.fleeSpeed * delta;
-                    e.z += Math.cos(e.rotY) * spec.fleeSpeed * delta;
-                    e.y += e.vy * delta;
-                    e.vy = Math.max(0.6, e.vy - delta * 0.55);
+                    e.animPhase += stepDelta * WildlifeAnimator.getPhaseRate(e.species, 'fly');
+                    e.stateTimer -= stepDelta;
+                    e.x += Math.sin(e.rotY) * spec.fleeSpeed * stepDelta;
+                    e.z += Math.cos(e.rotY) * spec.fleeSpeed * stepDelta;
+                    e.y += e.vy * stepDelta;
+                    e.vy = Math.max(0.6, e.vy - stepDelta * 0.55);
                     e.mesh.position.set(e.x, e.y, e.z);
                     e.mesh.rotation.y = e.rotY;
-                    WildlifeAnimator.update(e.mesh, e.species, 'fly', e.animPhase, tSec, delta, e.y, false);
+                    WildlifeAnimator.update(e.mesh, e.species, 'fly', e.animPhase, tSec, stepDelta, e.y, false);
                     if (e.stateTimer <= 0) {
                         // Respawn back at perch quietly once far away
                         e.x = e.spawnX;
@@ -1166,7 +1213,7 @@ export class WildlifeSystem implements System {
                         this.startleGroup(e, px, pz);
                     } else if (e.perchedY <= 0) {
                         // Ground crows alternate between pecking and hopping around
-                        e.stateTimer -= delta;
+                        e.stateTimer -= stepDelta;
                         if (e.stateTimer <= 0) {
                             e.state = e.state === WildlifeState.GRAZE ? WildlifeState.IDLE : WildlifeState.GRAZE;
                             e.stateTimer = 2.0 + Math.random() * 3.5;
@@ -1174,9 +1221,9 @@ export class WildlifeSystem implements System {
                             e.targetRotY = homeAngle + (Math.random() - 0.5) * 2.4;
                         }
                         if (e.state === WildlifeState.IDLE) {
-                            e.rotY += (e.targetRotY - e.rotY) * Math.min(1, delta * 4.0);
-                            const nx = e.x + Math.sin(e.rotY) * spec.walkSpeed * delta;
-                            const nz = e.z + Math.cos(e.rotY) * spec.walkSpeed * delta;
+                            e.rotY += (e.targetRotY - e.rotY) * Math.min(1, stepDelta * 4.0);
+                            const nx = e.x + Math.sin(e.rotY) * spec.walkSpeed * stepDelta;
+                            const nz = e.z + Math.cos(e.rotY) * spec.walkSpeed * stepDelta;
                             if (!water || !water.sampleWaterStatic(nx, nz)) {
                                 e.x = nx;
                                 e.z = nz;
@@ -1186,11 +1233,11 @@ export class WildlifeSystem implements System {
                     }
                     const crowMoving = e.perchedY <= 0 && e.state === WildlifeState.IDLE;
                     const crowMode = WildlifeAnimator.stateToMode(e.species, e.state, crowMoving);
-                    e.animPhase += delta * WildlifeAnimator.getPhaseRate(e.species, crowMode);
+                    e.animPhase += stepDelta * WildlifeAnimator.getPhaseRate(e.species, crowMode);
                     e.mesh.position.x = e.x;
                     e.mesh.position.z = e.z;
                     e.mesh.rotation.y = e.rotY;
-                    WildlifeAnimator.update(e.mesh, e.species, crowMode, e.animPhase, tSec, delta, e.y, true);
+                    WildlifeAnimator.update(e.mesh, e.species, crowMode, e.animPhase, tSec, stepDelta, e.y, true);
                 }
                 continue;
             }
@@ -1198,10 +1245,10 @@ export class WildlifeSystem implements System {
             // --- LAND ANIMALS (Deer, Moose, Lynx, Cat, Dog, Chicken) ---
             let isWalking = false;
             if (e.state === WildlifeState.FLEE) {
-                e.stateTimer -= delta;
+                e.stateTimer -= stepDelta;
                 const spd = spec.fleeSpeed;
-                const nx = e.x + Math.sin(e.rotY) * spd * delta;
-                const nz = e.z + Math.cos(e.rotY) * spd * delta;
+                const nx = e.x + Math.sin(e.rotY) * spd * stepDelta;
+                const nz = e.z + Math.cos(e.rotY) * spd * stepDelta;
                 if (!water || !water.sampleWaterStatic(nx, nz)) {
                     e.x = nx;
                     e.z = nz;
@@ -1212,11 +1259,11 @@ export class WildlifeSystem implements System {
                 e.y = gY;
 
                 // Snow puffs kicked up while fleeing
-                if (Math.random() < delta * 6.0) {
+                if (Math.random() < stepDelta * 6.0) {
                     FXSystem.spawnParticle(session.engine.scene, session.state.combat.particles, e.x, gY + 0.1, e.z, FXParticleType.SNOW_PUFF, 1, undefined, undefined, 0xe8f2fa, 0.35);
                 }
                 // Extra panicked cluck for fleeing chickens
-                if (e.species === WildlifeSpecies.CHICKEN && Math.random() < delta * 0.9) {
+                if (e.species === WildlifeSpecies.CHICKEN && Math.random() < stepDelta * 0.9) {
                     WildlifeAudio.playStartle(WildlifeSpecies.CHICKEN);
                 }
 
@@ -1225,17 +1272,17 @@ export class WildlifeSystem implements System {
                     e.stateTimer = 3.0 + Math.random() * 4.0;
                 }
             } else if (e.state === WildlifeState.ALERT) {
-                e.stateTimer -= delta;
+                e.stateTimer -= stepDelta;
                 // Look directly at player with lifted head
                 e.targetRotY = Math.atan2(px - e.x, pz - e.z);
-                e.rotY += (e.targetRotY - e.rotY) * Math.min(1, delta * 5);
+                e.rotY += (e.targetRotY - e.rotY) * Math.min(1, stepDelta * 5);
                 if (distSq < spec.fleeRadius * spec.fleeRadius || e.stateTimer <= 0) {
                     this.startleGroup(e, px, pz);
                 }
                 e.y = ground ? ground.getGroundHeight(e.x, e.z, session) : 0;
             } else {
                 // IDLE / WALK / GRAZE / PROWL wandering
-                e.stateTimer -= delta;
+                e.stateTimer -= stepDelta;
                 if (distSq < spec.fleeRadius * spec.fleeRadius) {
                     this.startleGroup(e, px, pz);
                 } else if (distSq < spec.alertRadius * spec.alertRadius) {
@@ -1251,18 +1298,18 @@ export class WildlifeSystem implements System {
                     }
                     if (e.state === WildlifeState.IDLE) {
                         isWalking = true;
-                        e.rotY += (e.targetRotY - e.rotY) * Math.min(1, delta * 2.5);
-                        const nx = e.x + Math.sin(e.rotY) * spec.walkSpeed * delta;
-                        const nz = e.z + Math.cos(e.rotY) * spec.walkSpeed * delta;
+                        e.rotY += (e.targetRotY - e.rotY) * Math.min(1, stepDelta * 2.5);
+                        const nx = e.x + Math.sin(e.rotY) * spec.walkSpeed * stepDelta;
+                        const nz = e.z + Math.cos(e.rotY) * spec.walkSpeed * stepDelta;
                         if (!water || !water.sampleWaterStatic(nx, nz)) {
                             e.x = nx;
                             e.z = nz;
                         }
                     } else if (e.species === WildlifeSpecies.LYNX || e.species === WildlifeSpecies.CAT || e.species === WildlifeSpecies.DOG) {
                         // Predators / stray pets prowl slowly forward while sniffing
-                        e.rotY += (e.targetRotY - e.rotY) * Math.min(1, delta * 1.8);
-                        const nx = e.x + Math.sin(e.rotY) * (spec.walkSpeed * 0.45) * delta;
-                        const nz = e.z + Math.cos(e.rotY) * (spec.walkSpeed * 0.45) * delta;
+                        e.rotY += (e.targetRotY - e.rotY) * Math.min(1, stepDelta * 1.8);
+                        const nx = e.x + Math.sin(e.rotY) * (spec.walkSpeed * 0.45) * stepDelta;
+                        const nz = e.z + Math.cos(e.rotY) * (spec.walkSpeed * 0.45) * stepDelta;
                         if (!water || !water.sampleWaterStatic(nx, nz)) {
                             e.x = nx;
                             e.z = nz;
@@ -1274,11 +1321,11 @@ export class WildlifeSystem implements System {
 
             // 1:1 SSoT WildlifeAnimator (exact same animations as Model Viewer!)
             const animMode = WildlifeAnimator.stateToMode(e.species, e.state, isWalking);
-            e.animPhase += delta * WildlifeAnimator.getPhaseRate(e.species, animMode);
+            e.animPhase += stepDelta * WildlifeAnimator.getPhaseRate(e.species, animMode);
             e.mesh.position.x = e.x;
             e.mesh.position.z = e.z;
             e.mesh.rotation.y = e.rotY;
-            WildlifeAnimator.update(e.mesh, e.species, animMode, e.animPhase, tSec, delta, e.y, true);
+            WildlifeAnimator.update(e.mesh, e.species, animMode, e.animPhase, tSec, stepDelta, e.y, true);
         }
     }
 }

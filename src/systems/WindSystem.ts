@@ -224,11 +224,12 @@ export class WindSystem implements System {
     HEDGE_WIND_UNIFORMS.uTime.value = timeSec;
     HEDGE_WIND_UNIFORMS.uWind.value.set(windX, windY);
 
-    // Keep updating the dynamic binds for custom/extra instances of materials
+    // Keep updating extra custom material uniform instances (skip the 3 core shared structs already updated above)
     const binds = this.boundUniforms;
     const len = binds.length;
     for (let i = 0; i < len; i++) {
       const b = binds[i];
+      if (b === TREE_WIND_UNIFORMS || b === GRASS_WIND_UNIFORMS || b === HEDGE_WIND_UNIFORMS) continue;
       b.uTime.value = timeSec;
       b.uWind.value.x = windX;
       b.uWind.value.y = windY;

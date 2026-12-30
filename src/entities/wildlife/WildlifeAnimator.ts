@@ -95,8 +95,8 @@ export function getDefaultWildlifeAnim(species: WildlifeSpecies): WildlifeAnimMo
     }
 }
 
-function damp(current: number, target: number, lambda: number, dt: number): number {
-    return current + (target - current) * (1 - Math.exp(-lambda * Math.min(dt, 0.1)));
+function dampAlpha(current: number, target: number, alpha: number): number {
+    return current + (target - current) * alpha;
 }
 
 /**
@@ -191,36 +191,43 @@ export const WildlifeAnimator = {
         const headRestZ: number = mesh.userData._wlHeadRestZ || 0;
         const tailRestX: number = mesh.userData._wlTailRestX || 0;
 
+        // Precompute exponential damping alphas ONCE per update instead of 15-25 Math.exp() calls per animal!
+        const cdt = delta < 0.1 ? delta : 0.1;
+
         // --- DEAD POSE (all species) ---
         if (mode === 'dead') {
-            mesh.rotation.x = damp(mesh.rotation.x, 0, 10, delta);
-            mesh.rotation.z = damp(mesh.rotation.z, Math.PI * 0.5, 10, delta);
+            const a10 = 1 - Math.exp(-10 * cdt);
+            const a8 = 1 - Math.exp(-8 * cdt);
+            mesh.rotation.x = dampAlpha(mesh.rotation.x, 0, a10);
+            mesh.rotation.z = dampAlpha(mesh.rotation.z, Math.PI * 0.5, a10);
             if (applyRootY) {
                 const deadLift = species === WildlifeSpecies.MOOSE ? 0.42 : (species === WildlifeSpecies.DEER ? 0.22 : 0.14);
-                mesh.position.y = damp(mesh.position.y, baseY + deadLift, 10, delta);
+                mesh.position.y = dampAlpha(mesh.position.y, baseY + deadLift, a10);
             }
             if (rig.head) {
-                rig.head.rotation.x = damp(rig.head.rotation.x, 0.18, 8, delta);
-                rig.head.rotation.y = damp(rig.head.rotation.y, 0, 8, delta);
-                rig.head.position.y = damp(rig.head.position.y, headRestY, 8, delta);
-                rig.head.position.z = damp(rig.head.position.z, headRestZ, 8, delta);
+                rig.head.rotation.x = dampAlpha(rig.head.rotation.x, 0.18, a8);
+                rig.head.rotation.y = dampAlpha(rig.head.rotation.y, 0, a8);
+                rig.head.position.y = dampAlpha(rig.head.position.y, headRestY, a8);
+                rig.head.position.z = dampAlpha(rig.head.position.z, headRestZ, a8);
             }
             if (rig.legs) {
                 for (let i = 0; i < rig.legs.length; i++) {
-                    rig.legs[i].rotation.x = damp(rig.legs[i].rotation.x, (i % 2 === 0 ? 0.25 : -0.20), 8, delta);
+                    rig.legs[i].rotation.x = dampAlpha(rig.legs[i].rotation.x, (i % 2 === 0 ? 0.25 : -0.20), a8);
                 }
             }
-            if (rig.wingL) rig.wingL.rotation.z = damp(rig.wingL.rotation.z, species === WildlifeSpecies.CROW ? 0.65 : 0.25, 8, delta);
-            if (rig.wingR) rig.wingR.rotation.z = damp(rig.wingR.rotation.z, species === WildlifeSpecies.CROW ? -0.65 : -0.25, 8, delta);
+            if (rig.wingL) rig.wingL.rotation.z = dampAlpha(rig.wingL.rotation.z, species === WildlifeSpecies.CROW ? 0.65 : 0.25, a8);
+            if (rig.wingR) rig.wingR.rotation.z = dampAlpha(rig.wingR.rotation.z, species === WildlifeSpecies.CROW ? -0.65 : -0.25, a8);
             return;
         }
 
         // --- FISH ---
         if (species === WildlifeSpecies.FISH) {
+            const a12 = 1 - Math.exp(-12 * cdt);
+            const a8 = 1 - Math.exp(-8 * cdt);
             const amp = mode === 'flee' ? 0.58 : 0.34;
             const bodyWiggle = Math.sin(phase) * (mode === 'flee' ? 0.12 : 0.05);
-            mesh.rotation.z = damp(mesh.rotation.z, bodyWiggle, 12, delta);
-            mesh.rotation.x = damp(mesh.rotation.x, Math.sin(phase * 0.5) * 0.04, 8, delta);
+            mesh.rotation.z = dampAlpha(mesh.rotation.z, bodyWiggle, a12);
+            mesh.rotation.x = dampAlpha(mesh.rotation.x, Math.sin(phase * 0.5) * 0.04, a8);
             if (applyRootY) {
                 mesh.position.y = baseY + Math.sin(timeSec * 2.2) * 0.03;
             }
@@ -276,19 +283,23 @@ export const WildlifeAnimator = {
                 targetHeadX = Math.sin(timeSec * 2.8) * 0.08;
             }
 
-            mesh.rotation.x = damp(mesh.rotation.x, targetPitch, 14, delta);
-            mesh.rotation.z = damp(mesh.rotation.z, targetRoll, 12, delta);
-            if (applyRootY) mesh.position.y = damp(mesh.position.y, targetY, 16, delta);
+            const a12 = 1 - Math.exp(-12 * cdt);
+            const a14 = 1 - Math.exp(-14 * cdt);
+            const a16 = 1 - Math.exp(-16 * cdt);
+            const a20 = 1 - Math.exp(-20 * cdt);
+            mesh.rotation.x = dampAlpha(mesh.rotation.x, targetPitch, a14);
+            mesh.rotation.z = dampAlpha(mesh.rotation.z, targetRoll, a12);
+            if (applyRootY) mesh.position.y = dampAlpha(mesh.position.y, targetY, a16);
             if (rig.head) {
-                rig.head.rotation.x = damp(rig.head.rotation.x, targetHeadX, 16, delta);
-                rig.head.rotation.y = damp(rig.head.rotation.y, targetHeadY, 14, delta);
+                rig.head.rotation.x = dampAlpha(rig.head.rotation.x, targetHeadX, a16);
+                rig.head.rotation.y = dampAlpha(rig.head.rotation.y, targetHeadY, a14);
             }
-            if (rig.wingL) rig.wingL.rotation.z = damp(rig.wingL.rotation.z, targetWingL, 20, delta);
-            if (rig.wingR) rig.wingR.rotation.z = damp(rig.wingR.rotation.z, targetWingR, 20, delta);
+            if (rig.wingL) rig.wingL.rotation.z = dampAlpha(rig.wingL.rotation.z, targetWingL, a20);
+            if (rig.wingR) rig.wingR.rotation.z = dampAlpha(rig.wingR.rotation.z, targetWingR, a20);
             if (rig.legs && rig.legs.length >= 2) {
                 // Synchronized stiff-leg hip pivot (both legs move together on hop & tuck back in flight!)
-                rig.legs[0].rotation.x = damp(rig.legs[0].rotation.x, legSwing, 16, delta);
-                rig.legs[1].rotation.x = damp(rig.legs[1].rotation.x, legSwing, 16, delta);
+                rig.legs[0].rotation.x = dampAlpha(rig.legs[0].rotation.x, legSwing, a16);
+                rig.legs[1].rotation.x = dampAlpha(rig.legs[1].rotation.x, legSwing, a16);
             }
             if (rig.tail) {
                 rig.tail.rotation.x = tailRestX + (mode === 'peck' ? -0.25 : Math.sin(timeSec * 3.0) * 0.06);
@@ -343,20 +354,23 @@ export const WildlifeAnimator = {
                 targetHeadX = Math.sin(timeSec * 2.5) * 0.06;
             }
 
-            mesh.rotation.x = damp(mesh.rotation.x, targetPitch, 14, delta);
-            mesh.rotation.z = damp(mesh.rotation.z, targetRoll, 14, delta);
-            if (applyRootY) mesh.position.y = damp(mesh.position.y, targetY, 16, delta);
+            const a14 = 1 - Math.exp(-14 * cdt);
+            const a16 = 1 - Math.exp(-16 * cdt);
+            const a18 = 1 - Math.exp(-18 * cdt);
+            mesh.rotation.x = dampAlpha(mesh.rotation.x, targetPitch, a14);
+            mesh.rotation.z = dampAlpha(mesh.rotation.z, targetRoll, a14);
+            if (applyRootY) mesh.position.y = dampAlpha(mesh.position.y, targetY, a16);
             if (rig.head) {
-                rig.head.rotation.x = damp(rig.head.rotation.x, targetHeadX, 16, delta);
-                rig.head.rotation.y = damp(rig.head.rotation.y, targetHeadY, 14, delta);
-                rig.head.position.z = damp(rig.head.position.z, targetHeadZ, 16, delta);
+                rig.head.rotation.x = dampAlpha(rig.head.rotation.x, targetHeadX, a16);
+                rig.head.rotation.y = dampAlpha(rig.head.rotation.y, targetHeadY, a14);
+                rig.head.position.z = dampAlpha(rig.head.position.z, targetHeadZ, a16);
             }
-            if (rig.wingL) rig.wingL.rotation.z = damp(rig.wingL.rotation.z, targetWingL, 18, delta);
-            if (rig.wingR) rig.wingR.rotation.z = damp(rig.wingR.rotation.z, targetWingR, 18, delta);
+            if (rig.wingL) rig.wingL.rotation.z = dampAlpha(rig.wingL.rotation.z, targetWingL, a18);
+            if (rig.wingR) rig.wingR.rotation.z = dampAlpha(rig.wingR.rotation.z, targetWingR, a18);
             if (rig.legs && rig.legs.length >= 2) {
                 const s = Math.sin(phase) * legAmp;
-                rig.legs[0].rotation.x = damp(rig.legs[0].rotation.x, s, 18, delta);
-                rig.legs[1].rotation.x = damp(rig.legs[1].rotation.x, -s, 18, delta);
+                rig.legs[0].rotation.x = dampAlpha(rig.legs[0].rotation.x, s, a18);
+                rig.legs[1].rotation.x = dampAlpha(rig.legs[1].rotation.x, -s, a18);
             }
             if (rig.tail) {
                 rig.tail.rotation.x = tailRestX + (mode === 'run' ? 0.25 : Math.sin(timeSec * 4.5) * 0.08);
@@ -494,37 +508,43 @@ export const WildlifeAnimator = {
             targetHeadY = Math.sin(timeSec * 0.9) * 0.22;
         }
 
-        mesh.rotation.x = damp(mesh.rotation.x, targetPitch, 12, delta);
-        mesh.rotation.z = damp(mesh.rotation.z, targetRoll, 12, delta);
-        if (applyRootY) mesh.position.y = damp(mesh.position.y, targetY, 16, delta);
+        const a10 = 1 - Math.exp(-10 * cdt);
+        const a12 = 1 - Math.exp(-12 * cdt);
+        const a14 = 1 - Math.exp(-14 * cdt);
+        const a16 = 1 - Math.exp(-16 * cdt);
+        const a18 = 1 - Math.exp(-18 * cdt);
+
+        mesh.rotation.x = dampAlpha(mesh.rotation.x, targetPitch, a12);
+        mesh.rotation.z = dampAlpha(mesh.rotation.z, targetRoll, a12);
+        if (applyRootY) mesh.position.y = dampAlpha(mesh.position.y, targetY, a16);
 
         if (rig.rearSpine) {
-            rig.rearSpine.rotation.x = damp(rig.rearSpine.rotation.x, rearPitch, 14, delta);
-            rig.rearSpine.rotation.y = damp(rig.rearSpine.rotation.y, rearYaw, 14, delta);
+            rig.rearSpine.rotation.x = dampAlpha(rig.rearSpine.rotation.x, rearPitch, a14);
+            rig.rearSpine.rotation.y = dampAlpha(rig.rearSpine.rotation.y, rearYaw, a14);
         }
 
         if (rig.head) {
-            rig.head.rotation.x = damp(rig.head.rotation.x, targetHeadX, 12, delta);
-            rig.head.rotation.y = damp(rig.head.rotation.y, targetHeadY, 10, delta);
-            rig.head.position.y = damp(rig.head.position.y, targetHeadYPos, 10, delta);
+            rig.head.rotation.x = dampAlpha(rig.head.rotation.x, targetHeadX, a12);
+            rig.head.rotation.y = dampAlpha(rig.head.rotation.y, targetHeadY, a10);
+            rig.head.position.y = dampAlpha(rig.head.position.y, targetHeadYPos, a10);
         }
 
         if (rig.legs && rig.legs.length >= 4) {
             // Leg order in WildlifeModels: [0]=FL, [1]=FR, [2]=BL, [3]=BR
-            rig.legs[0].rotation.x = damp(rig.legs[0].rotation.x, legFL, 18, delta);
-            rig.legs[1].rotation.x = damp(rig.legs[1].rotation.x, legFR, 18, delta);
-            rig.legs[2].rotation.x = damp(rig.legs[2].rotation.x, legBL, 18, delta);
-            rig.legs[3].rotation.x = damp(rig.legs[3].rotation.x, legBR, 18, delta);
+            rig.legs[0].rotation.x = dampAlpha(rig.legs[0].rotation.x, legFL, a18);
+            rig.legs[1].rotation.x = dampAlpha(rig.legs[1].rotation.x, legFR, a18);
+            rig.legs[2].rotation.x = dampAlpha(rig.legs[2].rotation.x, legBL, a18);
+            rig.legs[3].rotation.x = dampAlpha(rig.legs[3].rotation.x, legBR, a18);
         }
         if (rig.legKnees && rig.legKnees.length >= 4) {
-            rig.legKnees[0].rotation.x = damp(rig.legKnees[0].rotation.x, kneeFL, 18, delta);
-            rig.legKnees[1].rotation.x = damp(rig.legKnees[1].rotation.x, kneeFR, 18, delta);
-            rig.legKnees[2].rotation.x = damp(rig.legKnees[2].rotation.x, kneeBL, 18, delta);
-            rig.legKnees[3].rotation.x = damp(rig.legKnees[3].rotation.x, kneeBR, 18, delta);
+            rig.legKnees[0].rotation.x = dampAlpha(rig.legKnees[0].rotation.x, kneeFL, a18);
+            rig.legKnees[1].rotation.x = dampAlpha(rig.legKnees[1].rotation.x, kneeFR, a18);
+            rig.legKnees[2].rotation.x = dampAlpha(rig.legKnees[2].rotation.x, kneeBL, a18);
+            rig.legKnees[3].rotation.x = dampAlpha(rig.legKnees[3].rotation.x, kneeBR, a18);
         }
         if (rig.hindHocks && rig.hindHocks.length >= 2) {
-            rig.hindHocks[0].rotation.x = damp(rig.hindHocks[0].rotation.x, hockBL, 18, delta);
-            rig.hindHocks[1].rotation.x = damp(rig.hindHocks[1].rotation.x, hockBR, 18, delta);
+            rig.hindHocks[0].rotation.x = dampAlpha(rig.hindHocks[0].rotation.x, hockBL, a18);
+            rig.hindHocks[1].rotation.x = dampAlpha(rig.hindHocks[1].rotation.x, hockBR, a18);
         }
 
         if (rig.tail) {

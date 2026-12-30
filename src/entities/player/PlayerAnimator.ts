@@ -1190,22 +1190,31 @@ export const PlayerAnimator = {
             }
             weaponRoot.userData._minigunSpin = spin;
             if (spin > 0.05) {
-                // Find the active minigun group (either weaponRoot itself or visible child weapon_9)
-                let target: THREE.Object3D = weaponRoot;
-                if (weaponRoot.name !== 'weapon_9') {
-                    for (let i = 0; i < weaponRoot.children.length; i++) {
-                        if (weaponRoot.children[i].visible) {
-                            target = weaponRoot.children[i];
-                            break;
+                // Zero-GC cached Minigun barrel lookup (avoids per-frame instanceof scan)
+                let barrels = weaponRoot.userData._minigunBarrels as THREE.Mesh[] | undefined;
+                if (!barrels) {
+                    let target: THREE.Object3D = weaponRoot;
+                    if (weaponRoot.name !== 'weapon_9') {
+                        for (let i = 0; i < weaponRoot.children.length; i++) {
+                            if (weaponRoot.children[i].name === 'weapon_9' || weaponRoot.children[i].visible) {
+                                target = weaponRoot.children[i];
+                                if (weaponRoot.children[i].name === 'weapon_9') break;
+                            }
                         }
                     }
-                }
-                const ch = target.children;
-                for (let i = 0; i < ch.length; i++) {
-                    const obj = ch[i];
-                    if ((obj as THREE.Mesh).isMesh && (obj as THREE.Mesh).geometry instanceof THREE.CylinderGeometry) {
-                        obj.rotation.y += spin * dt;
+                    barrels = [];
+                    const ch = target.children;
+                    for (let i = 0; i < ch.length; i++) {
+                        const obj = ch[i];
+                        if ((obj as THREE.Mesh).isMesh && (obj as THREE.Mesh).geometry instanceof THREE.CylinderGeometry) {
+                            barrels.push(obj as THREE.Mesh);
+                        }
                     }
+                    weaponRoot.userData._minigunBarrels = barrels;
+                }
+                const rotStep = spin * dt;
+                for (let i = 0; i < barrels.length; i++) {
+                    barrels[i].rotation.y += rotStep;
                 }
             }
         }

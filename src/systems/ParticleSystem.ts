@@ -29,10 +29,17 @@ export class ParticleSystem implements System {
             // Calculate particle age ratio (0 at spawn, 1 at death)
             const age = 1.0 - (pool.life[i] / pool.maxLife[i]);
 
-            // Distinguish flamethrower fire particles by color (orange/yellow/red, i.e., R > 0.5 and B < 0.3)
+            // Distinguish flamethrower fire vs Cryo Cannon frost vapor by color
             const isFlame = pool.colorR[i] > 0.5 && pool.colorB[i] < 0.3;
+            const isCryoVapor = !isFlame && pool.colorB[i] > 0.7 && pool.colorG[i] > 0.55;
 
-            if (isFlame) {
+            if (isCryoVapor) {
+                // Cryogenic mist expands, slows in cold air and drifts gently downward/horizontally
+                pool.velY[i] -= 1.2 * delta;
+                pool.velX[i] *= 1.0 - (2.6 * delta);
+                pool.velZ[i] *= 1.0 - (2.6 * delta);
+                pool.scale[i] = pool.initialScale[i] * (0.45 + age * 2.4);
+            } else if (isFlame) {
                 // Flames rise and spread organically
                 pool.velY[i] += 10.0 * delta; // Upward acceleration
                 pool.velX[i] *= 1.0 - (2.0 * delta); // Lateral air friction

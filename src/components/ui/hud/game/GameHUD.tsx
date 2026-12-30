@@ -40,6 +40,8 @@ interface GameHUDProps {
     settings?: GameSettings;
 }
 
+const NOOP = () => {};
+
 const GameHUD: React.FC<GameHUDProps> = React.memo(({
     loadout,
     isBossIntro = false,
@@ -86,7 +88,7 @@ const GameHUD: React.FC<GameHUDProps> = React.memo(({
             {/* SIDE BANNERS (sector intro only — BossIntro uses unified letterbox overlay) */}
             <SideBanner
                 active={isSideBannerActive && !isBossIntro}
-                onComplete={onSideBannerComplete || (() => { })}
+                onComplete={onSideBannerComplete || NOOP}
                 isBossIntro={false}
                 isMobileDevice={isMobileDevice}
             />

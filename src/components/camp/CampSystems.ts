@@ -237,7 +237,6 @@ export class CampFamilyAnimationSystem implements System {
                 }
 
                 PixelAnimator.update(fm.bodyMesh || fm.mesh, animMode, renderTime, dt, true);
-                mesh.updateMatrixWorld();
             } else if (fm.mesh?.userData?.race === 'animal' || fm.bodyMesh?.userData?.isCurledPet) {
                 // Curled-up cats (Sotis, Panter) gently breathe & twitch tail by the fire!
                 const breath = 1.0 + Math.sin(renderTime * 0.0028 + fm.phase) * 0.035;

@@ -90,37 +90,43 @@ const HIND_HOCK_REST = -0.40;
 const FRONT_HIP_REST = 0.14;
 const FRONT_KNEE_REST = -0.14;
 
+// Zero-GC scratch outputs for gallop leg evaluation (4 distinct slots: FL, FR, BL, BR)
+const _galFL = { hip: 0, knee: 0 };
+const _galFR = { hip: 0, knee: 0 };
+const _galBL = { hip: 0, knee: 0, hock: 0 };
+const _galBR = { hip: 0, knee: 0, hock: 0 };
+
 /**
- * Evaluates one front leg of a high-energy canine rotary gallop:
+ * Evaluates one front leg of a high-energy canine rotary gallop (Zero-GC, writes into `out`):
  *   cos(p) = +1 -> Full forward reach (extended suspension)
  *   cos(p) = -1 -> Swept far back under ribcage (gathered suspension)
  */
-function sampleGallopFront(p: number): { hip: number; knee: number } {
+function sampleGallopFront(p: number, out: { hip: number; knee: number }): { hip: number; knee: number } {
     const ext = Math.cos(p);
     const swingFwd = Math.max(0, Math.sin(p));
     // Wide shoulder sweep (-1.15 forward -> +1.00 back under belly)
-    const hip = -ext * 1.08 + 0.06;
+    out.hip = -ext * 1.08 + 0.06;
     // Deep elbow bend while lifting/sweeping forward, straight on landing/extension
-    const knee = swingFwd * 1.25 + Math.max(0, -ext) * 0.55 - Math.max(0, ext) * 0.12;
-    return { hip, knee };
+    out.knee = swingFwd * 1.25 + Math.max(0, -ext) * 0.55 - Math.max(0, ext) * 0.12;
+    return out;
 }
 
 /**
- * Evaluates one hind leg of a canine rotary gallop with HIGH hip rotation & deep knee bend:
+ * Evaluates one hind leg of a canine rotary gallop with HIGH hip rotation & deep knee bend (Zero-GC):
  *   cos(p) = +1 -> Explosive backward extension (push-off & extended suspension)
  *   cos(p) = -1 -> High hip tuck far forward past front legs + deep knee/hock coil (gathered suspension)
  */
-function sampleGallopHind(p: number): { hip: number; knee: number; hock: number } {
+function sampleGallopHind(p: number, out: { hip: number; knee: number; hock: number }): { hip: number; knee: number; hock: number } {
     const ext = Math.cos(p);
     const gather = Math.max(0, -ext);
     const push = Math.max(0, ext);
     // Large hip rotation (-1.58 high forward knee lift -> +1.02 full backward drive!)
-    const hip = -0.28 + ext * 1.30;
+    out.hip = -0.28 + ext * 1.30;
     // Deep stifle/knee flexion (+1.95 on gather!) straightening dynamically on push-off
-    const knee = 0.68 + gather * 1.28 - push * 0.52;
+    out.knee = 0.68 + gather * 1.28 - push * 0.52;
     // Hock coils tightly under belly and snaps straight on drive
-    const hock = -0.40 - gather * 0.95 + push * 0.28;
-    return { hip, knee, hock };
+    out.hock = -0.40 - gather * 0.95 + push * 0.28;
+    return out;
 }
 
 /**
@@ -241,10 +247,10 @@ export const PixelAnimator = {
             case 'gallop': {
                 // High-drive rotary gallop with strong spine flex, high hip lift & deep knee bend!
                 const p = t * 11.2;
-                const fLead = sampleGallopFront(p);
-                const fTrail = sampleGallopFront(p - 0.36);
-                const hLead = sampleGallopHind(p - 0.18);
-                const hTrail = sampleGallopHind(p - 0.54);
+                const fLead = sampleGallopFront(p, _galFL);
+                const fTrail = sampleGallopFront(p - 0.36, _galFR);
+                const hLead = sampleGallopHind(p - 0.18, _galBL);
+                const hTrail = sampleGallopHind(p - 0.54, _galBR);
 
                 const extPhase = Math.cos(p); // +1 = stretched airborne, -1 = coiled gathered
                 bodyY = 0.43 + Math.abs(extPhase) * 0.15 + Math.max(0, Math.sin(p)) * 0.05;
@@ -387,7 +393,7 @@ export const PixelAnimator = {
                 frHip = -0.82; frKnee = -0.68; frSplay = -0.10;
                 // Both hind legs folded cleanly toward the SAME side
                 blHip = -0.85; blKnee = 1.65; blHock = -1.95; blSplay = -0.26;
-                brHip = -1.02; brKnee = 1.75; brHock = -2.05; blSplay = -0.26; brSplay = -0.12;
+                brHip = -1.02; brKnee = 1.75; brHock = -2.05; brSplay = -0.12;
                 tailPitch = -0.55;
                 tailYaw = 1.15 + Math.sin(t * 1.55) * 0.04;
                 break;
@@ -469,10 +475,10 @@ export const PixelAnimator = {
                 const cycle = (t % 2.4) / 2.4;
                 if (cycle < 0.35) {
                     const p = t * 12.5;
-                    const fL = sampleGallopFront(p);
-                    const fR = sampleGallopFront(p - 0.35);
-                    const hL = sampleGallopHind(p - 0.15);
-                    const hR = sampleGallopHind(p - 0.50);
+                    const fL = sampleGallopFront(p, _galFL);
+                    const fR = sampleGallopFront(p - 0.35, _galFR);
+                    const hL = sampleGallopHind(p - 0.15, _galBL);
+                    const hR = sampleGallopHind(p - 0.50, _galBR);
                     bodyY = 0.43 + Math.abs(Math.cos(p)) * 0.14;
                     bodyPitch = Math.sin(p) * 0.22;
                     rearPitch = -Math.cos(p) * 0.25;
@@ -523,10 +529,10 @@ export const PixelAnimator = {
                     const bounce = Math.abs(Math.sin(u * Math.PI * 3.0)) * 0.42 * (1.0 - u * 0.6);
                     rig.toyBall.position.set(0, 0.08 + bounce, ballDist);
 
-                    const fL = sampleGallopFront(p);
-                    const fR = sampleGallopFront(p - 0.35);
-                    const hL = sampleGallopHind(p - 0.18);
-                    const hR = sampleGallopHind(p - 0.52);
+                    const fL = sampleGallopFront(p, _galFL);
+                    const fR = sampleGallopFront(p - 0.35, _galFR);
+                    const hL = sampleGallopHind(p - 0.18, _galBL);
+                    const hR = sampleGallopHind(p - 0.52, _galBR);
                     bodyY = 0.43 + Math.abs(Math.cos(p)) * 0.14;
                     bodyPitch = Math.sin(p) * 0.22;
                     rearPitch = -Math.cos(p) * 0.24;

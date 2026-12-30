@@ -238,6 +238,14 @@ export class StatsBridge {
             case ChallengeID.SURVIVOR: return Math.floor(StatsBridge.getStatFloat(stats, StatID.TOTAL_GAME_TIME) / 60000);
             case ChallengeID.VETERAN: return StatsBridge.getStatInt(stats, StatID.LEVEL);
             case ChallengeID.UNTOUCHABLE: return StatsBridge.getStatInt(stats, StatID.LONGEST_KILLSTREAK);
+            case ChallengeID.WILDLIFE_SPOTTER: {
+                const wl = stats.discoveredWildlife;
+                let count = 0;
+                if (wl) { for (let i = 0; i < wl.length; i++) if (wl[i] === 1) count++; }
+                return count;
+            }
+            case ChallengeID.HUNTER: return StatsBridge.getStatInt(stats, StatID.TOTAL_ANIMALS_HUNTED);
+            case ChallengeID.ANGLER: return StatsBridge.getStatInt(stats, StatID.TOTAL_FISH_CAUGHT);
             default: return 0;
         }
     }

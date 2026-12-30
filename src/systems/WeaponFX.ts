@@ -23,6 +23,7 @@ const _v3 = new THREE.Vector3();
 const _v4 = new THREE.Vector3();
 const _v5 = new THREE.Vector3();
 const _colorScratch = new THREE.Color();
+const _FLAMETHROWER_HALF_ANGLE = Math.acos(COMBAT.FLAMETHROWER_CONE_COS);
 
 // --- POOLS ---
 const LIGHTNING_POOL_SIZE = 64;
@@ -481,7 +482,7 @@ export const WeaponFX = {
          */
     drawFlames: (scene: THREE.Scene, start: THREE.Vector3, direction: THREE.Vector3, range: number) => {
         // Enforce absolute mathematical boundary convergence with ProjectileSystem damage cone
-        const halfAngle = Math.acos(COMBAT.FLAMETHROWER_CONE_COS);
+        const halfAngle = _FLAMETHROWER_HALF_ANGLE;
         const baseAngle = Math.atan2(direction.x, direction.z);
         const baseSpeed = 22.0;
 
@@ -520,7 +521,7 @@ export const WeaponFX = {
      * strictly bounded by the gameplay collision cone.
      */
     drawCryoStream: (scene: THREE.Scene, start: THREE.Vector3, direction: THREE.Vector3, range: number) => {
-        const halfAngle = Math.acos(COMBAT.FLAMETHROWER_CONE_COS) * 1.1;
+        const halfAngle = _FLAMETHROWER_HALF_ANGLE * 1.1;
         const baseAngle = Math.atan2(direction.x, direction.z);
         const baseSpeed = 20.0;
 
@@ -635,10 +636,7 @@ export const WeaponFX = {
             attrCore.needsUpdate = true;
 
             // FIXED: Re-compute bounding volumes inline to prevent WebGL frustum culling from dropping the line draw calls
-            activeNode.lineMain.geometry.computeBoundingSphere();
-            activeNode.lineMain.geometry.computeBoundingBox();
-            activeNode.lineCore.geometry.computeBoundingSphere();
-            activeNode.lineCore.geometry.computeBoundingBox();
+            // Note: frustumCulled = false on lightning lines, so bounding sphere/box recomputation is pure wasted CPU!
         }
 
         if (Math.random() < 0.25) {

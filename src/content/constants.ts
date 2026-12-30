@@ -160,9 +160,9 @@ export const SKY_SYSTEM = {
     HEMI_LIGHT: 'HEMI_LIGHT'
 };
 
-// LightSystem (Calibrated for 60 FPS PBR: 8 active local lights + 1 lazy-updated shadow PointLight)
+// LightSystem (Calibrated for 60 FPS PBR: 6 active local lights synced with MAX_PROXIES + 1 lazy shadow PointLight)
 export const LIGHT_SYSTEM = {
-    MAX_VISIBLE_LIGHTS: 8,
+    MAX_VISIBLE_LIGHTS: 6,
     MAX_SHADOW_CASTING_LIGHTS: 1,
     DEFAULT_DISTANCE: 10,
     DEFAULT_COLOR: 0x000000
