@@ -87,6 +87,13 @@ const WildlifeAudio = {
             case WildlifeSpecies.FISH:
                 this._playTone(280, 120, 0.16, 'sine', 0.10, 0.5);
                 break;
+            case WildlifeSpecies.CHICKEN:
+                // Panicked clucking / cackling ("bawk-bawk-bawk-bawk!")
+                this._playTone(540, 860, 0.10, 'triangle', 0.16, 0.25);
+                setTimeout(() => this._playTone(620, 940, 0.11, 'triangle', 0.15, 0.25), 110);
+                setTimeout(() => this._playTone(580, 980, 0.14, 'sawtooth', 0.13, 0.30), 230);
+                setTimeout(() => this._playTone(520, 740, 0.12, 'triangle', 0.11, 0.20), 370);
+                break;
         }
     },
 
@@ -366,6 +373,32 @@ export class WildlifeSystem implements System {
                 if (isLandValid(fx + ox, fz + oz)) {
                     addAnimal(WildlifeSpecies.CROW, fx + ox, fz + oz, gid, i, perchH);
                 }
+            }
+        }
+
+        // 8. HÖNS (Chickens) — Flock at the Egg Farm chicken coop in Sector 2 (+ small escaped farm flock in Sector 0/2)
+        if (sectorIdx === 2) {
+            // Egg Farm is at (275, -175) rotated 135°; coop yard sits right beside it around (287, -163)
+            const coopX = 286;
+            const coopZ = -164;
+            const coopGid = groupCounter++;
+            for (let h = 0; h < 8; h++) {
+                const hx = coopX + (Math.random() - 0.5) * 11;
+                const hz = coopZ + (Math.random() - 0.5) * 11;
+                if (isLandValid(hx, hz)) addAnimal(WildlifeSpecies.CHICKEN, hx, hz, coopGid, h);
+            }
+        }
+        // Additional roaming farm hen group in outer village / meadow
+        {
+            const fAngle = 2.6 + sectorIdx * 1.2;
+            const fDist = 38 + sectorIdx * 12;
+            const cx = Math.cos(fAngle) * fDist;
+            const cz = Math.sin(fAngle) * fDist;
+            const henGid = groupCounter++;
+            for (let h = 0; h < 4; h++) {
+                const hx = cx + (Math.random() - 0.5) * 6;
+                const hz = cz + (Math.random() - 0.5) * 6;
+                if (isLandValid(hx, hz)) addAnimal(WildlifeSpecies.CHICKEN, hx, hz, henGid, h);
             }
         }
 
@@ -1211,15 +1244,32 @@ export class WildlifeSystem implements System {
                 e.y = gY;
             }
 
-            // Animate 4 legs & tail
-            if (e.rig.legs && e.rig.legs.length === 4) {
+            // Animate legs, wings (panicked chicken flapping!) & tail
+            if (e.rig.legs && e.rig.legs.length >= 2) {
                 const isMoving = e.state === WildlifeState.FLEE || e.state === WildlifeState.IDLE;
                 const amp = e.state === WildlifeState.FLEE ? 0.65 : (isMoving ? 0.30 : 0.0);
                 const s = Math.sin(e.animPhase) * amp;
-                e.rig.legs[0].rotation.x = s;
-                e.rig.legs[1].rotation.x = -s;
-                e.rig.legs[2].rotation.x = -s;
-                e.rig.legs[3].rotation.x = s;
+                if (e.rig.legs.length === 4) {
+                    e.rig.legs[0].rotation.x = s;
+                    e.rig.legs[1].rotation.x = -s;
+                    e.rig.legs[2].rotation.x = -s;
+                    e.rig.legs[3].rotation.x = s;
+                } else {
+                    e.rig.legs[0].rotation.x = s * 1.2;
+                    e.rig.legs[1].rotation.x = -s * 1.2;
+                }
+            }
+            if (e.species === WildlifeSpecies.CHICKEN) {
+                if (e.state === WildlifeState.FLEE) {
+                    const flap = Math.abs(Math.sin(e.animPhase * 1.6)) * 1.15;
+                    if (e.rig.wingL) e.rig.wingL.rotation.z = flap;
+                    if (e.rig.wingR) e.rig.wingR.rotation.z = -flap;
+                    // Occasional extra panicked cluck while fleeing
+                    if (Math.random() < delta * 0.9) WildlifeAudio.playStartle(WildlifeSpecies.CHICKEN);
+                } else {
+                    if (e.rig.wingL) e.rig.wingL.rotation.z = 0;
+                    if (e.rig.wingR) e.rig.wingR.rotation.z = 0;
+                }
             }
             if (e.rig.tail) {
                 e.rig.tail.rotation.y = Math.sin(renderTime * 0.006 + e.id) * 0.25;

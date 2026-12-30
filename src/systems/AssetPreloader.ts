@@ -781,13 +781,14 @@ export const AssetPreloader = {
         add(ObjectGenerator.createDeadBody('HUMAN', 0, true), false, true);
 
         // Wildlife & family pet textures/shaders warmup (Pixel blue merle, spotted lynx/deer/moose fur, eye-shine, crows, fish)
-        add(createPixelModel(true), false, true);
+        add(createPixelModel(), false, true);
         add(createSotisModel(true), false, true);
         add(createPanterModel(true), false, true);
         add(createWildlifeModel(WildlifeSpecies.LYNX, 0), false, true);
         add(createWildlifeModel(WildlifeSpecies.DEER, 0), false, true);
         add(createWildlifeModel(WildlifeSpecies.MOOSE, 0), false, true);
         add(createWildlifeModel(WildlifeSpecies.CROW, 0), false, true);
+        add(createWildlifeModel(WildlifeSpecies.CHICKEN, 0), false, true);
         add(createWildlifeModel(WildlifeSpecies.FISH, 0), false, false);
 
         // Representative vehicle shaders (standard car + boat)

@@ -1658,7 +1658,7 @@ export const PoiGenerator = {
         dock.receiveShadow = true;
         group.add(dock);
 
-        // Wooden egg crates & attached chicken pen frame on the west side (-X)
+        // Wooden egg crates & attached Swedish Chicken Coop ("Hönshus") + fenced yard on the west side (-X)
         const woodParts: THREE.BufferGeometry[] = [];
         const crateCoords: [number, number, number][] = [[-5.2, 0.45, 8.4], [-4.2, 0.45, 8.6], [-4.7, 1.25, 8.5], [4.8, 0.45, 8.3]];
         for (let i = 0; i < crateCoords.length; i++) {
@@ -1666,20 +1666,79 @@ export const PoiGenerator = {
             cr.translate(crateCoords[i][0], crateCoords[i][1], crateCoords[i][2]);
             woodParts.push(cr);
         }
-        // Pen fence posts
-        const penPosts: [number, number][] = [[-14.5, -5], [-19.5, -5], [-19.5, 5], [-14.5, 5]];
+        // Chicken run fence posts & rails (open south end so hens & player can roam in/out)
+        const penPosts: [number, number][] = [[-14.5, -5.5], [-20.5, -5.5], [-20.5, 0], [-20.5, 5.5], [-14.5, 5.5]];
         for (let i = 0; i < penPosts.length; i++) {
-            const p = new THREE.BoxGeometry(0.22, 2.0, 0.22);
-            p.translate(penPosts[i][0], 1.0, penPosts[i][1]);
+            const p = new THREE.BoxGeometry(0.20, 1.85, 0.20);
+            p.translate(penPosts[i][0], 0.92, penPosts[i][1]);
             woodParts.push(p);
         }
-        const railN = new THREE.BoxGeometry(5.2, 0.14, 0.14); railN.translate(-17.0, 1.7, -5); woodParts.push(railN);
-        const railS = new THREE.BoxGeometry(5.2, 0.14, 0.14); railS.translate(-17.0, 1.7, 5); woodParts.push(railS);
-        const railW = new THREE.BoxGeometry(0.14, 0.14, 10.2); railW.translate(-19.5, 1.7, 0); woodParts.push(railW);
+        const railN = new THREE.BoxGeometry(6.2, 0.12, 0.12); railN.translate(-17.5, 1.55, -5.5); woodParts.push(railN);
+        const railN2 = new THREE.BoxGeometry(6.2, 0.10, 0.10); railN2.translate(-17.5, 0.65, -5.5); woodParts.push(railN2);
+        const railW = new THREE.BoxGeometry(0.12, 0.12, 11.2); railW.translate(-20.5, 1.55, 0); woodParts.push(railW);
+        const railW2 = new THREE.BoxGeometry(0.10, 0.10, 11.2); railW2.translate(-20.5, 0.65, 0); woodParts.push(railW2);
+        // Slatted wooden chicken ramp leading from the coop door into the run
+        const ramp = new THREE.BoxGeometry(0.75, 0.08, 2.2);
+        ramp.rotateX(0.32);
+        ramp.translate(-17.4, 0.42, -0.35);
+        woodParts.push(ramp);
+        // Feeding trough in the chicken yard
+        const trough = new THREE.BoxGeometry(1.6, 0.26, 0.42);
+        trough.translate(-17.5, 0.13, 3.2);
+        woodParts.push(trough);
+        // Coop stilts (4 legs)
+        for (const [lx, lz] of [[-19.1, -4.3], [-15.7, -4.3], [-19.1, -1.5], [-15.7, -1.5]]) {
+            const stilt = new THREE.BoxGeometry(0.16, 0.72, 0.16);
+            stilt.translate(lx, 0.36, lz);
+            woodParts.push(stilt);
+        }
         const woodMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(woodParts), woodMat);
         woodMesh.castShadow = true;
         woodMesh.receiveShadow = true;
         group.add(woodMesh);
+
+        // Falu-red Chicken Coop house ("Hönshus") with nesting box & snow-dusted gabled roof
+        const coopRedMat = new THREE.MeshStandardMaterial({ color: 0x7a221d, roughness: 0.88, userData: { isSharedAsset: true } });
+        const coopBody = new THREE.Mesh(new THREE.BoxGeometry(3.7, 1.85, 3.0), coopRedMat);
+        coopBody.position.set(-17.4, 1.60, -2.9);
+        coopBody.castShadow = true;
+        coopBody.receiveShadow = true;
+        group.add(coopBody);
+
+        // Side nesting box protrusion
+        const nestBox = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.72, 1.85), coopRedMat);
+        nestBox.position.set(-19.55, 1.25, -2.9);
+        nestBox.castShadow = true;
+        group.add(nestBox);
+
+        // Dark chicken pop-hole opening on south front of coop
+        const popHole = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.82, 0.14), darkMetal);
+        popHole.position.set(-17.4, 1.15, -1.38);
+        group.add(popHole);
+
+        // Snow-dusted pitched roof on the chicken coop
+        const coopRoofMat = MATERIALS.snow || new THREE.MeshStandardMaterial({ color: 0xdce4ee, roughness: 0.9, userData: { isSharedAsset: true } });
+        const roofL = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.16, 3.45), coopRoofMat);
+        roofL.position.set(-18.35, 2.86, -2.9);
+        roofL.rotation.z = 0.42;
+        roofL.castShadow = true;
+        group.add(roofL);
+        const roofR = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.16, 3.45), coopRoofMat);
+        roofR.position.set(-16.45, 2.86, -2.9);
+        roofR.rotation.z = -0.42;
+        roofR.castShadow = true;
+        group.add(roofR);
+
+        // Chicken wire mesh panels on north & west sides of the yard
+        if (MATERIALS.fenceMesh) {
+            const wireN = new THREE.Mesh(new THREE.PlaneGeometry(6.0, 1.55), MATERIALS.fenceMesh);
+            wireN.position.set(-17.5, 0.82, -5.5);
+            group.add(wireN);
+            const wireW = new THREE.Mesh(new THREE.PlaneGeometry(11.0, 1.55), MATERIALS.fenceMesh);
+            wireW.rotation.y = Math.PI / 2;
+            wireW.position.set(-20.5, 0.82, 0);
+            group.add(wireW);
+        }
 
         // Feed hopper bin on east side (+X)
         const hopper = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 0.6, 4.2, 8), darkMetal);
@@ -1689,7 +1748,7 @@ export const PoiGenerator = {
 
         group.userData.colliders = [
             { type: ColliderType.BOX, size: new THREE.Vector3(28, 7, 14) },
-            { type: ColliderType.BOX, size: new THREE.Vector3(5.5, 2.5, 10.5), offset: new THREE.Vector3(-17, 0, 0) }
+            { type: ColliderType.BOX, size: new THREE.Vector3(4.2, 3.0, 3.4), offset: new THREE.Vector3(-17.4, 0, -2.9) }
         ];
         group.userData.effects = [{ type: EffectType.FIRE, smoke: true, intensity: 90, distance: 35, onRoof: true }];
         return group;

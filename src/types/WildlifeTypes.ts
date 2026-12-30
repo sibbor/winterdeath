@@ -12,7 +12,8 @@ export enum WildlifeSpecies {
     DOG = 4,
     CROW = 5,
     FISH = 6,
-    COUNT = 7
+    CHICKEN = 7,
+    COUNT = 8
 }
 
 export enum WildlifeState {
@@ -139,6 +140,20 @@ export const WILDLIFE_SPECS: ReadonlyArray<WildlifeSpeciesSpec> = [
         meatYield: 1,
         isFishYield: true,
         eyeShineColor: 0xaaddff,
+        scale: 1.0
+    },
+    {
+        id: WildlifeSpecies.CHICKEN,
+        key: 'chicken',
+        maxHp: 12,
+        walkSpeed: 1.4,
+        fleeSpeed: 7.4,
+        alertRadius: 13,
+        fleeRadius: 8.5,
+        hitRadius: 0.65,
+        meatYield: 1,
+        isFishYield: false,
+        eyeShineColor: 0xffe088,
         scale: 1.0
     }
 ];

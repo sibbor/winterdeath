@@ -1699,7 +1699,7 @@ export const CharacterModels = {
         } else if (isAnimal) {
             const curled = !!memberData.curledUp;
             if (memberData.id === FamilyMemberID.PIXEL) {
-                body = createPixelModel(curled);
+                body = createPixelModel();
             } else if (memberData.id === FamilyMemberID.PANTER) {
                 body = createPanterModel(curled);
             } else {

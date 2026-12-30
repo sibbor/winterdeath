@@ -256,7 +256,7 @@ export const CHALLENGES: ReadonlyArray<ChallengeDef> = [
         categoryId: ChallengeCategory.WORLD,
         titleKey: 'challenges.wildlife_spotter.title',
         descriptionKey: 'challenges.wildlife_spotter.desc',
-        targets: [2, 5, 7],
+        targets: [2, 5, 8],
         cpRewards: [15, 45, 150]
     },
     {

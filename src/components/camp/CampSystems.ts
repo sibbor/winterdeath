@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { System, SystemID } from '../../systems/System';
 import { CampWorld } from './CampWorld';
 import { PlayerAnimator } from '../../entities/player/PlayerAnimator';
+import { PixelAnimator } from '../../entities/pets/PixelAnimator';
 import { VoiceSounds } from '../../utils/audio/AudioLib';
 import { DataResolver } from '../../core/data/DataResolver';
 import { audioEngine } from '../../utils/audio/AudioEngine';
@@ -82,8 +83,12 @@ export class CampFamilyAnimationSystem implements System {
             fm.animState.renderTime = renderTime;
             fm.animState.simTime = simTime;
 
-            // Curled-up pets (Pixel, Sotis, Panter) gently breathe & twitch tail by the fire!
-            if (fm.mesh?.userData?.race === 'animal' || fm.bodyMesh?.userData?.isCurledPet) {
+            // Pixel uses his full articulated character rig via PixelAnimator (relaxed curled-up pose by the fire, or alert sphinx/sit when food is cooking!)
+            if (fm.id === FamilyMemberID.PIXEL) {
+                const pixelMode = ctx.hasCampFood ? (isSpeaking ? 'bark' : 'lie_sphinx') : (isSpeaking ? 'sit' : 'curl_up');
+                PixelAnimator.update(fm.bodyMesh || fm.mesh, pixelMode, renderTime, dt);
+            } else if (fm.mesh?.userData?.race === 'animal' || fm.bodyMesh?.userData?.isCurledPet) {
+                // Curled-up cats (Sotis, Panter) gently breathe & twitch tail by the fire!
                 const breath = 1.0 + Math.sin(renderTime * 0.0028 + fm.phase) * 0.035;
                 fm.bodyMesh.scale.set(1.0, breath, 1.0);
                 const wRig = fm.bodyMesh?.userData?.wildlifeRig;

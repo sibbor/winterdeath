@@ -41,7 +41,9 @@ import { POIS } from '../../../content/pois';
 import { COLLECTIBLES } from '../../../content/collectibles';
 import { buildPoiPreviewModel } from '../core/PoiPreview';
 import { WildlifeSpecies, WILDLIFE_SPECS } from '../../../types/WildlifeTypes';
-import { createWildlifeModel, createPixelModel } from '../../../utils/assets/models/WildlifeModels';
+import { createWildlifeModel } from '../../../utils/assets/models/WildlifeModels';
+import { PixelAnimator, PixelAnimMode, PIXEL_ANIMATIONS } from '../../../entities/pets/PixelAnimator';
+import { FamilyMemberID } from '../../../content/constants';
 
 interface ScreenModelViewerProps {
     onClose: () => void;
@@ -114,6 +116,7 @@ interface ModelEntry {
     bodyWeightKg?: number;
     isHumanCharacter?: boolean;
     isPlayerCharacter?: boolean;
+    isPixel?: boolean;
     zombieType?: EnemyType;
     bossId?: number;
     weaponId?: HoldableID;
@@ -226,6 +229,7 @@ function buildCatalog(): Record<ModelCategory, ModelEntry[]> {
             bodyWeightKg: m.bodyWeight || 70,
             isHumanCharacter: m.race === 'human',
             isPlayerCharacter: false,
+            isPixel: m.id === FamilyMemberID.PIXEL,
             build: () => CharacterModels.createFamilyMember(m)
         }))
     ];
@@ -333,26 +337,15 @@ function buildCatalog(): Record<ModelCategory, ModelEntry[]> {
         };
     });
 
-    const wildlife: ModelEntry[] = [
-        ...WILDLIFE_SPECS.map((spec) => ({
-            id: `wildlife_${spec.key}`,
-            category: 'wildlife' as ModelCategory,
-            name: t(`wildlife.${spec.key}` as any) || spec.key.toUpperCase(),
-            subtitle: `HP ${spec.maxHp} • ${spec.isFishYield ? t('wildlife.fish') : t('wildlife.meat_label')} x${spec.meatYield}`,
-            accentColor: '#34d399',
-            meta: [`HP ${spec.maxHp}`, `${spec.fleeSpeed} m/s`],
-            build: () => createWildlifeModel(spec.id, 0)
-        })),
-        {
-            id: 'wildlife_pixel_camp',
-            category: 'wildlife' as ModelCategory,
-            name: 'Pixel (Camp)',
-            subtitle: 'Border Collie / Husky • Blue Merle',
-            accentColor: '#7fd8ff',
-            meta: ['Heterochromia', 'Curled'],
-            build: () => createPixelModel(true)
-        }
-    ];
+    const wildlife: ModelEntry[] = WILDLIFE_SPECS.map((spec) => ({
+        id: `wildlife_${spec.key}`,
+        category: 'wildlife' as ModelCategory,
+        name: t(`wildlife.${spec.key}` as any) || spec.key.toUpperCase(),
+        subtitle: `HP ${spec.maxHp} • ${spec.isFishYield ? t('wildlife.fish') : t('wildlife.meat_label')} x${spec.meatYield}`,
+        accentColor: '#34d399',
+        meta: [`HP ${spec.maxHp}`, `${spec.fleeSpeed} m/s`],
+        build: () => createWildlifeModel(spec.id, 0)
+    }));
 
     return { characters, zombies, bosses, weapons, pois, collectibles, wildlife };
 }
@@ -508,6 +501,8 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
     const weaponHeatLevelRef = useRef(0);
     const weaponSpinSpeedRef = useRef(0);
     const charLastShotTimeRef = useRef(0);
+    const [pixelAnimMode, setPixelAnimMode] = useState<PixelAnimMode>('stand');
+    const pixelAnimModeRef = useRef<PixelAnimMode>('stand');
     // Stores original material colors while charring so shared gameplay materials are ALWAYS restored cleanly
     const origMatColorsRef = useRef<Map<THREE.Material, THREE.Color>>(new Map());
     const charColorRef = useRef(new THREE.Color(0x181515));
@@ -1481,6 +1476,10 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                         _studioPerkCtx.isWading = animScratch.isSwimming;
                         PerkFX.stepStatusFX(_studioPerkCtx, delta, now);
                     }
+                } else if (entry.category === 'characters' && entry.isPixel) {
+                    const baseY = model.userData.viewerBaseY ?? 0;
+                    model.position.y = baseY;
+                    PixelAnimator.update(model, pixelAnimModeRef.current, now, delta);
                 } else if (entry.category === 'characters' && !entry.isHumanCharacter) {
                     const baseY = model.userData.viewerBaseY ?? 0;
                     if (dMode !== 'alive' && dMode !== 'gibbed') {
@@ -2245,6 +2244,28 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                     </button>
                 </div>
 
+                {/* PIXEL: All 14 Dog Animations */}
+                {currentItem?.isPixel && animateModel && (
+                    <div className={rowWrap}>
+                        <span className="shrink-0 text-[9px] font-mono uppercase text-sky-400 mr-1">Pixel:</span>
+                        {PIXEL_ANIMATIONS.map((anim) => (
+                            <button
+                                key={anim.id}
+                                onClick={() => {
+                                    UISounds.playClick();
+                                    setPixelAnimMode(anim.id);
+                                    pixelAnimModeRef.current = anim.id;
+                                }}
+                                className={`shrink-0 px-2 py-0.5 text-[10px] font-mono uppercase cursor-pointer transition-colors ${
+                                    pixelAnimMode === anim.id ? 'bg-sky-400 text-black font-bold' : 'text-zinc-400 hover:text-white'
+                                }`}
+                            >
+                                {anim.labelSv}
+                            </button>
+                        ))}
+                    </div>
+                )}
+
                 {/* CHARACTERS: Movement + Buffs + Debuffs + Death + Weapon */}
                 {currentItem?.isHumanCharacter && animateModel && (
                     <>
@@ -2531,6 +2552,74 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                 </div>
             </header>
 
+            {/* Top Model & Sector Sub-Menu (directly underneath the selected Category bar!) */}
+            <nav className="relative z-20 bg-black/92 border-b border-white/10 px-3 sm:px-4 py-1.5 sm:py-2 flex flex-col gap-1.5">
+                {isSectorFiltered && availableSectors.length > 0 && (
+                    <div className={`flex items-center gap-1.5 overflow-x-auto ${isMobileDevice ? 'justify-start' : 'justify-center'}`}>
+                        {availableSectors.map((sec) => {
+                            const active = sec === (availableSectors.includes(selectedSector) ? selectedSector : availableSectors[0]);
+                            return (
+                                <button
+                                    key={sec}
+                                    onClick={() => handleSectorChange(sec)}
+                                    className={`shrink-0 px-2.5 py-1 text-[10px] sm:text-[11px] font-mono uppercase tracking-widest border transition-all cursor-pointer ${
+                                        active
+                                            ? 'bg-amber-500/90 border-amber-300 text-black font-black shadow-[0_0_12px_rgba(245,158,11,0.35)]'
+                                            : 'bg-zinc-900/80 border-white/10 text-zinc-400 hover:text-white hover:border-white/30'
+                                    }`}
+                                >
+                                    {t('ui.sector')} {sec}
+                                </button>
+                            );
+                        })}
+                    </div>
+                )}
+                <div className={`flex items-center gap-1.5 sm:gap-2 overflow-x-auto pb-0.5 ${isMobileDevice ? 'justify-start' : 'justify-center'}`}>
+                    {items.map((item, idx) => {
+                        const isSelected = idx === selectedIndex;
+                        return (
+                            <button
+                                key={item.id}
+                                onClick={() => {
+                                    UISounds.playClick();
+                                    cancelPendingAnim();
+                                    audioEngine.stopAllGameplayLoops(0.1);
+                                    setSelectedIndex(idx);
+                                    setDeathMode('alive');
+                                    deathModeRef.current = 'alive';
+                                    setCharAnimMode('idle');
+                                    charAnimModeRef.current = 'idle';
+                                    setPixelAnimMode('stand');
+                                    pixelAnimModeRef.current = 'stand';
+                                    setCharStatusFlags(0);
+                                    charStatusFlagsRef.current = 0;
+                                    setEnemyMoveMode('idle');
+                                    enemyMoveModeRef.current = 'idle';
+                                    setEnemyDebuffFlags(0);
+                                    enemyDebuffFlagsRef.current = 0;
+                                    PerkFX.reset();
+                                    EnemyStatusFX.resetAudioTimers();
+                                    activeAttackRef.current = null;
+                                    setWeaponAutoFire(false);
+                                    weaponAutoFireRef.current = false;
+                                    setWeaponOverheat(false);
+                                    weaponOverheatRef.current = false;
+                                    studioFxCtxRef.current?.clear();
+                                }}
+                                className={`shrink-0 px-2.5 sm:px-3 py-1 sm:py-1.5 border text-left transition-all cursor-pointer flex items-center gap-1.5 ${
+                                    isSelected
+                                        ? 'bg-white text-black border-white font-black shadow-[0_0_15px_rgba(255,255,255,0.25)]'
+                                        : 'bg-zinc-900/90 text-zinc-300 border-white/10 hover:border-white/35 hover:text-white'
+                                }`}
+                            >
+                                <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: item.accentColor }} />
+                                <span className="text-[10px] sm:text-xs font-mono uppercase tracking-wider whitespace-nowrap">{item.name}</span>
+                            </button>
+                        );
+                    })}
+                </div>
+            </nav>
+
             {/* Main 3D Viewport + Desktop Overlay Controls */}
             <div className="relative flex-1 w-full overflow-hidden">
                 <div ref={mountRef} className="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing" />
@@ -2579,76 +2668,10 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                 </button>
             </div>
 
-            {/* Mobile Portrait Bottom Controls Dock (directly above Model Selector, keeping 3D viewport clean!) */}
-            <div className="flex sm:hidden flex-col gap-1 px-2.5 py-2 bg-black/90 border-t border-white/10 px-2.5 py-2 z-20">
+            {/* Mobile Portrait Bottom Controls Dock (keeping 3D viewport clean!) */}
+            <div className="flex sm:hidden flex-col gap-1 px-2.5 py-2 bg-black/90 border-t border-white/10 z-20">
                 {renderStudioControls(true)}
             </div>
-
-            {/* Bottom Model Selector Strip */}
-            <footer className="relative z-20 bg-black/92 border-t border-white/10 px-3 sm:px-4 py-2 sm:py-3 flex flex-col gap-2">
-                {isSectorFiltered && availableSectors.length > 0 && (
-                    <div className={`flex items-center gap-1.5 overflow-x-auto ${isMobileDevice ? 'justify-start' : 'justify-center'}`}>
-                        {availableSectors.map((sec) => {
-                            const active = sec === (availableSectors.includes(selectedSector) ? selectedSector : availableSectors[0]);
-                            return (
-                                <button
-                                    key={sec}
-                                    onClick={() => handleSectorChange(sec)}
-                                    className={`shrink-0 px-2.5 py-1 text-[10px] sm:text-[11px] font-mono uppercase tracking-widest border transition-all cursor-pointer ${
-                                        active
-                                            ? 'bg-amber-500/90 border-amber-300 text-black font-black shadow-[0_0_12px_rgba(245,158,11,0.35)]'
-                                            : 'bg-zinc-900/80 border-white/10 text-zinc-400 hover:text-white hover:border-white/30'
-                                    }`}
-                                >
-                                    {t('ui.sector')} {sec}
-                                </button>
-                            );
-                        })}
-                    </div>
-                )}
-                <div className={`flex items-center gap-2 overflow-x-auto pb-0.5 ${isMobileDevice ? 'justify-start' : 'justify-center'}`}>
-                    {items.map((item, idx) => {
-                        const isSelected = idx === selectedIndex;
-                        return (
-                            <button
-                                key={item.id}
-                                onClick={() => {
-                                    UISounds.playClick();
-                                    cancelPendingAnim();
-                                    audioEngine.stopAllGameplayLoops(0.1);
-                                    setSelectedIndex(idx);
-                                    setDeathMode('alive');
-                                    deathModeRef.current = 'alive';
-                                    setCharAnimMode('idle');
-                                    charAnimModeRef.current = 'idle';
-                                    setCharStatusFlags(0);
-                                    charStatusFlagsRef.current = 0;
-                                    setEnemyMoveMode('idle');
-                                    enemyMoveModeRef.current = 'idle';
-                                    setEnemyDebuffFlags(0);
-                                    enemyDebuffFlagsRef.current = 0;
-                                    PerkFX.reset();
-                                    EnemyStatusFX.resetAudioTimers();
-                                    activeAttackRef.current = null;
-                                    setWeaponAutoFire(false);
-                                    weaponAutoFireRef.current = false;
-                                    setWeaponOverheat(false);
-                                    weaponOverheatRef.current = false;
-                                    studioFxCtxRef.current?.clear();
-                                }}
-                                className={`shrink-0 px-3 sm:px-3.5 py-1.5 sm:py-2 border text-left transition-all cursor-pointer flex items-center gap-2 ${
-                                    isSelected
-                                        ? 'bg-white text-black border-white font-black shadow-[0_0_15px_rgba(255,255,255,0.25)]'
-                                        : 'bg-zinc-900/90 text-zinc-300 border-white/10 hover:border-white/35 hover:text-white'
-                                }`}
-                            >
-                                <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: item.accentColor }} />
-                                <span className="text-[11px] sm:text-xs font-mono uppercase tracking-wider whitespace-nowrap">{item.name}</span>
-                            </button>
-                        );
-                    })}
-                </div>
-            </footer>
         </div>
     );
 };
