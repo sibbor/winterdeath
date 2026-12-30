@@ -40,6 +40,8 @@ import { TREE_WIND_UNIFORMS } from '../../../utils/assets/materials_wind';
 import { POIS } from '../../../content/pois';
 import { COLLECTIBLES } from '../../../content/collectibles';
 import { buildPoiPreviewModel } from '../core/PoiPreview';
+import { WildlifeSpecies, WILDLIFE_SPECS } from '../../../types/WildlifeTypes';
+import { createWildlifeModel, createPixelModel } from '../../../utils/assets/models/WildlifeModels';
 
 interface ScreenModelViewerProps {
     onClose: () => void;
@@ -48,7 +50,7 @@ interface ScreenModelViewerProps {
 
 const _studioZero = new THREE.Vector3(0, 0, 0);
 
-type ModelCategory = 'characters' | 'zombies' | 'bosses' | 'weapons' | 'pois' | 'collectibles';
+type ModelCategory = 'characters' | 'zombies' | 'bosses' | 'weapons' | 'pois' | 'collectibles' | 'wildlife';
 type CharAnimMode = 'idle' | 'walk' | 'run' | 'strafe' | 'dodge' | 'swim' | 'campfire';
 type EnemyMoveMode = 'idle' | 'wander' | 'chase' | 'drown';
 
@@ -331,7 +333,28 @@ function buildCatalog(): Record<ModelCategory, ModelEntry[]> {
         };
     });
 
-    return { characters, zombies, bosses, weapons, pois, collectibles };
+    const wildlife: ModelEntry[] = [
+        ...WILDLIFE_SPECS.map((spec) => ({
+            id: `wildlife_${spec.key}`,
+            category: 'wildlife' as ModelCategory,
+            name: t(`wildlife.${spec.key}` as any) || spec.key.toUpperCase(),
+            subtitle: `HP ${spec.maxHp} • ${spec.isFishYield ? t('wildlife.fish') : t('wildlife.meat_label')} x${spec.meatYield}`,
+            accentColor: '#34d399',
+            meta: [`HP ${spec.maxHp}`, `${spec.fleeSpeed} m/s`],
+            build: () => createWildlifeModel(spec.id, 0)
+        })),
+        {
+            id: 'wildlife_pixel_camp',
+            category: 'wildlife' as ModelCategory,
+            name: 'Pixel (Camp)',
+            subtitle: 'Border Collie / Husky • Blue Merle',
+            accentColor: '#7fd8ff',
+            meta: ['Heterochromia', 'Curled'],
+            build: () => createPixelModel(true)
+        }
+    ];
+
+    return { characters, zombies, bosses, weapons, pois, collectibles, wildlife };
 }
 
 function computeVisibleBox(root: THREE.Object3D): THREE.Box3 {
@@ -2153,6 +2176,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         { id: 'weapons', label: t('ui.mv_weapons'), count: catalog.weapons.length },
         { id: 'pois', label: t('ui.mv_pois'), count: catalog.pois.length },
         { id: 'collectibles', label: t('ui.mv_collectibles'), count: catalog.collectibles.length },
+        { id: 'wildlife', label: t('ui.mv_wildlife'), count: catalog.wildlife.length },
     ];
 
     const enemyMoveModes: { id: EnemyMoveMode; label: string }[] = currentItem?.category === 'zombies'

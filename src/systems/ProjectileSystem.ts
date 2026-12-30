@@ -13,6 +13,7 @@ import { EnemyManager } from '../entities/enemies/EnemyManager';
 import { ProjectileRenderer } from '../core/renderers/ProjectileRenderer';
 import { WeaponFX } from './WeaponFX';
 import { CareerStatsSystem } from './CareerStatsSystem';
+import { WildlifeSystem } from './WildlifeSystem';
 import { GamePlaySounds, WeaponSounds } from '../utils/audio/AudioLib';
 import { audioEngine } from '../utils/audio/AudioEngine';
 import { SoundID } from '../utils/audio/AudioTypes';
@@ -558,6 +559,11 @@ export class ProjectileSystem implements System {
                 }
             }
 
+            // Check wildlife hunting hits if bullet didn't already hit an enemy/obstacle
+            if (!despawn && WildlifeSystem.hitPoint(session, pool.posX[i], pool.posZ[i], 0.45, pool.damage[i])) {
+                despawn = true;
+            }
+
             if (despawn) {
                 this.despawnProjectile(i);
                 i--;
@@ -668,6 +674,11 @@ export class ProjectileSystem implements System {
         if (hitCount > 0) {
             CareerStatsSystem.recordHit(this.session, pool.weaponId[idx]);
             CareerStatsSystem.recordUniqueEnemiesHitByExplosive(this.session, hitCount);
+        }
+
+        // Explosions also hit wildlife in blast radius
+        if (pool.damage[idx] > 0) {
+            WildlifeSystem.hitPoint(this.session, px, pz, radius, pool.damage[idx]);
         }
 
         const groundY = this.session.engine.systems.ground

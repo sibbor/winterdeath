@@ -6,6 +6,8 @@ import { VoiceSounds } from '../../utils/audio/AudioLib';
 import { DataResolver } from '../../core/data/DataResolver';
 import { audioEngine } from '../../utils/audio/AudioEngine';
 import { SoundID } from '../../utils/audio/AudioTypes';
+import { FamilyMemberID } from '../../content/constants';
+import { t } from '../../utils/i18n';
 
 // Module-level scratchpads for Zero-GC
 const _v1 = new THREE.Vector3();
@@ -19,9 +21,9 @@ export class CampEffectsSystem implements System {
     enabled = true;
 
     update(ctx: any, dt: number, simTime: number, renderTime: number): void {
-        const { scene, envState } = ctx;
+        const { scene, envState, activeMembers } = ctx;
         if (envState) {
-            CampWorld.updateEffects(scene, envState, dt, renderTime);
+            CampWorld.updateEffects(scene, envState, dt, renderTime, activeMembers);
         }
     }
 }
@@ -80,8 +82,18 @@ export class CampFamilyAnimationSystem implements System {
             fm.animState.renderTime = renderTime;
             fm.animState.simTime = simTime;
 
-            // Pass bodyMesh (which holds userData.rig) so articulated arms, legs, torso & head animate cleanly!
-            PlayerAnimator.update((fm.bodyMesh || fm.mesh) as any, fm.animState, renderTime, dt);
+            // Curled-up pets (Pixel, Sotis, Panter) gently breathe & twitch tail by the fire!
+            if (fm.mesh?.userData?.race === 'animal' || fm.bodyMesh?.userData?.isCurledPet) {
+                const breath = 1.0 + Math.sin(renderTime * 0.0028 + fm.phase) * 0.035;
+                fm.bodyMesh.scale.set(1.0, breath, 1.0);
+                const wRig = fm.bodyMesh?.userData?.wildlifeRig;
+                if (wRig?.tail) {
+                    wRig.tail.rotation.z = 1.1 + Math.sin(renderTime * 0.0035 + fm.phase) * 0.08;
+                }
+            } else {
+                // Pass bodyMesh (which holds userData.rig) so articulated arms, legs, torso & head animate cleanly!
+                PlayerAnimator.update((fm.bodyMesh || fm.mesh) as any, fm.animState, renderTime, dt);
+            }
 
             const isHov = hoveredId === (fm.mesh.userData.id);
             const hoverIntensity = isHov ? 0.5 + Math.sin(renderTime * 0.005) * 0.5 : 0;
@@ -119,7 +131,8 @@ export class CampChatterSystem implements System {
             nextWildlifeTime.set(renderTime + 30000 + Math.random() * 60000);
         }
 
-        // 2. Chatter Generation
+        // 2. Chatter Generation (includes creative cooking-only dialogues when meat/fish is simmering in the Camp pot!)
+        const hasCampFood = !!ctx.hasCampFood;
         if (renderTime > nextChatterTime.val && activeMembers.length > 1 && familyMembers && familyMembers.length > 0) {
             const numSpeakers = 1 + Math.floor(Math.random() * 2.5);
             let delayOffset = 0;
@@ -127,7 +140,27 @@ export class CampChatterSystem implements System {
                 const speaker = activeMembers[Math.floor(Math.random() * activeMembers.length)];
                 if (!speaker || !speaker.mesh) continue;
 
-                const lines = DataResolver.getChatterLines(speaker.id);
+                let lines: string[] = [];
+                if (hasCampFood && Math.random() < 0.65) {
+                    const keyMap: Record<number, string> = {
+                        [FamilyMemberID.JORDAN]: 'camp.cooking_chatter.jordan',
+                        [FamilyMemberID.LOKE]: 'camp.cooking_chatter.loke',
+                        [FamilyMemberID.ESMERALDA]: 'camp.cooking_chatter.esmeralda',
+                        [FamilyMemberID.NATHALIE]: 'camp.cooking_chatter.nathalie',
+                        [FamilyMemberID.ROBERT]: 'camp.cooking_chatter.robert',
+                        [FamilyMemberID.SOTIS]: 'camp.cooking_chatter.sotis',
+                        [FamilyMemberID.PANTER]: 'camp.cooking_chatter.panter',
+                        [FamilyMemberID.PIXEL]: 'camp.cooking_chatter.pixel'
+                    };
+                    const cookLines = t((keyMap[speaker.id] || 'camp.cooking_chatter.generic') as any) as unknown;
+                    if (Array.isArray(cookLines) && cookLines.length > 0) {
+                        lines = cookLines;
+                    }
+                }
+                if (lines.length === 0) {
+                    lines = DataResolver.getChatterLines(speaker.id);
+                }
+                if (!lines || lines.length === 0) continue;
                 const text = lines[Math.floor(Math.random() * lines.length)];
                 const duration = 2000 + text.length * 60;
 

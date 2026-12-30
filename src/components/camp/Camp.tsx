@@ -218,6 +218,14 @@ const Camp: React.FC<CampProps> = ({ stats, currentLoadout, onSaveStats, current
 
             envStateRef.current = envState;
 
+            // Show Camp cooking pot over the fire whenever meat or fish has been gathered!
+            const sb = statsRef.current?.statsBuffer;
+            const hasFood = !!(sb && ((sb[StatID.CAMP_MEAT] || 0) + (sb[StatID.CAMP_FISH] || 0) > 0));
+            if (envState?.cookingPot) {
+                envState.cookingPot.visible = hasFood || debugModeRef.current;
+            }
+            (_campCtx as any).hasCampFood = hasFood || debugModeRef.current;
+
             // Setup Family Members
             const setupFamily = () => {
                 const curDebug = (window as any).HudStore?.getState().debugMode ?? debugModeRef.current;

@@ -8,8 +8,7 @@ export const VitalsPanel = React.memo(({ isMobileDevice, hpBarRef, hpTextRef, st
             <div
                 className="absolute inset-0 pointer-events-none animate-fadeIn"
                 style={{
-                    background: 'radial-gradient(50% 50% at 50% 50%, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.65) 60%, transparent 100%)',
-                    filter: 'blur(16px)',
+                    background: 'radial-gradient(60% 55% at 50% 50%, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.55) 55%, transparent 100%)',
                     transform: 'scaleX(1.4) scaleY(1.15)'
                 }}
             />

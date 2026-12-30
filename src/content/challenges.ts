@@ -53,8 +53,13 @@ export enum ChallengeID {
     VETERAN = 18,
     UNTOUCHABLE = 19,
 
+    // WILDLIFE (3 tiers: Bronze / Silver / Gold)
+    WILDLIFE_SPOTTER = 20,
+    HUNTER = 21,
+    ANGLER = 22,
+
     // NUMBER OF CHALLENGES
-    COUNT = 20
+    COUNT = 23
 }
 
 /**
@@ -243,5 +248,31 @@ export const CHALLENGES: ReadonlyArray<ChallengeDef> = [
         descriptionKey: 'challenges.untouchable.desc',
         targets: [5, 10, 20],
         cpRewards: [20, 50, 200]
+    },
+
+    // --- WILDLIFE (3 tiers: Bronze, Silver, Gold) ---
+    {
+        id: ChallengeID.WILDLIFE_SPOTTER,
+        categoryId: ChallengeCategory.WORLD,
+        titleKey: 'challenges.wildlife_spotter.title',
+        descriptionKey: 'challenges.wildlife_spotter.desc',
+        targets: [2, 5, 7],
+        cpRewards: [15, 45, 150]
+    },
+    {
+        id: ChallengeID.HUNTER,
+        categoryId: ChallengeCategory.WORLD,
+        titleKey: 'challenges.hunter.title',
+        descriptionKey: 'challenges.hunter.desc',
+        targets: [1, 5, 20],
+        cpRewards: [15, 45, 150]
+    },
+    {
+        id: ChallengeID.ANGLER,
+        categoryId: ChallengeCategory.WORLD,
+        titleKey: 'challenges.angler.title',
+        descriptionKey: 'challenges.angler.desc',
+        targets: [1, 5, 20],
+        cpRewards: [15, 45, 150]
     }
 ];

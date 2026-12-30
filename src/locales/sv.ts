@@ -154,6 +154,10 @@ export const sv = {
         interact_pickup_collectible: "PLOCKA UPP FÖREMÅL",
         interact_open_chest: "ÖPPNA KISTA",
         interact_knock_on_port: "KNACKA PÅ DÖRREN",
+        interact_skin_animal: "STYCKA BYTET",
+        interact_fish: "FISKA (KLICKA PÅ FLÖTET)",
+        interact_fishing_bite: "NAPP! KLICKA PÅ FLÖTET!",
+        mv_wildlife: "DJUR",
         interact_blow_up_bus: "SPRÄNG BUSSEN",
         plant_explosives: "PLACERA SPRÄNGLADDNING",
         planting_explosives: "Placerar sprängämnen...",
@@ -574,7 +578,10 @@ export const sv = {
         sharpshooter: { title: "Skarpskytt", desc: "Eliminera {target} fiender från långt håll (25 meter)" },
         survivor: { title: "Överlevare", desc: "Överlev totalt {target} minuter över alla sektorer." },
         veteran: { title: "Veteran", desc: "Nå spelarnivå {target}" },
-        untouchable: { title: "Oåtkomlig", desc: "Uppnå en killstreak på {target}" }
+        untouchable: { title: "Oåtkomlig", desc: "Uppnå en killstreak på {target}" },
+        wildlife_spotter: { title: "Vildmarksspårare", desc: "Upptäck {target} unika djurarter i vildmarken." },
+        hunter: { title: "Jägare", desc: "Jaga och fäll {target} vilda djur." },
+        angler: { title: "Sportfiskare", desc: "Dra upp {target} fiskar från strandkanten." }
     },
     report: {
         damage: {
@@ -714,6 +721,11 @@ export const sv = {
             title: "Vinterben",
             description: "10% skaderesistans",
             prerequisite: "Rädda Nathalie"
+        },
+        WELL_FED: {
+            title: "Mätt & Belåten",
+            description: "+10% Max HP och +10% Max Uthållighet",
+            prerequisite: "Mat lagas i grytan i lägret"
         },
 
         // Buffs
@@ -952,12 +964,72 @@ export const sv = {
         daughter: "Dotter",
         wife: "Fru",
         cat: "Katt",
+        dog: "Hund",
         loke: "Loke",
         jordan: "Jordan",
         esmeralda: "Esmeralda",
         nathalie: "Nathalie",
         sotis: "Sotis",
-        panter: "Panter"
+        panter: "Panter",
+        pixel: "Pixel"
+    },
+    wildlife: {
+        lynx: "Lodjur",
+        deer: "Rådjur",
+        moose: "Älg",
+        cat: "Katt",
+        dog: "Hund",
+        crow: "Kråka",
+        fish: "Fisk",
+        meat_label: "Kött",
+        meat_added: "Kött tillagt i ryggsäcken",
+        fish_added: "Fisk tillagd i ryggsäcken",
+        discovered_prefix: "DJUR UPPTÄCKT:"
+    },
+    camp: {
+        cooking_chatter: {
+            generic: [
+                "Åh, det här kommer bli så gott!",
+                "Jag är så hungrig...",
+                "Det vattnas i munnen!",
+                "Shit vad det luktar gott!",
+                "Äntligen riktig varm mat!"
+            ],
+            robert: [
+                "Det doftar magiskt från grytan.",
+                "Snart klara, håll ut allihopa!",
+                "En varm gryta i vinterkylan — det här behövde vi.",
+                "Jakten gav utdelning!"
+            ],
+            loke: [
+                "Shit vad det luktar gott!",
+                "Är grytan klar snart? Min mage kurrar!",
+                "Det vattnas i munnen, pappa!",
+                "Bättre än konserver alla dagar i veckan."
+            ],
+            jordan: [
+                "KÖTT!",
+                "MUMS!",
+                "MAT! MUMS!",
+                "GOTT! KÖTT!",
+                "HUNGRIG!"
+            ],
+            esmeralda: [
+                "Åh, det här kommer bli så gott!",
+                "Shit vad det luktar gott över elden!",
+                "Jag är vrålhungrig... får man smaka lite?",
+                "Det vattnas i munnen på riktigt!"
+            ],
+            nathalie: [
+                "Åh, det här kommer bli så gott — bara några minuter till.",
+                "Håll skålarna redo, snart äter vi!",
+                "Varm gryta håller kylan borta. Bra jobbat, Robert!",
+                "Det doftar underbart, eller hur?"
+            ],
+            sotis: ["Mjaaau! *Stirrar på grytan*", "*Slickar sig om nosen*"],
+            panter: ["Mrow! *Sniffar i luften*", "*Spinner högt vid elden*"],
+            pixel: ["Voff! *Tittar bedjande på grytan*", "*Viftar ivrigt på svansen*", "*Sniffar mot maten*"]
+        }
     },
     // DON'T AUTO-TRANSLATE 'chatter'
     chatter: {
@@ -967,7 +1039,8 @@ export const sv = {
         esmeralda: ["Kan vi laga min telefon?", "Jag behöver smink.", "Pappa, du ser trött ut.", "Jag önskar att vi kunde åka hem.", "Jag hatar den här kylan.", "Jag fixade masten!", "Älskar er!"],
         nathalie: ["Vi är tillsammans, det är det som räknas.", "Schss nu, försök sova.", "Jag tar nästa vakt.", "Robert, var försiktig där ute.", "Min modiga familj.", "Håll dig nära värmen.", "Jag älskar er alla."],
         sotis: ["Mjau."],
-        panter: ["Mjau?"]
+        panter: ["Mjau?"],
+        pixel: ["Voff!", "*Viftar på svansen*", "*Gäspar och kurar ihop sig*"]
     },
     clues: {
         "0": {

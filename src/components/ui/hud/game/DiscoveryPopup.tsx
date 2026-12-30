@@ -293,11 +293,11 @@ const DiscoveryPopup: React.FC<DiscoveryPopupProps> = React.memo(({ onOpenAdvent
 
       <style>{`
                 @keyframes discovery-pop {
-                    0% { opacity: 0; transform: translateX(-50%) translateY(40px) scale(0.85); filter: blur(10px); }
-                    10% { opacity: 1; transform: translateX(-50%) translateY(0) scale(1.05); filter: blur(0px); }
-                    15% { transform: translateX(-50%) scale(1); filter: blur(0px); }
-                    85% { opacity: 1; transform: translateX(-50%) translateY(-5px) scale(1); filter: blur(0px); }
-                    100% { opacity: 0; transform: translateX(-50%) translateY(-25px) scale(0.95); }
+                    0% { opacity: 0; transform: translate3d(-50%, 40px, 0) scale(0.85); }
+                    10% { opacity: 1; transform: translate3d(-50%, 0, 0) scale(1.05); }
+                    15% { transform: translate3d(-50%, 0, 0) scale(1); }
+                    85% { opacity: 1; transform: translate3d(-50%, -5px, 0) scale(1); }
+                    100% { opacity: 0; transform: translate3d(-50%, -25px, 0) scale(0.95); }
                 }
             `}</style>
     </div>

@@ -70,8 +70,9 @@ export enum SystemID {
 
     DISCOVERY_SYSTEM = 48,
     PLAYER_MANAGER = 49,
+    WILDLIFE = 50,
 
-    COUNT = 50
+    COUNT = 51
 }
 
 export const getSystemName = (id: SystemID): string => {

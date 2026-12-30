@@ -233,6 +233,7 @@ export enum FamilyMemberID {
     NATHALIE = 3,
     SOTIS = 4,
     PANTER = 5,
+    PIXEL = 6,
     ROBERT = 100,
     UNKNOWN = 200,
     RADIO = 201
@@ -262,6 +263,7 @@ export const SPEAKER_NAME_MAP: Record<string, FamilyMemberID> = {
     'Nathalie': FamilyMemberID.NATHALIE,
     'Sotis': FamilyMemberID.SOTIS,
     'Panter': FamilyMemberID.PANTER,
+    'Pixel': FamilyMemberID.PIXEL,
     'Unknown': FamilyMemberID.UNKNOWN,
     'Radio': FamilyMemberID.RADIO
 };
@@ -277,6 +279,7 @@ export const SPEAKER_ID_TO_KEY: Record<FamilyMemberID, string> = {
     [FamilyMemberID.NATHALIE]: 'nathalie',
     [FamilyMemberID.SOTIS]: 'sotis',
     [FamilyMemberID.PANTER]: 'panter',
+    [FamilyMemberID.PIXEL]: 'pixel',
     [FamilyMemberID.UNKNOWN]: 'unknown',
     [FamilyMemberID.RADIO]: 'radio'
 };
@@ -286,8 +289,9 @@ export const FAMILY_MEMBERS = [
     { id: FamilyMemberID.JORDAN, name: 'Jordan', race: 'human', gender: 'male', title: 'family.son', color: { num: 0x4ade80, str: '#4ade80' } as const, scale: 0.5, bodyMass: 0.5, bodyWeight: 18.0 },
     { id: FamilyMemberID.ESMERALDA, name: 'Esmeralda', race: 'human', gender: 'female', title: 'family.daughter', color: { num: 0xe879f9, str: '#e879f9' } as const, scale: 0.8, bodyMass: 0.8, bodyWeight: 50.0 },
     { id: FamilyMemberID.NATHALIE, name: 'Nathalie', race: 'human', gender: 'female', title: 'family.wife', color: { num: 0xf43f5e, str: '#f43f5e' } as const, scale: 0.95, bodyMass: 0.95, bodyWeight: 69.0 },
-    { id: FamilyMemberID.SOTIS, name: 'Sotis', race: 'animal', gender: 'female', title: 'family.cat', color: { num: 0xcccccc, str: '#cccccc' } as const, scale: 0.6, bodyMass: 0.2, bodyWeight: 4.0 },
-    { id: FamilyMemberID.PANTER, name: 'Panter', race: 'animal', gender: 'male', title: 'family.cat', color: { num: 0x222222, str: '#222222' } as const, scale: 0.6, bodyMass: 0.2, bodyWeight: 4.0 }
+    { id: FamilyMemberID.SOTIS, name: 'Sotis', race: 'animal', gender: 'female', title: 'family.cat', color: { num: 0x6b717a, str: '#6b717a' } as const, scale: 0.65, bodyMass: 0.2, bodyWeight: 4.0 },
+    { id: FamilyMemberID.PANTER, name: 'Panter', race: 'animal', gender: 'male', title: 'family.cat', color: { num: 0x16171c, str: '#16171c' } as const, scale: 0.68, bodyMass: 0.2, bodyWeight: 4.5 },
+    { id: FamilyMemberID.PIXEL, name: 'Pixel', race: 'animal', gender: 'male', title: 'family.dog', color: { num: 0xaeb4bc, str: '#aeb4bc' } as const, scale: 0.85, bodyMass: 0.35, bodyWeight: 16.0 }
 ];
 
 /**
@@ -309,7 +313,8 @@ export const VOICE_PARAMS_MAP: Record<number, VoiceParams> = {
     [FamilyMemberID.ESMERALDA]: { baseFreq: 450, oscType: 'sine', pitchScale: 1.25 },
     [FamilyMemberID.NATHALIE]: { baseFreq: 380, oscType: 'sine', pitchScale: 1.05 },
     [FamilyMemberID.SOTIS]: { baseFreq: 700, oscType: 'sine', pitchScale: 1.66 },
-    [FamilyMemberID.PANTER]: { baseFreq: 700, oscType: 'sine', pitchScale: 1.66 },
+    [FamilyMemberID.PANTER]: { baseFreq: 640, oscType: 'sine', pitchScale: 1.52 },
+    [FamilyMemberID.PIXEL]: { baseFreq: 340, oscType: 'triangle', pitchScale: 1.15 },
     [FamilyMemberID.UNKNOWN]: { baseFreq: 200, oscType: 'triangle', pitchScale: 1.0 },
     [FamilyMemberID.RADIO]: { baseFreq: 150, oscType: 'sawtooth', pitchScale: 1.0 },
 };

@@ -37,7 +37,7 @@ const FpsCounter: React.FC = React.memo(() => {
                 paddingTop: 'max(0.25rem, env(safe-area-inset-top))',
                 paddingRight: 'max(0.75rem, env(safe-area-inset-right))'
             }}
-            className="fixed top-0 right-0 z-[9998] bg-black/75 text-white/85 pl-3 pb-1 font-mono text-[11px] select-none backdrop-blur-md border-l border-b border-white/15 rounded-bl-lg pointer-events-none flex items-center gap-3"
+            className="fixed top-0 right-0 z-[9998] bg-black/80 text-white/85 pl-3 pb-1 font-mono text-[11px] select-none border-l border-b border-white/15 rounded-bl-lg pointer-events-none flex items-center gap-3"
         >
             <div className="flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />

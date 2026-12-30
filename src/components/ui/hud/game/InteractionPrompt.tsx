@@ -62,6 +62,21 @@ const PROMPT_CONFIG_MAP: Record<number, PromptConfig> = {
         key: 'ui.interact_knock_on_port',
         fullContainerClass: CONTAINER_BASE_CLASS + " text-white",
         fullKeyClass: KEY_BASE_CLASS + " border-white/30 text-white"
+    },
+    [InteractionPromptId.SKIN_ANIMAL]: {
+        key: 'ui.interact_skin_animal',
+        fullContainerClass: CONTAINER_BASE_CLASS + " text-amber-400",
+        fullKeyClass: KEY_BASE_CLASS + " border-amber-500/40 text-amber-400"
+    },
+    [InteractionPromptId.FISH]: {
+        key: 'ui.interact_fish',
+        fullContainerClass: CONTAINER_BASE_CLASS + " text-sky-400",
+        fullKeyClass: KEY_BASE_CLASS + " border-sky-500/40 text-sky-400"
+    },
+    [InteractionPromptId.FISHING_BITE]: {
+        key: 'ui.interact_fishing_bite',
+        fullContainerClass: CONTAINER_BASE_CLASS + " text-emerald-400 animate-pulse",
+        fullKeyClass: KEY_BASE_CLASS + " border-emerald-500/50 text-emerald-400"
     }
 };
 

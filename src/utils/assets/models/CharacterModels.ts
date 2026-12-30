@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GEOMETRY } from '../geometry';
 import { PLAYER_CHARACTER, FLASHLIGHT, FamilyMemberID } from '../../../content/constants';
+import { createPixelModel, createSotisModel, createPanterModel } from './WildlifeModels';
 import { HoldableID, ToolID, WeaponID } from '../../../entities/player/CombatTypes';
 import { WeaponHoldStyle, WeaponModels } from './WeaponModels';
 import { HairShader } from '../HairShader';
@@ -1683,9 +1684,9 @@ export const CharacterModels = {
         const isAnimal = memberData.race === 'animal';
         const rawScale = memberData.scale || 1.0;
         // Gently lift child visual scale so Jordan (0.5 -> 0.65) and Loke (0.7 -> 0.80) read well next to camp & world props
-        const scale = isAnimal ? rawScale * 2.0 : (0.30 + rawScale * 0.70);
-        const geometryHeight = isAnimal ? 0.5 : HUMAN_HEIGHT;
-        const baseY = geometryHeight / 2;
+        const scale = isAnimal ? (rawScale * 1.45) : (0.30 + rawScale * 0.70);
+        const geometryHeight = isAnimal ? 0.65 : HUMAN_HEIGHT;
+        const baseY = isAnimal ? 0 : geometryHeight / 2;
 
         let body: THREE.Object3D;
         let rig: CharacterRig | undefined;
@@ -1695,17 +1696,20 @@ export const CharacterModels = {
             const built = buildArticulatedHuman(style, false);
             body = built.body;
             rig = built.rig;
+        } else if (isAnimal) {
+            const curled = !!memberData.curledUp;
+            if (memberData.id === FamilyMemberID.PIXEL) {
+                body = createPixelModel(curled);
+            } else if (memberData.id === FamilyMemberID.PANTER) {
+                body = createPanterModel(curled);
+            } else {
+                body = createSotisModel(curled);
+            }
         } else {
-            const geo = isAnimal ? GEOMETRY.petBody : GEOMETRY.human;
+            const geo = GEOMETRY.human;
             const mat = new THREE.MeshStandardMaterial({ color: memberData.color.num, roughness: 0.5 });
             const mesh = new THREE.Mesh(geo, mat);
             mesh.castShadow = true;
-
-            if (isAnimal) {
-                const tail = new THREE.Mesh(GEOMETRY.petTail, mat);
-                tail.castShadow = true;
-                mesh.add(tail);
-            }
             body = mesh;
         }
 

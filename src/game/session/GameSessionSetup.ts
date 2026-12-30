@@ -50,6 +50,7 @@ import { PlayerStatsSystem } from '../../systems/PlayerStatsSystem';
 import { PlayerManager } from '../../systems/PlayerManager';
 import { LootSystem } from '../../systems/LootSystem';
 import { InteractionSystem } from '../../systems/InteractionSystem';
+import { WildlifeSystem } from '../../systems/WildlifeSystem';
 import { EnemySystem } from '../../systems/EnemySystem';
 import { SectorSystem } from '../../systems/SectorSystem';
 import { FamilySystem } from '../../systems/FamilySystem';
@@ -1009,6 +1010,9 @@ export class GameSessionSetup {
                 }
             }
         ));
+        (session as any).playerGroup = playerGroup;
+        (session as any).activeFamilyMembers = refs.activeFamilyMembers;
+        session.attachSystem(new WildlifeSystem());
 
         session.attachSystem(new EnemySystem({
             setBubble: callbacks.setBubble,

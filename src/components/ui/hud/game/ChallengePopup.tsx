@@ -172,8 +172,7 @@ const ChallengePopup: React.FC<ChallengePopupProps> = ({ onOpenAdventureLog, set
                 <div
                     className="absolute inset-0 pointer-events-none transition-opacity duration-300 group-hover:opacity-80"
                     style={{
-                        background: 'radial-gradient(50% 50% at 50% 50%, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.65) 60%, transparent 100%)',
-                        filter: 'blur(16px)',
+                        background: 'radial-gradient(60% 55% at 50% 50%, rgba(0, 0, 0, 0.94) 0%, rgba(0, 0, 0, 0.62) 55%, transparent 100%)',
                         transform: 'scaleX(1.3) scaleY(1.15)'
                     }}
                 />
@@ -207,10 +206,10 @@ const ChallengePopup: React.FC<ChallengePopupProps> = ({ onOpenAdventureLog, set
 
             <style>{`
                 @keyframes challengePop {
-                    0%   { opacity: 0; transform: translateX(50px) scale(0.95); filter: blur(8px); }
-                    10%  { opacity: 1; transform: translateX(0) scale(1); filter: blur(0px); }
-                    90%  { opacity: 1; transform: translateX(0) scale(1); filter: blur(0px); }
-                    100% { opacity: 0; transform: translateX(25px) translateY(-10px) scale(0.95); filter: blur(4px); }
+                    0%   { opacity: 0; transform: translate3d(50px, 0, 0) scale(0.95); }
+                    10%  { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+                    90%  { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+                    100% { opacity: 0; transform: translate3d(25px, -10px, 0) scale(0.95); }
                 }
             `}</style>
         </div>

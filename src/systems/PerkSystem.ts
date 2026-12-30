@@ -270,6 +270,22 @@ export class PerkSystem implements System {
                 }
             }
         }
+
+        // WELL FED PASSIVE: Active whenever Camp has meat or fish in the cooking pot (+10% Max HP & +10% Max Stamina!)
+        const careerBuf = state.careerStats?.statsBuffer;
+        const hasCampFood = careerBuf && ((careerBuf[StatID.CAMP_MEAT] || 0) + (careerBuf[StatID.CAMP_FISH] || 0) > 0);
+        if (hasCampFood) {
+            state.combat.activePassives[state.combat.activePassivesCount++] = StatusEffectID.WELL_FED;
+            if (!(state as any)._wellFedApplied) {
+                (state as any)._wellFedApplied = true;
+                const bonusHp = Math.round(stats[StatID.MAX_HP] * 0.10);
+                const bonusStam = Math.round(stats[StatID.MAX_STAMINA] * 0.10);
+                stats[StatID.MAX_HP] += bonusHp;
+                stats[StatID.HP] = Math.min(stats[StatID.MAX_HP], stats[StatID.HP] + bonusHp);
+                stats[StatID.MAX_STAMINA] += bonusStam;
+                stats[StatID.STAMINA] = Math.min(stats[StatID.MAX_STAMINA], stats[StatID.STAMINA] + bonusStam);
+            }
+        }
     }
 
     private processEffects(session: GameSessionLogic, delta: number) {

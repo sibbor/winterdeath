@@ -82,6 +82,10 @@ export enum StatID {
     TOTAL_GIBBED = 50,
     TOTAL_UNIQUE_ENEMIES_HIT_BY_EXPLOSIVES = 51,
     TOTAL_GIBBED_BY_REVOLVER_SHOTGUN = 52,
+    TOTAL_ANIMALS_HUNTED = 53,
+    TOTAL_FISH_CAUGHT = 54,
+    CAMP_MEAT = 55,
+    CAMP_FISH = 56,
 
     // Buffer Size
     COUNT = 64
@@ -269,6 +273,7 @@ export interface CareerStats {
     discoveredZombies: Uint8Array;
     discoveredBosses: Uint8Array;
     discoveredPerks: Uint8Array;
+    discoveredWildlife?: Uint8Array;
 
     // --- STORY & PROGRESSION ---
     prologueSeen?: boolean;
@@ -379,6 +384,7 @@ export const CareerStatsUtils = {
             discoveredCollectibles: new Uint8Array(MAX_ENTITIES.DISCOVERY_MAP_SIZE),
             discoveredZombies: new Uint8Array(MAX_ENTITIES.DISCOVERY_MAP_SIZE),
             discoveredBosses: new Uint8Array(MAX_ENTITIES.DISCOVERY_MAP_SIZE),
+            discoveredWildlife: new Uint8Array(MAX_ENTITIES.DISCOVERY_MAP_SIZE),
             rescuedFamilyIndices: [] as number[],
             deadBossIndices: [] as number[],
             trackedChallengeIds: [] as number[],
@@ -494,6 +500,7 @@ export const INITIAL_STATS: CareerStats = {
     discoveredZombies: new Uint8Array(MAX_ENTITIES.DISCOVERY_MAP_SIZE),
     discoveredBosses: new Uint8Array(MAX_ENTITIES.DISCOVERY_MAP_SIZE),
     discoveredPerks: new Uint8Array(MAX_ENTITIES.DISCOVERY_MAP_SIZE),
+    discoveredWildlife: new Uint8Array(MAX_ENTITIES.DISCOVERY_MAP_SIZE),
     deadBossIndices: [],
 
     prologueSeen: false,

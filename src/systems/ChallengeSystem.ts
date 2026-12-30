@@ -160,6 +160,18 @@ export class ChallengeSystem implements System {
             case ChallengeID.UNTOUCHABLE:
                 return buffer[StatID.LONGEST_KILLSTREAK];
 
+            // --- WILDLIFE ---
+            case ChallengeID.WILDLIFE_SPOTTER: {
+                const wl = stats.discoveredWildlife;
+                let count = 0;
+                if (wl) { for (let i = 0; i < wl.length; i++) if (wl[i] === 1) count++; }
+                return count;
+            }
+            case ChallengeID.HUNTER:
+                return buffer[StatID.TOTAL_ANIMALS_HUNTED];
+            case ChallengeID.ANGLER:
+                return buffer[StatID.TOTAL_FISH_CAUGHT];
+
             default:
                 return 0;
         }

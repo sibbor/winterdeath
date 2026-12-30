@@ -186,15 +186,14 @@ const DialogueUI = forwardRef<DialogueUIHandle, DialogueUIProps>(({ isMobileDevi
                 <div
                     ref={innerBoxRef}
                     className={`w-[90%] md:w-[60%] max-w-4xl relative ${isMobileDevice ? 'scale-90 origin-bottom' : ''}`}
-                    style={{ willChange: 'transform, opacity, filter' }}
+                    style={{ willChange: 'transform, opacity' }}
                 >
                     {/* SMOKY CINEMATIC BACKGROUND */}
                     <div
                         className="absolute inset-0 pointer-events-none"
                         style={{
-                            background: 'radial-gradient(50% 50% at 50% 50%, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.65) 60%, transparent 100%)',
-                            filter: 'blur(16px)',
-                            transform: 'scaleX(1.4) scaleY(1.05)'
+                            background: 'radial-gradient(60% 55% at 50% 50%, rgba(0, 0, 0, 0.94) 0%, rgba(0, 0, 0, 0.62) 55%, transparent 100%)',
+                            transform: 'scaleX(1.4) scaleY(1.1)'
                         }}
                     />
 
@@ -223,13 +222,11 @@ const DialogueUI = forwardRef<DialogueUIHandle, DialogueUIProps>(({ isMobileDevi
                     @keyframes dialogue-box-appear {
                         0% {
                             opacity: 0;
-                            filter: blur(12px);
-                            transform: scale(0.97);
+                            transform: translate3d(0, 10px, 0) scale(0.97);
                         }
                         100% {
                             opacity: 1;
-                            filter: blur(0px);
-                            transform: scale(1);
+                            transform: translate3d(0, 0, 0) scale(1);
                         }
                     }
                 `}</style>

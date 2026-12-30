@@ -85,6 +85,14 @@ PERKS[StatusEffectID.WINTERS_BONE] = {
     category: PerkCategory.PASSIVE,
     damageResistModifier: 10, // 10% damage resistance
 };
+PERKS[StatusEffectID.WELL_FED] = {
+    id: StatusEffectID.WELL_FED,
+    icon: '🍲',
+    displayName: 'perks.WELL_FED.title',
+    description: 'perks.WELL_FED.description',
+    prerequisite: 'perks.WELL_FED.prerequisite',
+    category: PerkCategory.PASSIVE,
+};
 
 // --- BUFFS ---
 PERKS[StatusEffectID.REFLEX_SHIELD] = {

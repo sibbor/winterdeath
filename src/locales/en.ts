@@ -198,6 +198,10 @@ export const en = {
         interact_pickup_collectible: "PICKUP ITEM",
         interact_open_chest: "OPEN CHEST",
         interact_knock_on_port: "KNOCK ON DOOR",
+        interact_skin_animal: "CARVE PREY",
+        interact_fish: "FISH (CLICK BOBBER)",
+        interact_fishing_bite: "BITE! CLICK THE BOBBER!",
+        mv_wildlife: "WILDLIFE",
         interact_blow_up_bus: "BLOW UP BUS",
         plant_explosives: "PLANT EXPLOSIVES",
         planting_explosives: "Planting explosives...",
@@ -614,7 +618,10 @@ export const en = {
         sharpshooter: { title: "Sharpshooter", desc: "Eliminate {target} enemies from long range (X meters)" },
         survivor: { title: "Survivor", desc: "Survive for {target} days in the wasteland" },
         veteran: { title: "Veteran", desc: "Reach Player Level {target}" },
-        untouchable: { title: "Untouchable", desc: "Achieve a killstreak of {target}" }
+        untouchable: { title: "Untouchable", desc: "Achieve a killstreak of {target}" },
+        wildlife_spotter: { title: "Wildlife Spotter", desc: "Discover {target} unique animal species in the wild." },
+        hunter: { title: "Hunter", desc: "Hunt and take down {target} wild animals." },
+        angler: { title: "Angler", desc: "Catch {target} fish from the shoreline." }
     },
     location: {
         near: "NEARBY",
@@ -763,6 +770,11 @@ export const en = {
             title: "Winter's Bone",
             description: "10% damage resistance",
             prerequisite: "Rescue Nathalie"
+        },
+        WELL_FED: {
+            title: "Well Fed",
+            description: "+10% Max HP and +10% Max Stamina",
+            prerequisite: "Food simmering in the Camp cooking pot"
         },
 
         // Buffs
@@ -959,12 +971,72 @@ export const en = {
         daughter: "Daughter",
         wife: "Wife",
         cat: "Cat",
+        dog: "Dog",
         loke: "Loke",
         jordan: "Jordan",
         esmeralda: "Esmeralda",
         nathalie: "Nathalie",
         sotis: "Sotis",
-        panter: "Panter"
+        panter: "Panter",
+        pixel: "Pixel"
+    },
+    wildlife: {
+        lynx: "Lynx",
+        deer: "Roe Deer",
+        moose: "Moose",
+        cat: "Cat",
+        dog: "Dog",
+        crow: "Crow",
+        fish: "Fish",
+        meat_label: "Meat",
+        meat_added: "Meat added to backpack",
+        fish_added: "Fish added to backpack",
+        discovered_prefix: "WILDLIFE SPOTTED:"
+    },
+    camp: {
+        cooking_chatter: {
+            generic: [
+                "Oh, this is going to be so good!",
+                "I'm starving...",
+                "My mouth is watering!",
+                "Whoa, that smells amazing!",
+                "Finally, real hot food!"
+            ],
+            robert: [
+                "The pot smells incredible.",
+                "Almost ready, hang in there everyone!",
+                "Hot stew in the dead of winter — just what we needed.",
+                "The hunt paid off!"
+            ],
+            loke: [
+                "Whoa, that smells so good!",
+                "Is it done yet? My stomach is growling!",
+                "My mouth is watering, Dad!",
+                "Way better than cold cans."
+            ],
+            jordan: [
+                "MEAT!",
+                "YUM!",
+                "FOOD! YUM!",
+                "GOOD! MEAT!",
+                "HUNGRY!"
+            ],
+            esmeralda: [
+                "Oh, this is going to be so good!",
+                "Whoa, that smells amazing over the fire!",
+                "I'm starving... can I taste it yet?",
+                "My mouth is literally watering!"
+            ],
+            nathalie: [
+                "Oh, this is going to be delicious — just a few more minutes.",
+                "Get your bowls ready, dinner's almost up!",
+                "Hot stew keeps the frost away. Great catch, Robert!",
+                "Smells wonderful, doesn't it?"
+            ],
+            sotis: ["Meeow! *Stares at the pot*", "*Licks whiskers*"],
+            panter: ["Mrow! *Sniffs the air*", "*Purrs loudly by the fire*"],
+            pixel: ["Woof! *Gives puppy eyes to the pot*", "*Wags tail eagerly*", "*Sniffs the stew*"]
+        }
     },
     // DON'T CHANGE!
     chatter: {
@@ -974,7 +1046,8 @@ export const en = {
         esmeralda: ["Can we repair my phone?", "I need makeup.", "Dad, you look tired.", "I wish we could go home.", "I hate this cold.", "I fixed the mast!", "Love you!"],
         nathalie: ["We're together, that's what matters.", "Hush now, try to sleep.", "I'll take the next watch.", "Robert, be careful out there.", "My brave family.", "Keep close to the warmth.", "I love you all."],
         sotis: ["Meow."],
-        panter: ["Mrow?"]
+        panter: ["Mrow?"],
+        pixel: ["Woof!", "*Wags tail*", "*Yawns and curls up*"]
     },
     clues: {
         "0": {

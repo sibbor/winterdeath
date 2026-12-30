@@ -13,6 +13,7 @@ export enum StatusEffectID {
     EAGLES_SIGHT = 1,
     LEAD_FEVER = 2,
     WINTERS_BONE = 3,
+    WELL_FED = 4,
 
     // --- PERKS: BUFFS [10-49] ---
     REFLEX_SHIELD = 10,

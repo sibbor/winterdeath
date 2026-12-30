@@ -110,8 +110,7 @@ const SideBanner: React.FC<SideBannerProps> = ({ active, onComplete, isBossIntro
                 <div
                     className="absolute inset-y-0 -left-16 right-0 pointer-events-none"
                     style={{
-                        background: 'radial-gradient(ellipse at left center, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0.7) 40%, rgba(0, 0, 0, 0.3) 70%, transparent 100%)',
-                        filter: 'blur(20px)',
+                        background: 'radial-gradient(ellipse at left center, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.7) 42%, rgba(0, 0, 0, 0.28) 72%, transparent 100%)',
                         transform: 'scaleY(1.3)'
                     }}
                 />
@@ -131,7 +130,7 @@ const SideBanner: React.FC<SideBannerProps> = ({ active, onComplete, isBossIntro
 
                     {/* SUBTITLE (Teal/Cyan capsule indented) */}
                     {subtitle && subtitle.trim() !== '' && (
-                        <div className="relative mt-1 ml-8 px-4 py-1 flex items-center justify-center rounded bg-[#000000]/40 border border-[#ff0000]/30 backdrop-blur-md shadow-[0_0_15px_rgba(45,212,212,0.15)]">
+                        <div className="relative mt-1 ml-8 px-4 py-1 flex items-center justify-center rounded bg-[#000000]/70 border border-[#ff0000]/30 shadow-[0_0_15px_rgba(45,212,212,0.15)]">
                             <span className="text-[11px] font-mono font-bold text-[#cccccc] tracking-[0.3em] uppercase">
                                 {subtitle}
                             </span>
@@ -142,12 +141,12 @@ const SideBanner: React.FC<SideBannerProps> = ({ active, onComplete, isBossIntro
 
             <style>{`
                 @keyframes sideBannerIn {
-                    0% { opacity: 0; filter: blur(20px); transform: translateX(-80px); }
-                    100% { opacity: 1; filter: blur(0px); transform: translateX(0); }
+                    0% { opacity: 0; transform: translate3d(-80px, 0, 0); }
+                    100% { opacity: 1; transform: translate3d(0, 0, 0); }
                 }
                 @keyframes sideBannerOut {
-                    0% { opacity: 1; filter: blur(0px); transform: translateX(0); }
-                    100% { opacity: 0; filter: blur(10px); transform: translateX(-40px); }
+                    0% { opacity: 1; transform: translate3d(0, 0, 0); }
+                    100% { opacity: 0; transform: translate3d(-40px, 0, 0); }
                 }
                 .animate-side-banner-in {
                     animation: sideBannerIn 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;

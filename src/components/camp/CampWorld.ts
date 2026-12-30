@@ -122,7 +122,8 @@ export interface CampEffectsState {
         smokeData: Float32Array;
     };
     fireLight: LogicalLight;
-    timers: { flames: number, sparkles: number, smokes: number };
+    cookingPot?: THREE.Group;
+    timers: { flames: number, sparkles: number, smokes: number, breath?: number };
 }
 
 const _m1 = new THREE.Matrix4();
@@ -325,6 +326,50 @@ const setupCampfire = (scene: THREE.Scene, textures: Textures, isWarmup = false)
 
     scene.add(fireGroup);
 
+    // Cast-iron cooking pot on wooden tripod over the campfire (visible when Camp has meat/fish!)
+    const cookingPot = new THREE.Group();
+    cookingPot.name = 'camp_cooking_pot';
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x4b321e, roughness: 0.92, userData: { isSharedAsset: true } });
+    const ironMat = new THREE.MeshStandardMaterial({ color: 0x1d1f24, roughness: 0.55, metalness: 0.72, userData: { isSharedAsset: true } });
+    const stewMat = new THREE.MeshStandardMaterial({ color: 0x7c3a1d, emissive: 0x3b1204, emissiveIntensity: 0.45, roughness: 0.25, userData: { isSharedAsset: true } });
+
+    const poleGeo = new THREE.CylinderGeometry(0.055, 0.075, 3.25, 6);
+    for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2 + 0.35;
+        const pole = new THREE.Mesh(poleGeo, poleMat);
+        pole.position.set(Math.cos(a) * 0.95, 1.32, Math.sin(a) * 0.95);
+        pole.lookAt(0, 2.72, 0);
+        pole.rotateX(Math.PI / 2);
+        pole.castShadow = true;
+        cookingPot.add(pole);
+    }
+    const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 1.05, 5), ironMat);
+    chain.position.set(0, 2.12, 0);
+    cookingPot.add(chain);
+
+    const potBody = new THREE.Mesh(new THREE.SphereGeometry(0.54, 14, 10, 0, Math.PI * 2, Math.PI * 0.32, Math.PI * 0.68), ironMat);
+    potBody.position.set(0, 1.56, 0);
+    potBody.castShadow = true;
+    cookingPot.add(potBody);
+
+    const potRim = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.045, 8, 16), ironMat);
+    potRim.rotation.x = Math.PI / 2;
+    potRim.position.set(0, 1.78, 0);
+    cookingPot.add(potRim);
+
+    const stew = new THREE.Mesh(new THREE.CircleGeometry(0.43, 14), stewMat);
+    stew.rotation.x = -Math.PI / 2;
+    stew.position.set(0, 1.72, 0);
+    cookingPot.add(stew);
+
+    const ladle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.92, 5), poleMat);
+    ladle.position.set(0.18, 1.98, 0.08);
+    ladle.rotation.set(0.28, 0.2, -0.45);
+    cookingPot.add(ladle);
+
+    cookingPot.visible = false;
+    scene.add(cookingPot);
+
     const fireLightData: LogicalLight = {
         isLogicalLight: true,
         position: new THREE.Vector3(0, 3, 0), // Mid-fire height
@@ -342,7 +387,7 @@ const setupCampfire = (scene: THREE.Scene, textures: Textures, isWarmup = false)
         shadowMapSize: 512
     };
 
-    return fireLightData;
+    return { fireLightData, cookingPot };
 };
 
 // ============================================================================
@@ -601,7 +646,7 @@ export const CampWorld = {
         // ARCHITECTURAL UNIFICATION: Environmental sync is now handled by the engine during mountScene.
         const envConfig = { ...CAMP_SCENE, weather: { ...CAMP_SCENE.weather, type: weatherType } };
 
-        const fireData = setupCampfire(scene, textures, isWarmup);
+        const { fireLightData: fireData, cookingPot } = setupCampfire(scene, textures, isWarmup);
 
         const zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
 
@@ -635,7 +680,8 @@ export const CampWorld = {
         const state: CampEffectsState = {
             particles: { flames, sparkles, smokes, flameData, sparkleData, smokeData },
             fireLight: fireData,
-            timers: { flames: 0, sparkles: 0, smokes: 0 }
+            cookingPot,
+            timers: { flames: 0, sparkles: 0, smokes: 0, breath: 0 }
         };
 
         // Pre-warm the simulation
@@ -645,7 +691,7 @@ export const CampWorld = {
         return state;
     },
 
-    updateEffects: (scene: THREE.Scene, state: CampEffectsState, delta: number, now: number) => {
+    updateEffects: (scene: THREE.Scene, state: CampEffectsState, delta: number, now: number, activeMembers?: any[]) => {
         const engine = WinterEngine.getInstance();
         const wind = engine.systems.wind?.current || _fallbackWind;
         const camera = engine.camera.threeCamera;
@@ -758,6 +804,30 @@ export const CampWorld = {
             }
         }
 
+        // 4. COLD BREATH PUFFS for player & human family members around the campfire (Zero-GC reuse of smokes pool!)
+        if (activeMembers && activeMembers.length > 0) {
+            state.timers.breath = (state.timers.breath || 0) + delta;
+            if (state.timers.breath > 0.85) {
+                state.timers.breath = 0;
+                const fm = activeMembers[Math.floor(Math.random() * activeMembers.length)];
+                if (fm?.mesh?.visible && fm.mesh.userData?.race !== 'animal') {
+                    for (let i = 0; i < smokes.count; i++) {
+                        const idx = i * SMOKE_VARS;
+                        if (smokeData[idx] <= 0) {
+                            const rY = fm.mesh.rotation.y;
+                            const h = (fm.mesh.userData?.geometryHeight || 1.6) * (fm.mesh.scale?.y || 1) * 0.88;
+                            smokeData[idx] = 0.36; // Shorter lifetime -> small frosty puff
+                            smokeData[idx + 1] = fm.mesh.position.x + Math.sin(rY) * 0.25;
+                            smokeData[idx + 2] = fm.mesh.position.y + h;
+                            smokeData[idx + 3] = fm.mesh.position.z + Math.cos(rY) * 0.25;
+                            smokeData[idx + 4] = 0.012;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
         const smokeAlphas = smokes.geometry.getAttribute('instanceAlpha') as THREE.InstancedBufferAttribute;
         for (let i = 0; i < smokes.count; i++) {
             const idx = i * SMOKE_VARS;
@@ -819,20 +889,22 @@ export const CampWorld = {
 
         for (let globalIdx = 0; globalIdx < allMembers.length; globalIdx++) {
             const memberData = allMembers[globalIdx];
-            const member = ModelFactory.createFamilyMember(memberData);
+            const isAnimal = memberData.race === 'animal';
+            const member = ModelFactory.createFamilyMember(isAnimal ? { ...memberData, curledUp: true } : memberData);
 
-            // Visibility Logic: Player is always visible, others depend on rescue status OR debug mode
-            const isRescued = globalIdx === 0 || rescuedSet.has(familyMembersData.indexOf(memberData));
+            // Visibility Logic: Player & Pixel (curled by the fire!) are always visible; others depend on rescue status OR debug mode
+            const isPixel = memberData.name === 'Pixel';
+            const isRescued = globalIdx === 0 || isPixel || rescuedSet.has(familyMembersData.indexOf(memberData));
             member.visible = isRescued || debugMode;
 
             if (globalIdx === 0) {
                 member.userData.id = `player_${memberData.name}`;
                 member.userData.type = 'family';
             }
-            let angle = 0, radius = memberData.race === 'animal' ? 5.2 : 5.0;
+            let angle = 0, radius = isAnimal ? 3.35 : 5.0;
 
-            if (memberData.race === 'animal') {
-                angle = 1.25 + animals.indexOf(memberData) * 0.28;
+            if (isAnimal) {
+                angle = 1.02 + animals.indexOf(memberData) * 0.34;
             } else {
                 const idx = humans.indexOf(memberData);
                 angle = -(humans.length - 1) * 0.36 / 2 + idx * 0.36;

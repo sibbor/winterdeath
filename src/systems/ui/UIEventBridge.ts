@@ -35,7 +35,10 @@ export enum InteractionPromptId {
     OPEN_CHEST = 4,
     INTERACT = 5,
     PLANT_EXPLOSIVE = 6,
-    KNOCK_ON_PORT = 7
+    KNOCK_ON_PORT = 7,
+    SKIN_ANIMAL = 8,
+    FISH = 9,
+    FISHING_BITE = 10
 }
 
 export enum MetaActionId {

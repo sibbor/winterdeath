@@ -138,11 +138,11 @@ const ChatBubble: React.FC = () => {
 
             <style>{`
                 @keyframes chat-bubble-anim {
-                    0% { opacity: 0; transform: translateY(30px) scale(0.8); filter: blur(10px); }
-                    10% { opacity: 1; transform: translateY(0) scale(1.1); filter: blur(0px); }
-                    15% { transform: scale(1); }
-                    85% { opacity: 1; transform: translateY(-10px) scale(1); }
-                    100% { opacity: 0; transform: translateY(-30px) scale(0.9); }
+                    0% { opacity: 0; transform: translate3d(0, 26px, 0) scale(0.86); }
+                    10% { opacity: 1; transform: translate3d(0, 0, 0) scale(1.06); }
+                    16% { transform: translate3d(0, 0, 0) scale(1); }
+                    85% { opacity: 1; transform: translate3d(0, -10px, 0) scale(1); }
+                    100% { opacity: 0; transform: translate3d(0, -28px, 0) scale(0.94); }
                 }
             `}</style>
         </div>

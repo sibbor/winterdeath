@@ -61,6 +61,7 @@ export class InputManager implements System {
     private isEnabled: boolean = false;
     private virtualAimPos: THREE.Vector2 = new THREE.Vector2(0, -200);
     private ctrlHeld: boolean = false;
+    private externalCursorFree: boolean = false;
 
     private screenWidth: number = window.innerWidth;
     private screenHeight: number = window.innerHeight;
@@ -112,6 +113,7 @@ export class InputManager implements System {
 
     public clearActions() {
         this.ctrlHeld = false;
+        this.externalCursorFree = false;
         this.state.actions.fill(0);
         this.physicalActions.fill(0);
         this.prevActions.fill(0);
@@ -355,9 +357,9 @@ export class InputManager implements System {
             this.state.mouse.y = this.virtualAimPos.y * INV_MAX_AIM_RADIUS;
         } else {
             this.state.cursorPos.x = e.clientX; this.state.cursorPos.y = e.clientY;
-            // In Ctrl-inspect mode the cursor roams freely — do NOT update aimVector
+            // In Ctrl-inspect or Fishing mode the cursor roams freely — do NOT update aimVector
             // so the player's aim direction stays frozen while the cursor is visible.
-            if (!this.ctrlHeld) {
+            if (!this.ctrlHeld && !this.externalCursorFree) {
                 this.state.mouse.x = (e.clientX * this.invScreenWidth) * 2.0 - 1.0;
                 this.state.mouse.y = -(e.clientY * this.invScreenHeight) * 2.0 + 1.0;
                 this.state.aimVector.set(e.clientX - this.screenHalfWidth, e.clientY - this.screenHalfHeight);
@@ -382,6 +384,24 @@ export class InputManager implements System {
             const promise = element.requestPointerLock() as any;
             if (promise && promise.catch) promise.catch(() => { });
         } catch (err) { }
+    }
+
+    public setExternalCursorFree(active: boolean) {
+        if (this.externalCursorFree === active) return;
+        this.externalCursorFree = active;
+        if (active) {
+            if (document.pointerLockElement) {
+                document.exitPointerLock();
+            }
+            window.dispatchEvent(new CustomEvent('ctrl-inspect-mode', { detail: { active: true } }));
+        } else {
+            window.dispatchEvent(new CustomEvent('ctrl-inspect-mode', { detail: { active: false } }));
+            const canvas = document.querySelector('canvas') as HTMLElement | null;
+            if (canvas && !document.pointerLockElement) {
+                const promise = canvas.requestPointerLock() as any;
+                if (promise?.catch) promise.catch(() => {});
+            }
+        }
     }
 
     public setJoystickMove(x: number, y: number) { this.state.joystickMove.set(x, y); }
