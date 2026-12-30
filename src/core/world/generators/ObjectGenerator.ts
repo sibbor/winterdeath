@@ -593,32 +593,45 @@ export const ObjectGenerator = {
         }
 
         if (type === 'HUMAN') {
-            const jacketPalette = [
-                0x2b3e56, // Navy winter parka
-                0x6b262a, // Burgundy coat
-                0x3b4d38, // Forest green jacket
-                0x8c6d2c, // Mustard parka
-                0x3f434a, // Charcoal coat
-                0x6e5a48, // Tan/camel winter jacket
-                0x523454, // Plum jacket
-                0x8a3a26  // Rust winter coat
-            ];
-            const isFemale = Math.random() > 0.5;
-            const scale = isFemale ? (0.84 + Math.random() * 0.14) : (0.94 + Math.random() * 0.16);
-            const colorHex = jacketPalette[Math.floor(Math.random() * jacketPalette.length)];
-            const human = ModelFactory.createFamilyMember({
-                id: 'dead_civilian',
-                name: 'Civilian',
-                race: 'human',
-                gender: isFemale ? 'female' : 'male',
-                color: { num: colorHex },
-                scale
-            });
-            const gun = human.getObjectByName('gun');
-            if (gun && gun.parent) gun.parent.remove(gun);
-            const corpse = ModelFactory.createCorpse(human);
-            corpse.position.set(0, 0.1, 0);
-            group.add(corpse);
+            const human = ModelFactory.createCivilian();
+            const rig = human.userData?.rig;
+            // Pose articulated limbs naturally sprawled on the ground (face-up or face-down)
+            if (rig) {
+                const faceDown = Math.random() > 0.5;
+                if (rig.head) {
+                    rig.head.rotation.y = (Math.random() - 0.5) * 0.9;
+                    rig.head.rotation.z = (Math.random() - 0.5) * 0.4;
+                }
+                if (rig.leftShoulder) {
+                    rig.leftShoulder.rotation.z = 0.45 + Math.random() * 0.9;
+                    rig.leftShoulder.rotation.x = (Math.random() - 0.5) * 0.8;
+                }
+                if (rig.rightShoulder) {
+                    rig.rightShoulder.rotation.z = -(0.45 + Math.random() * 0.9);
+                    rig.rightShoulder.rotation.x = (Math.random() - 0.5) * 0.8;
+                }
+                if (rig.leftElbow) rig.leftElbow.rotation.x = -0.35 - Math.random() * 0.7;
+                if (rig.rightElbow) rig.rightElbow.rotation.x = -0.35 - Math.random() * 0.7;
+                if (rig.leftHip) {
+                    rig.leftHip.rotation.z = 0.12 + Math.random() * 0.28;
+                    rig.leftHip.rotation.x = -0.15 - Math.random() * 0.35;
+                }
+                if (rig.rightHip) {
+                    rig.rightHip.rotation.z = -(0.12 + Math.random() * 0.28);
+                    rig.rightHip.rotation.x = -0.05 - Math.random() * 0.3;
+                }
+                if (rig.leftKnee) rig.leftKnee.rotation.x = 0.25 + Math.random() * 0.65;
+                if (rig.rightKnee) rig.rightKnee.rotation.x = 0.15 + Math.random() * 0.5;
+
+                // Lay flat on ground cleanly
+                human.rotation.x = faceDown ? Math.PI / 2 : -Math.PI / 2;
+                human.position.set(0, 0.20, 0);
+                group.add(human);
+            } else {
+                const corpse = ModelFactory.createCorpse(human);
+                corpse.position.set(0, 0.1, 0);
+                group.add(corpse);
+            }
         } else {
             const typeData = (ZOMBIE_TYPES as any)[type] || { color: 0x445544 };
             const baseZomb = ModelFactory.createZombie(type, typeData);

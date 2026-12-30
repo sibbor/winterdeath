@@ -5,6 +5,7 @@ import { t } from '../../../../utils/i18n';
 import { useHudStore } from '../../../../hooks/useHudStore';
 import { useOrientation } from '../../../../hooks/useOrientation';
 import { HudStore } from '../../../../store/HudStore';
+import { CutsceneCameraSystem } from '../../../../systems/CutsceneCameraSystem';
 import { DataResolver } from '../../../../core/data/DataResolver';
 import { UISounds } from '../../../../utils/audio/AudioLib';
 import { useUIEventBridge } from '../../../../hooks/useUIEventBridge';
@@ -339,8 +340,13 @@ const GameHUD: React.FC<GameHUDProps> = React.memo(({
 
     const clearTooltip = useCallback(() => setTooltipContent(null), []);
 
+    const [isPoiCinematic, setIsPoiCinematic] = useState(false);
+    useEffect(() => {
+        return CutsceneCameraSystem.subscribePoiOverlay(s => setIsPoiCinematic(s.active));
+    }, []);
+
     const isDialogueCinematic = useHudStore(s => s.dialogueCinematicActive);
-    const showRestOfHUD = useHudStore(s => s.hudVisible) && !isSideBannerActive && !isDialogueCinematic && !isBossIntro;
+    const showRestOfHUD = useHudStore(s => s.hudVisible) && !isSideBannerActive && !isDialogueCinematic && !isBossIntro && !isPoiCinematic;
 
     useEffect(() => { HudStore.setHudVisible(!isSideBannerActive); }, [isSideBannerActive]);
 

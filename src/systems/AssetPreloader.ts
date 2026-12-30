@@ -28,6 +28,8 @@ import { FXSystem } from './FXSystem';
 import { ZombieRenderer } from '../core/renderers/ZombieRenderer';
 import { warmupProceduralTextures, isProceduralTexturesReady } from '../utils/assets/procedural';
 import { COLLECTIBLES } from '../content/collectibles';
+import { WildlifeSpecies } from '../types/WildlifeTypes';
+import { createWildlifeModel, createPixelModel, createSotisModel, createPanterModel } from '../utils/assets/models/WildlifeModels';
 import { WEAPONS } from '../content/weapons';
 import { FXParticleType } from '../types/FXTypes';
 import { checkIsMobileDevice } from '../utils/device';
@@ -774,8 +776,19 @@ export const AssetPreloader = {
         add(PoiGenerator.createChurch(), false, true);
         add(PoiGenerator.createCampfire(), false, true);
 
-        // Zombie corpse material warmup (1 representative corpse shares shader with all types)
+        // Zombie & articulated civilian corpse material warmup
         add(ObjectGenerator.createDeadBody(DEAD_BODY_TYPES[0]), false, true);
+        add(ObjectGenerator.createDeadBody('HUMAN', 0, true), false, true);
+
+        // Wildlife & family pet textures/shaders warmup (Pixel blue merle, spotted lynx/deer/moose fur, eye-shine, crows, fish)
+        add(createPixelModel(true), false, true);
+        add(createSotisModel(true), false, true);
+        add(createPanterModel(true), false, true);
+        add(createWildlifeModel(WildlifeSpecies.LYNX, 0), false, true);
+        add(createWildlifeModel(WildlifeSpecies.DEER, 0), false, true);
+        add(createWildlifeModel(WildlifeSpecies.MOOSE, 0), false, true);
+        add(createWildlifeModel(WildlifeSpecies.CROW, 0), false, true);
+        add(createWildlifeModel(WildlifeSpecies.FISH, 0), false, false);
 
         // Representative vehicle shaders (standard car + boat)
         add(VehicleGenerator.createVehicle(VehicleID.STATION_WAGON as any), false, true);

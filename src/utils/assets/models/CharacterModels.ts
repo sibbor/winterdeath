@@ -1706,11 +1706,13 @@ export const CharacterModels = {
                 body = createSotisModel(curled);
             }
         } else {
-            const geo = GEOMETRY.human;
-            const mat = new THREE.MeshStandardMaterial({ color: memberData.color.num, roughness: 0.5 });
-            const mesh = new THREE.Mesh(geo, mat);
-            mesh.castShadow = true;
-            body = mesh;
+            // Never fall back to the legacy cylinder GEOMETRY.human — always build an articulated civilian!
+            const built = CharacterModels.createCivilian({
+                gender: memberData.gender === 'female' ? 'female' : 'male',
+                jacketColor: memberData.color?.num,
+                scale: rawScale
+            });
+            return built;
         }
 
         body.position.y = baseY;
@@ -1738,6 +1740,119 @@ export const CharacterModels = {
             rig
         };
 
+        group.add(body);
+        return group;
+    },
+
+    /**
+     * Builds an articulated human civilian with varied age (child/teen/adult/elderly),
+     * gender (male/female), hair style/color, and winter clothing.
+     */
+    createCivilian: (opts?: {
+        gender?: 'male' | 'female';
+        ageGroup?: 'child' | 'teen' | 'adult' | 'elderly';
+        jacketColor?: number;
+        scale?: number;
+    }): THREE.Group => {
+        const isFemale = opts?.gender ? opts.gender === 'female' : Math.random() > 0.5;
+        const ageRoll = Math.random();
+        const ageGroup = opts?.ageGroup ?? (
+            ageRoll < 0.14 ? 'child' :
+            ageRoll < 0.32 ? 'teen' :
+            ageRoll < 0.78 ? 'adult' : 'elderly'
+        );
+
+        const jacketPalette = [
+            0x2b3e56, 0x6b262a, 0x3b4d38, 0x8c6d2c, 0x3f434a,
+            0x6e5a48, 0x523454, 0x8a3a26, 0x264653, 0x5c3c2e
+        ];
+        const pantsPalette = [0x222730, 0x2e3b4e, 0x36322d, 0x1e2228, 0x3c4239, 0x453932];
+        const skinPalette = [0xe8bea0, 0xdca989, 0xc99474, 0xf0c9ad, 0xa87658];
+        const hairPalette = ageGroup === 'elderly'
+            ? [0xc8ccd0, 0xdcdedf, 0x9ea3a8]
+            : [0x231a14, 0x4a3424, 0x7c5838, 0xb88f52, 0x6e3522, 0x18171a];
+        const beaniePalette = [0x7a2428, 0x243b55, 0x3a4d36, 0x52565c, 0x8c682c];
+
+        const jacket = opts?.jacketColor ?? jacketPalette[Math.floor(Math.random() * jacketPalette.length)];
+        const pants = pantsPalette[Math.floor(Math.random() * pantsPalette.length)];
+        const skin = skinPalette[Math.floor(Math.random() * skinPalette.length)];
+        const hair = hairPalette[Math.floor(Math.random() * hairPalette.length)];
+        const hasBeanie = Math.random() < 0.42;
+        const beanieColor = beaniePalette[Math.floor(Math.random() * beaniePalette.length)];
+
+        const headVariant: HeadVariant = ageGroup === 'child'
+            ? 'jordan'
+            : (isFemale
+                ? (ageGroup === 'teen' ? 'esmeralda' : 'nathalie')
+                : (ageGroup === 'teen' ? 'loke' : 'robert'));
+
+        const hairStyle: CharacterStyle['hairStyle'] = isFemale
+            ? (Math.random() > 0.35 ? 'wavy_long' : (Math.random() > 0.5 ? 'pixie' : 'bangs'))
+            : (Math.random() > 0.45 ? 'curly_top' : 'buzz');
+
+        const style: CharacterStyle = {
+            id: 'generic',
+            patchLabel: '',
+            patchBg: '#333840',
+            patchText: '#d0d5dc',
+            skin,
+            hair,
+            eyeColor: 0x385870,
+            jacket,
+            jacketAccent: (jacket & 0xfefefe) >> 1,
+            shirt: 0x383d44,
+            pants,
+            boots: 0x26201c,
+            bootSole: 0x141210,
+            gloves: 0x2b2928,
+            isSlim: isFemale || ageGroup === 'teen',
+            hasSneakers: ageGroup === 'teen' && Math.random() > 0.4,
+            hasParkaSkirt: Math.random() > 0.45,
+            hasPufferBands: Math.random() > 0.5,
+            hasHoodCollar: Math.random() > 0.4,
+            hasOpenJacket: Math.random() > 0.65,
+            hasBeanie,
+            beanieColor,
+            hasPomPom: hasBeanie && (isFemale || ageGroup === 'child'),
+            hairStyle,
+            headVariant,
+            hasMustache: !isFemale && ageGroup !== 'child' && ageGroup !== 'teen' && Math.random() < 0.28,
+            mustacheColor: hair,
+            hasStubble: !isFemale && ageGroup === 'adult' && Math.random() < 0.35,
+            isChild: ageGroup === 'child'
+        };
+
+        const rawScale = opts?.scale ?? (
+            ageGroup === 'child' ? (0.58 + Math.random() * 0.12) :
+            ageGroup === 'teen' ? (0.80 + Math.random() * 0.10) :
+            ageGroup === 'elderly' ? (0.88 + Math.random() * 0.10) :
+            (isFemale ? (0.88 + Math.random() * 0.10) : (0.96 + Math.random() * 0.12))
+        );
+        const finalScale = 0.30 + rawScale * 0.70;
+
+        const group = new THREE.Group();
+        const { body, rig } = buildArticulatedHuman(style, false);
+        body.position.y = HALF_H;
+        body.userData = {
+            isBody: true,
+            geometryHeight: HUMAN_HEIGHT,
+            baseY: HALF_H,
+            baseScale: 1.0,
+            rig
+        };
+
+        group.scale.setScalar(finalScale);
+        group.userData = {
+            id: 'dead_civilian',
+            type: 'civilian',
+            race: 'human',
+            gender: isFemale ? 'female' : 'male',
+            ageGroup,
+            geometryHeight: HUMAN_HEIGHT,
+            baseScale: finalScale,
+            baseY: 0,
+            rig
+        };
         group.add(body);
         return group;
     }
