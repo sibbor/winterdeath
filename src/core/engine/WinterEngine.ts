@@ -576,8 +576,11 @@ export class WinterEngine {
         }
     }
 
-    public setScreenBlur(intensity: number) {
-        this._targetScreenBlur = Math.max(0, Math.min(1, intensity));
+    public setScreenBlur(_intensity: number) {
+        // Intentionally disabled: switching the main scene render to an off-screen WebGLRenderTarget
+        // toggles Three.js TONE_MAPPING / SRGB defines and forces synchronous shader recompilation + low-res output.
+        this._targetScreenBlur = 0;
+        this._currentScreenBlur = 0;
     }
 
     private _ensureBlurResources() {
@@ -1049,41 +1052,11 @@ export class WinterEngine {
                     this.renderer.autoClear = oldAutoClear;
                 }
             } else {
-                // Smoothly step on-demand GPU blur intensity (Zero-GC, 0 overhead when inactive!)
-                if (this._currentScreenBlur !== this._targetScreenBlur) {
-                    const diff = this._targetScreenBlur - this._currentScreenBlur;
-                    this._currentScreenBlur = Math.abs(diff) < 0.01 ? this._targetScreenBlur : this._currentScreenBlur + diff * Math.min(1, 0.16);
-                }
-
                 monitor.begin('render_draw');
                 try {
-                    if (this._currentScreenBlur > 0.01) {
-                        this._ensureBlurResources();
-                        const rtA = this._blurTargetA!;
-                        const rtB = this._blurTargetB!;
-                        const mat = this._blurMaterial!;
-                        const quad = this._blurQuad!;
-
-                        // 1. Render scene at 50% res (4x fewer shaded pixels than fullscreen!)
-                        this.renderer.setRenderTarget(rtA);
-                        this.renderer.render(this.scene, this.camera.threeCamera);
-
-                        // 2. Kawase 4-tap downsample blur -> 25% res
-                        mat.uniforms.tDiffuse.value = rtA.texture;
-                        mat.uniforms.uTexelSize.value.set(1 / rtA.width, 1 / rtA.height);
-                        mat.uniforms.uSpread.value = 1.25 * this._currentScreenBlur;
-                        this.renderer.setRenderTarget(rtB);
-                        this.renderer.render(quad as any, _screenQuadCamera);
-
-                        // 3. Kawase 4-tap upsample blur -> screen backbuffer
-                        mat.uniforms.tDiffuse.value = rtB.texture;
-                        mat.uniforms.uTexelSize.value.set(1 / rtB.width, 1 / rtB.height);
-                        mat.uniforms.uSpread.value = 1.85 * this._currentScreenBlur;
-                        this.renderer.setRenderTarget(null);
-                        this.renderer.render(quad as any, _screenQuadCamera);
-                    } else {
-                        this.renderer.render(this.scene, this.camera.threeCamera);
-                    }
+                    // Always render directly to the MSAA backbuffer so Three.js NEVER switches
+                    // render targets (which toggles TONE_MAPPING/SRGB defines and recompiles shaders!).
+                    this.renderer.render(this.scene, this.camera.threeCamera);
                 } catch (e) {
                     console.error("[WebGL Render Crash]", e);
                 }

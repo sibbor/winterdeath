@@ -1,6 +1,6 @@
 import { DamageType, AbilityID } from '../entities/player/CombatTypes';
 
-const PNG_PATH = `${import.meta.env.BASE_URL}assets/icons/abilities/`;
+const PNG_PATH = `${import.meta.env.BASE_URL}assets/icons/ui/`;
 
 export interface AbilityStats {
     name: AbilityID;
@@ -45,8 +45,8 @@ ABILITIES[AbilityID.DODGE] = {
 
 ABILITIES[AbilityID.VEHICLE] = {
     name: AbilityID.VEHICLE,
-    displayName: 'abilites.vehicle',
-    icon: PNG_PATH + 'icon_vehicle.png',
+    displayName: 'abilities.vehicle',
+    icon: PNG_PATH + 'icon_vehicle.svg',
     iconIsPng: true,
     damage: 0,
     damageType: DamageType.PHYSICAL,

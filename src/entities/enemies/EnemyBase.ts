@@ -28,7 +28,8 @@ export enum AIState {
     CHASE = 3,
     ATTACK_CHARGE = 4,
     ATTACKING = 5,
-    GRAPPLE = 6
+    GRAPPLE = 6,
+    FEAST = 7
 }
 
 export enum EnemyDeathState {

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { SharedPreviewRenderer } from '../../../utils/ui/SharedPreviewRenderer';
 import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { PoiType } from '../../../content/pois';
 import { PoiGenerator } from '../../../core/world/generators/PoiGenerator';
@@ -682,8 +683,12 @@ export function buildPoiPreviewModel(poiType: PoiType): THREE.Object3D {
 
 const PoiPreview: React.FC<PoiPreviewProps> = React.memo(({ poiType, isLocked = false, autoReady = false }) => {
     const containerRef = useRef<HTMLDivElement>(null);
+    const canvasRef = useRef<HTMLCanvasElement>(null);
     const [isVisible, setIsVisible] = useState(autoReady);
     const [size, setSize] = useState({ width: 0, height: 0 });
+    const hoveredRef = useRef(false);
+    const renderOnceRef = useRef<(() => void) | null>(null);
+    const startLoopRef = useRef<(() => void) | null>(null);
 
     // Interactive orbit state (refs = zero React re-renders during drag/animate)
     const orbitRef = useRef({
@@ -720,21 +725,12 @@ const PoiPreview: React.FC<PoiPreviewProps> = React.memo(({ poiType, isLocked = 
     }, []);
 
     useEffect(() => {
-        if (!isVisible || size.width < 10 || size.height < 10 || !containerRef.current) return;
+        if (!isVisible || size.width < 10 || size.height < 10 || !canvasRef.current) return;
 
-        const container = containerRef.current;
+        const targetCanvas = canvasRef.current;
         const scene = new THREE.Scene();
-
         const camera = new THREE.PerspectiveCamera(42, size.width / size.height, 0.2, 600);
-        const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-        renderer.setSize(size.width, size.height);
-        renderer.outputColorSpace = THREE.SRGBColorSpace;
-        renderer.toneMapping = THREE.ACESFilmicToneMapping;
-        renderer.toneMappingExposure = 1.25;
-        container.appendChild(renderer.domElement);
 
-        // Lighting
         const hemi = new THREE.HemisphereLight(0xcce2ff, 0x332b24, isLocked ? 0.35 : 1.1);
         scene.add(hemi);
         const key = new THREE.DirectionalLight(0xfff4e0, isLocked ? 0.5 : 1.7);
@@ -744,7 +740,6 @@ const PoiPreview: React.FC<PoiPreviewProps> = React.memo(({ poiType, isLocked = 
         rim.position.set(-40, 25, -35);
         scene.add(rim);
 
-        // Build and auto-center model
         const root = new THREE.Group();
         const model = buildPoiPreviewModel(poiType);
 
@@ -756,7 +751,6 @@ const PoiPreview: React.FC<PoiPreviewProps> = React.memo(({ poiType, isLocked = 
             });
         }
 
-        // Compute bounding sphere to frame small campfires and 68m masts equally well
         model.updateMatrixWorld(true);
         const box = new THREE.Box3().setFromObject(model);
         const center = box.getCenter(new THREE.Vector3());
@@ -772,16 +766,8 @@ const PoiPreview: React.FC<PoiPreviewProps> = React.memo(({ poiType, isLocked = 
         let rafId = 0;
         let lastTs = performance.now();
 
-        const animate = (ts: number) => {
-            rafId = requestAnimationFrame(animate);
-            const dt = Math.min(0.05, (ts - lastTs) * 0.001);
-            lastTs = ts;
-
+        const renderFrame = (ts: number, dt: number) => {
             const orb = orbitRef.current;
-            if (!orb.dragging) {
-                orb.yaw += dt * 0.35;
-            }
-
             const dist = baseDist * orb.zoom;
             const cosP = Math.cos(orb.pitch);
             camera.position.set(
@@ -789,7 +775,6 @@ const PoiPreview: React.FC<PoiPreviewProps> = React.memo(({ poiType, isLocked = 
                 Math.sin(orb.pitch) * dist,
                 Math.cos(orb.yaw) * cosP * dist
             );
-            // Rotate & pulse warning beacons (e.g. Mast rotating aviation beacon, Mountain Vault red light)
             if (model.userData.rotatingHub) {
                 model.userData.rotatingHub.rotation.y += dt * 2.8;
             }
@@ -807,18 +792,43 @@ const PoiPreview: React.FC<PoiPreviewProps> = React.memo(({ poiType, isLocked = 
             if (typeof model.userData?.animateCampfire === 'function') {
                 model.userData.animateCampfire(ts);
             }
+            if (typeof model.userData?.onViewerTick === 'function') {
+                model.userData.onViewerTick(ts * 0.001);
+            }
             camera.lookAt(0, 0, 0);
-            renderer.render(scene, camera);
+            SharedPreviewRenderer.renderToCanvas(scene, camera, targetCanvas, size.width, size.height, 1.25);
         };
-        rafId = requestAnimationFrame(animate);
+
+        const animate = (ts: number) => {
+            const orb = orbitRef.current;
+            if (!hoveredRef.current && !orb.dragging) {
+                rafId = 0;
+                return;
+            }
+            rafId = requestAnimationFrame(animate);
+            const dt = Math.min(0.05, (ts - lastTs) * 0.001);
+            lastTs = ts;
+            if (!orb.dragging) orb.yaw += dt * 0.35;
+            renderFrame(ts, dt);
+        };
+
+        const startLoop = () => {
+            if (!rafId) {
+                lastTs = performance.now();
+                rafId = requestAnimationFrame(animate);
+            }
+        };
+
+        renderOnceRef.current = () => renderFrame(performance.now(), 0);
+        startLoopRef.current = startLoop;
+        renderFrame(performance.now(), 0);
 
         return () => {
-            cancelAnimationFrame(rafId);
+            if (rafId) cancelAnimationFrame(rafId);
+            renderOnceRef.current = null;
+            startLoopRef.current = null;
             root.traverse(disposeNode);
-            renderer.dispose();
-            if (renderer.domElement.parentNode === container) {
-                container.removeChild(renderer.domElement);
-            }
+            scene.clear();
         };
     }, [isVisible, size.width, size.height, poiType, isLocked]);
 
@@ -828,6 +838,7 @@ const PoiPreview: React.FC<PoiPreviewProps> = React.memo(({ poiType, isLocked = 
         orbitRef.current.lastX = e.clientX;
         orbitRef.current.lastY = e.clientY;
         (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        startLoopRef.current?.();
     };
 
     const onPointerMove = (e: React.PointerEvent) => {
@@ -852,11 +863,14 @@ const PoiPreview: React.FC<PoiPreviewProps> = React.memo(({ poiType, isLocked = 
         e.stopPropagation();
         const next = orbitRef.current.zoom + (e.deltaY > 0 ? 0.1 : -0.1);
         orbitRef.current.zoom = THREE.MathUtils.clamp(next, 0.55, 1.65);
+        renderOnceRef.current?.();
     };
 
     return (
         <div
             ref={containerRef}
+            onPointerEnter={() => { hoveredRef.current = true; startLoopRef.current?.(); }}
+            onPointerLeave={() => { hoveredRef.current = false; }}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
@@ -864,9 +878,10 @@ const PoiPreview: React.FC<PoiPreviewProps> = React.memo(({ poiType, isLocked = 
             onWheel={onWheel}
             className="w-full h-full relative select-none cursor-grab active:cursor-grabbing bg-gradient-to-b from-zinc-900/90 via-zinc-950/95 to-black overflow-hidden"
         >
+            <canvas ref={canvasRef} className="w-full h-full block pointer-events-none" />
             {isLocked && (
                 <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                    <span className="text-4xl font-black text-zinc-600/80 drop-shadow-[0_0_12px_rgba(0,0,0,0.9)]">
+                    <span className="text-4xl font-black text-zinc-600/80">
                         ?
                     </span>
                 </div>

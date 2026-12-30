@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { HoldableID } from '../../../entities/player/CombatTypes';
 import { WeaponModels } from '../../../utils/assets/models/WeaponModels';
+import { SharedPreviewRenderer } from '../../../utils/ui/SharedPreviewRenderer';
 
 interface WeaponPreviewProps {
     weaponId: HoldableID;
@@ -27,8 +28,12 @@ function disposeNode(node: THREE.Object3D) {
 
 const WeaponPreview: React.FC<WeaponPreviewProps> = React.memo(({ weaponId, accentColor }) => {
     const containerRef = useRef<HTMLDivElement>(null);
+    const canvasRef = useRef<HTMLCanvasElement>(null);
     const [isVisible, setIsVisible] = useState(false);
     const [size, setSize] = useState({ width: 0, height: 0 });
+    const hoveredRef = useRef(false);
+    const renderOnceRef = useRef<(() => void) | null>(null);
+    const startLoopRef = useRef<(() => void) | null>(null);
 
     const orbitRef = useRef({
         dragging: false,
@@ -67,19 +72,11 @@ const WeaponPreview: React.FC<WeaponPreviewProps> = React.memo(({ weaponId, acce
     }, []);
 
     useEffect(() => {
-        if (!isVisible || size.width < 10 || size.height < 10 || !containerRef.current) return;
+        if (!isVisible || size.width < 10 || size.height < 10 || !canvasRef.current) return;
 
-        const container = containerRef.current;
+        const targetCanvas = canvasRef.current;
         const scene = new THREE.Scene();
-
         const camera = new THREE.PerspectiveCamera(36, size.width / size.height, 0.05, 50);
-        const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-        renderer.setSize(size.width, size.height);
-        renderer.outputColorSpace = THREE.SRGBColorSpace;
-        renderer.toneMapping = THREE.ACESFilmicToneMapping;
-        renderer.toneMappingExposure = 1.3;
-        container.appendChild(renderer.domElement);
 
         const hemi = new THREE.HemisphereLight(0xdceaff, 0x2a2622, 1.25);
         scene.add(hemi);
@@ -110,16 +107,8 @@ const WeaponPreview: React.FC<WeaponPreviewProps> = React.memo(({ weaponId, acce
         let rafId = 0;
         let lastTs = performance.now();
 
-        const animate = (ts: number) => {
-            rafId = requestAnimationFrame(animate);
-            const dt = Math.min(0.05, (ts - lastTs) * 0.001);
-            lastTs = ts;
-
+        const renderFrame = () => {
             const orb = orbitRef.current;
-            if (!orb.dragging) {
-                orb.yaw += dt * 0.55;
-            }
-
             const dist = baseDist * orb.zoom;
             const cosP = Math.cos(orb.pitch);
             camera.position.set(
@@ -128,17 +117,41 @@ const WeaponPreview: React.FC<WeaponPreviewProps> = React.memo(({ weaponId, acce
                 Math.cos(orb.yaw) * cosP * dist
             );
             camera.lookAt(0, 0, 0);
-            renderer.render(scene, camera);
+            SharedPreviewRenderer.renderToCanvas(scene, camera, targetCanvas, size.width, size.height, 1.3);
         };
-        rafId = requestAnimationFrame(animate);
+
+        const animate = (ts: number) => {
+            const orb = orbitRef.current;
+            if (!hoveredRef.current && !orb.dragging) {
+                rafId = 0;
+                return;
+            }
+            rafId = requestAnimationFrame(animate);
+            const dt = Math.min(0.05, (ts - lastTs) * 0.001);
+            lastTs = ts;
+            if (!orb.dragging) orb.yaw += dt * 0.55;
+            renderFrame();
+        };
+
+        const startLoop = () => {
+            if (!rafId) {
+                lastTs = performance.now();
+                rafId = requestAnimationFrame(animate);
+            }
+        };
+
+        renderOnceRef.current = renderFrame;
+        startLoopRef.current = startLoop;
+
+        // Render 1 crisp static snapshot immediately (0% idle GPU!)
+        renderFrame();
 
         return () => {
-            cancelAnimationFrame(rafId);
+            if (rafId) cancelAnimationFrame(rafId);
+            renderOnceRef.current = null;
+            startLoopRef.current = null;
             root.traverse(disposeNode);
-            renderer.dispose();
-            if (renderer.domElement.parentNode === container) {
-                container.removeChild(renderer.domElement);
-            }
+            scene.clear();
         };
     }, [isVisible, size.width, size.height, weaponId, accentColor]);
 
@@ -150,6 +163,7 @@ const WeaponPreview: React.FC<WeaponPreviewProps> = React.memo(({ weaponId, acce
         orbitRef.current.lastX = e.clientX;
         orbitRef.current.lastY = e.clientY;
         (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        startLoopRef.current?.();
     };
 
     const onPointerMove = (e: React.PointerEvent) => {
@@ -187,19 +201,33 @@ const WeaponPreview: React.FC<WeaponPreviewProps> = React.memo(({ weaponId, acce
         e.stopPropagation();
         const next = orbitRef.current.zoom + (e.deltaY > 0 ? 0.1 : -0.1);
         orbitRef.current.zoom = THREE.MathUtils.clamp(next, 0.55, 1.75);
+        renderOnceRef.current?.();
+    };
+
+    const onPointerEnter = () => {
+        hoveredRef.current = true;
+        startLoopRef.current?.();
+    };
+
+    const onPointerLeave = () => {
+        hoveredRef.current = false;
     };
 
     return (
         <div
             ref={containerRef}
             onClick={onClick}
+            onPointerEnter={onPointerEnter}
+            onPointerLeave={onPointerLeave}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
             onPointerCancel={onPointerUp}
             onWheel={onWheel}
             className="w-full h-full relative select-none cursor-pointer active:cursor-grabbing overflow-hidden"
-        />
+        >
+            <canvas ref={canvasRef} className="w-full h-full block pointer-events-none" />
+        </div>
     );
 });
 

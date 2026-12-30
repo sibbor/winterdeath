@@ -732,6 +732,10 @@ export const EnemyAI = {
                 enemy.state = AIState.IDLE;
                 enemy.idleTimer = 1.0;
             }
+        } else if (isDead && distSq < 576 && (enemy.statusFlags & EnemyFlags.BOSS) === 0 && enemy.state !== AIState.FEAST) {
+            // Nearby zombies crowd around and feast on the fallen player's corpse!
+            logStateChange(simTime, enemy, AIState.FEAST, 'PLAYER_CORPSE');
+            enemy.state = AIState.FEAST;
         }
         switch (enemy.state) {
             case AIState.IDLE:
@@ -877,9 +881,8 @@ export const EnemyAI = {
                 }
                 else {
                     if (isDead) {
-                        logStateChange(simTime, enemy, AIState.SEARCH);
-                        enemy.state = AIState.SEARCH;
-                        enemy.searchTimer = 3.0;
+                        logStateChange(simTime, enemy, AIState.FEAST, 'PLAYER_CORPSE');
+                        enemy.state = AIState.FEAST;
                         return;
                     }
 
@@ -1101,6 +1104,53 @@ export const EnemyAI = {
                     }
                 }
                 break;
+
+            case AIState.FEAST: {
+                if (!isDead) {
+                    enemy.state = AIState.IDLE;
+                    enemy.idleTimer = 0.5;
+                    break;
+                }
+                // Deterministic ring slot around the player's corpse so zombies surround the body naturally
+                const slotAngle = ((enemy.poolId % 8) * (Math.PI * 0.25)) + (enemy.poolId * 0.17);
+                const slotRadius = 1.05 + (enemy.poolId % 3) * 0.24;
+                _v3.set(
+                    playerPos.x + Math.cos(slotAngle) * slotRadius,
+                    playerPos.y,
+                    playerPos.z + Math.sin(slotAngle) * slotRadius
+                );
+
+                const fdx = _v3.x - enemy.mesh.position.x;
+                const fdz = _v3.z - enemy.mesh.position.z;
+                const fDistSq = fdx * fdx + fdz * fdz;
+
+                if (fDistSq > 0.36 && !isKnockedBackH) {
+                    moveEntity(enemy, _v3, delta, enemy.speed * 0.65, streamer, ground, session, _v4, simTime, renderTime, false, isTier1, isTier2, frameOffset);
+                } else {
+                    enemy.velocity.set(0, 0, 0);
+                    const lookYaw = Math.atan2(playerPos.x - enemy.mesh.position.x, playerPos.z - enemy.mesh.position.z);
+                    enemy.mesh.rotation.y = lookYaw;
+
+                    // Periodic tearing blood splatters & wet flesh/bite sounds while feasting
+                    const biteInterval = 750 + (enemy.poolId % 5) * 140;
+                    if (simTime > (enemy.lastGrappleDmg || 0) + biteInterval) {
+                        enemy.lastGrappleDmg = simTime;
+                        if (callbacks.spawnParticle) {
+                            callbacks.spawnParticle(
+                                playerPos.x + (Math.random() - 0.5) * 0.55,
+                                playerPos.y + 0.22,
+                                playerPos.z + (Math.random() - 0.5) * 0.55,
+                                FXParticleType.BLOOD_SPLATTER,
+                                4
+                            );
+                        }
+                        if (callbacks.playSound && (enemy.poolId % 3 === 0)) {
+                            callbacks.playSound(SoundID.ZOMBIE_ATTACK_BITE);
+                        }
+                    }
+                }
+                break;
+            }
         }
 
         // --- 10. PROCEDURAL ANIMATION ---

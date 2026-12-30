@@ -302,14 +302,16 @@ export const VehicleManager = {
         const headlight = (playerGroup.userData.flashlightRef as THREE.SpotLight | undefined)
             || (vehicle.getObjectByName(FLASHLIGHT.name) as THREE.SpotLight);
         if (headlight) {
-            playerGroup.add(headlight);
-            headlight.position.set(FLASHLIGHT.position.x, FLASHLIGHT.position.y, FLASHLIGHT.position.z);
+            const playerBodyForLight = playerGroup.children.find(c => c.userData?.isBody) || playerGroup;
+            const lightBodyOffsetY = playerBodyForLight === playerGroup ? 0 : (playerBodyForLight.userData?.baseY ?? playerBodyForLight.position.y);
+            playerBodyForLight.add(headlight);
+            headlight.position.set(FLASHLIGHT.position.x, FLASHLIGHT.position.y - lightBodyOffsetY, FLASHLIGHT.position.z);
 
             if (headlight.target) {
-                playerGroup.add(headlight.target);
+                playerBodyForLight.add(headlight.target);
                 headlight.target.position.set(
                     FLASHLIGHT.targetPosition.x,
-                    FLASHLIGHT.targetPosition.y,
+                    FLASHLIGHT.targetPosition.y - lightBodyOffsetY,
                     FLASHLIGHT.targetPosition.z
                 );
                 headlight.target.updateMatrix();

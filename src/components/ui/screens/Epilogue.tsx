@@ -102,7 +102,7 @@ const Epilogue: React.FC<EpilogueProps> = ({ onComplete, isMobileDevice }) => {
                         return (
                             <div
                                 key={`${currentPage}-${i}`}
-                                className={`absolute z-30 w-[140px] sm:w-[180px] md:w-[240px] bg-black/85 text-white p-3 sm:p-5 rounded-[2rem] border-2 border-white/20 backdrop-blur-md animate-thought-pop shadow-[0_10px_40px_rgba(255,255,255,0.05)]
+                                className={`absolute z-30 w-[140px] sm:w-[180px] md:w-[240px] bg-black/95 text-white p-3 sm:p-5 rounded-[2rem] border-2 border-white/20 animate-thought-pop
                                     ${isEven ? '-left-8 sm:-left-12 md:-left-64 lg:-left-[400px]' : '-right-8 sm:-right-12 md:-right-64 lg:-right-[400px]'}
                                 `}
                                 style={{
@@ -152,53 +152,21 @@ const Epilogue: React.FC<EpilogueProps> = ({ onComplete, isMobileDevice }) => {
 
             <style>{`
                 @keyframes title-drop {
-                    0% { 
-                        opacity: 0; 
-                        transform: translateY(-50px) scale(1.1); 
-                        filter: blur(20px);
-                    }
-                    100% { 
-                        opacity: 1; 
-                        transform: translateY(0) scale(1); 
-                        filter: blur(0);
-                    }
+                    0% { opacity: 0; transform: translateY(-40px) scale(1.06); }
+                    100% { opacity: 1; transform: translateY(0) scale(1); }
                 }
                 .animate-title-drop {
-                    animation: title-drop 1.5s cubic-bezier(0.23, 1, 0.32, 1) forwards;
+                    animation: title-drop 1.2s cubic-bezier(0.23, 1, 0.32, 1) forwards;
                 }
                 @keyframes thought-pop {
-                    0% { 
-                        opacity: 0; 
-                        transform: scale(0.6) translateY(20px); 
-                        filter: blur(10px);
-                    }
-                    15% { 
-                        opacity: 1; 
-                        transform: scale(1) translateY(0); 
-                        filter: blur(0);
-                    }
-                    85% { 
-                        opacity: 1; 
-                        transform: scale(1) translateY(0); 
-                        filter: blur(0);
-                    }
-                    100% { 
-                        opacity: 0; 
-                        transform: scale(0.95) translateY(-10px); 
-                        filter: blur(5px);
-                    }
+                    0% { opacity: 0; transform: scale(0.85) translateY(16px); }
+                    15% { opacity: 1; transform: scale(1) translateY(0); }
+                    85% { opacity: 1; transform: scale(1) translateY(0); }
+                    100% { opacity: 0; transform: scale(0.95) translateY(-10px); }
                 }
                 @keyframes narrative-fade {
-                    0% { 
-                        opacity: 0; 
-                        transform: translateY(10px);
-                        filter: blur(8px);
-                    }
-                    100% { 
-                        opacity: 1; 
-                        transform: translateY(0);
-                        filter: blur(0);
-                    }
+                    0% { opacity: 0; transform: translateY(10px); }
+                    100% { opacity: 1; transform: translateY(0); }
                 }
                 .animate-thought-pop {
                     animation: thought-pop 8s cubic-bezier(0.165, 0.84, 0.44, 1) forwards;

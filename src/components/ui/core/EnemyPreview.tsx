@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { SharedPreviewRenderer } from '../../../utils/ui/SharedPreviewRenderer';
 import { EnemyType } from '../../../entities/enemies/EnemyTypes';
 import { ZOMBIE_TYPES, BOSSES } from '../../../content/constants';
 import { ZombieModels } from '../../../utils/assets/models/ZombieModels';
@@ -86,8 +87,12 @@ function buildEnemyPreviewModel(enemyType?: EnemyType, bossId?: number, isLocked
 
 const EnemyPreview: React.FC<EnemyPreviewProps> = React.memo(({ enemyType, bossId, isLocked = false, accentColor }) => {
     const containerRef = useRef<HTMLDivElement>(null);
+    const canvasRef = useRef<HTMLCanvasElement>(null);
     const [isVisible, setIsVisible] = useState(false);
     const [size, setSize] = useState({ width: 0, height: 0 });
+    const hoveredRef = useRef(false);
+    const renderOnceRef = useRef<(() => void) | null>(null);
+    const startLoopRef = useRef<(() => void) | null>(null);
 
     const orbitRef = useRef({
         dragging: false,
@@ -123,19 +128,11 @@ const EnemyPreview: React.FC<EnemyPreviewProps> = React.memo(({ enemyType, bossI
     }, []);
 
     useEffect(() => {
-        if (!isVisible || size.width < 10 || size.height < 10 || !containerRef.current) return;
+        if (!isVisible || size.width < 10 || size.height < 10 || !canvasRef.current) return;
 
-        const container = containerRef.current;
+        const targetCanvas = canvasRef.current;
         const scene = new THREE.Scene();
-
         const camera = new THREE.PerspectiveCamera(40, size.width / size.height, 0.1, 200);
-        const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' });
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-        renderer.setSize(size.width, size.height);
-        renderer.outputColorSpace = THREE.SRGBColorSpace;
-        renderer.toneMapping = THREE.ACESFilmicToneMapping;
-        renderer.toneMappingExposure = 1.28;
-        container.appendChild(renderer.domElement);
 
         const hemi = new THREE.HemisphereLight(0xd0e2ff, 0x2c2420, isLocked ? 0.35 : 1.15);
         scene.add(hemi);
@@ -165,16 +162,8 @@ const EnemyPreview: React.FC<EnemyPreviewProps> = React.memo(({ enemyType, bossI
         let rafId = 0;
         let lastTs = performance.now();
 
-        const animate = (ts: number) => {
-            rafId = requestAnimationFrame(animate);
-            const dt = Math.min(0.05, (ts - lastTs) * 0.001);
-            lastTs = ts;
-
+        const renderFrame = () => {
             const orb = orbitRef.current;
-            if (!orb.dragging) {
-                orb.yaw += dt * 0.42;
-            }
-
             const dist = baseDist * orb.zoom;
             const cosP = Math.cos(orb.pitch);
             camera.position.set(
@@ -183,17 +172,39 @@ const EnemyPreview: React.FC<EnemyPreviewProps> = React.memo(({ enemyType, bossI
                 Math.cos(orb.yaw) * cosP * dist
             );
             camera.lookAt(0, 0, 0);
-            renderer.render(scene, camera);
+            SharedPreviewRenderer.renderToCanvas(scene, camera, targetCanvas, size.width, size.height, 1.28);
         };
-        rafId = requestAnimationFrame(animate);
+
+        const animate = (ts: number) => {
+            const orb = orbitRef.current;
+            if (!hoveredRef.current && !orb.dragging) {
+                rafId = 0;
+                return;
+            }
+            rafId = requestAnimationFrame(animate);
+            const dt = Math.min(0.05, (ts - lastTs) * 0.001);
+            lastTs = ts;
+            if (!orb.dragging) orb.yaw += dt * 0.42;
+            renderFrame();
+        };
+
+        const startLoop = () => {
+            if (!rafId) {
+                lastTs = performance.now();
+                rafId = requestAnimationFrame(animate);
+            }
+        };
+
+        renderOnceRef.current = renderFrame;
+        startLoopRef.current = startLoop;
+        renderFrame();
 
         return () => {
-            cancelAnimationFrame(rafId);
+            if (rafId) cancelAnimationFrame(rafId);
+            renderOnceRef.current = null;
+            startLoopRef.current = null;
             root.traverse(disposeNode);
-            renderer.dispose();
-            if (renderer.domElement.parentNode === container) {
-                container.removeChild(renderer.domElement);
-            }
+            scene.clear();
         };
     }, [isVisible, size.width, size.height, enemyType, bossId, isLocked, accentColor]);
 
@@ -203,6 +214,7 @@ const EnemyPreview: React.FC<EnemyPreviewProps> = React.memo(({ enemyType, bossI
         orbitRef.current.lastX = e.clientX;
         orbitRef.current.lastY = e.clientY;
         (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        startLoopRef.current?.();
     };
 
     const onPointerMove = (e: React.PointerEvent) => {
@@ -227,11 +239,14 @@ const EnemyPreview: React.FC<EnemyPreviewProps> = React.memo(({ enemyType, bossI
         e.stopPropagation();
         const next = orbitRef.current.zoom + (e.deltaY > 0 ? 0.1 : -0.1);
         orbitRef.current.zoom = THREE.MathUtils.clamp(next, 0.55, 1.7);
+        renderOnceRef.current?.();
     };
 
     return (
         <div
             ref={containerRef}
+            onPointerEnter={() => { hoveredRef.current = true; startLoopRef.current?.(); }}
+            onPointerLeave={() => { hoveredRef.current = false; }}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
@@ -239,9 +254,10 @@ const EnemyPreview: React.FC<EnemyPreviewProps> = React.memo(({ enemyType, bossI
             onWheel={onWheel}
             className="w-full h-full relative select-none cursor-grab active:cursor-grabbing bg-gradient-to-b from-zinc-900/90 via-zinc-950/95 to-black overflow-hidden"
         >
+            <canvas ref={canvasRef} className="w-full h-full block pointer-events-none" />
             {isLocked && (
                 <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                    <span className="text-4xl font-black text-zinc-600/80 drop-shadow-[0_0_12px_rgba(0,0,0,0.9)]">
+                    <span className="text-4xl font-black text-zinc-600/80">
                         ?
                     </span>
                 </div>

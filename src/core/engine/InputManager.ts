@@ -378,6 +378,10 @@ export class InputManager implements System {
     private handleFocus() { this.state.locked = !!document.pointerLockElement; }
     private handleBlur() { this.resetState(); }
 
+    public isCursorFree(): boolean {
+        return this.ctrlHeld || this.externalCursorFree || this.physicalActions[InputAction.CTRL] === 1;
+    }
+
     public requestPointerLock(element: HTMLElement) {
         if (!element || this.state.locked || !!document.pointerLockElement) return;
         try {

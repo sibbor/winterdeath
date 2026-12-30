@@ -206,106 +206,137 @@ export function createPixelModel(): THREE.Group {
     const darkFurMat = new THREE.MeshStandardMaterial({ color: 0x1c1e22, roughness: 0.85 });
     const noseMat = new THREE.MeshStandardMaterial({ color: 0x121215, roughness: 0.35, metalness: 0.1 });
     const tongueMat = new THREE.MeshStandardMaterial({ color: 0xe07484, roughness: 0.55 });
-    const bandanaMat = new THREE.MeshStandardMaterial({ color: 0xc28b2c, roughness: 0.82 });
 
-    // Body pivot at standing hip height (0.44m) so sit / lie / curl_up / jump / gallop can pitch & lower cleanly
+    // Body pivot at standing hip height (0.44m) — sleek athletic Border Collie / Husky proportions!
     const bodyPivot = new THREE.Group();
     bodyPivot.position.set(0, 0.44, 0);
     bodyPivot.userData.isBody = true;
     root.add(bodyPivot);
 
-    // Torso
-    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.44, 6, 12), merleMat);
-    torso.rotation.x = Math.PI / 2;
-    torso.castShadow = true;
-    bodyPivot.add(torso);
+    // 1. Sleek deep chest (front ribcage) — narrow laterally, athletic depth (NO barrel!)
+    const chestCore = new THREE.Mesh(new THREE.CapsuleGeometry(0.112, 0.18, 6, 12), merleMat);
+    chestCore.rotation.x = Math.PI / 2;
+    chestCore.scale.set(0.92, 1.0, 1.08);
+    chestCore.position.set(0, 0.01, 0.11);
+    chestCore.castShadow = true;
+    bodyPivot.add(chestCore);
 
-    // White chest ruff
-    const chest = new THREE.Mesh(new THREE.SphereGeometry(0.165, 10, 8), whiteFurMat);
-    chest.scale.set(0.95, 1.05, 0.92);
-    chest.position.set(0, -0.01, 0.22);
-    bodyPivot.add(chest);
+    // White chest ruff (sleek, no scarf/bandana!)
+    const chestWhite = new THREE.Mesh(new THREE.SphereGeometry(0.105, 10, 8), whiteFurMat);
+    chestWhite.scale.set(0.88, 1.06, 0.90);
+    chestWhite.position.set(0, -0.01, 0.21);
+    bodyPivot.add(chestWhite);
 
-    // Mustard-ochre bandana triangle on chest
-    const bandana = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.18, 4), bandanaMat);
-    bandana.rotation.x = Math.PI;
-    bandana.rotation.y = Math.PI / 4;
-    bandana.scale.set(1.15, 1.0, 0.45);
-    bandana.position.set(0, -0.03, 0.34);
-    bodyPivot.add(bandana);
+    // 2. Articulated Rear Spine / Waist + Hindquarters (tucked athletic waist, curves in Vila & flexes in Gallop!)
+    const rearPivot = new THREE.Group();
+    rearPivot.position.set(0, 0.015, 0.02);
+    bodyPivot.add(rearPivot);
 
-    // Neck + Head pivot
+    const waist = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.106, 0.22, 10), merleMat);
+    waist.rotation.x = Math.PI / 2;
+    waist.scale.set(0.90, 1.0, 0.96);
+    waist.position.set(0, 0.012, -0.10);
+    waist.castShadow = true;
+    rearPivot.add(waist);
+
+    const pelvis = new THREE.Mesh(new THREE.SphereGeometry(0.104, 10, 8), merleMat);
+    pelvis.scale.set(0.90, 0.98, 1.18);
+    pelvis.position.set(0, 0.005, -0.21);
+    pelvis.castShadow = true;
+    rearPivot.add(pelvis);
+
+    // 3. Articulated Neck + Head (real neck cylinder so nose easily reaches ground without lifting hind legs!)
     const neckPivot = new THREE.Group();
-    neckPivot.position.set(0, 0.16, 0.30);
+    neckPivot.position.set(0, 0.06, 0.23);
     bodyPivot.add(neckPivot);
 
-    const cranium = new THREE.Mesh(new THREE.DodecahedronGeometry(0.155, 1), merleMat);
-    cranium.scale.set(0.92, 0.90, 1.06);
+    const neckMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.088, 0.21, 9), merleMat);
+    neckMesh.rotation.x = 0.42;
+    neckMesh.position.set(0, 0.08, 0.055);
+    neckMesh.castShadow = true;
+    neckPivot.add(neckMesh);
+
+    const neckFrontWhite = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.070, 0.18, 8), whiteFurMat);
+    neckFrontWhite.rotation.x = 0.42;
+    neckFrontWhite.position.set(0, 0.065, 0.078);
+    neckPivot.add(neckFrontWhite);
+
+    const headGroup = new THREE.Group();
+    headGroup.position.set(0, 0.165, 0.115);
+    neckPivot.add(headGroup);
+
+    const cranium = new THREE.Mesh(new THREE.DodecahedronGeometry(0.122, 1), merleMat);
+    cranium.scale.set(0.92, 0.90, 1.08);
     cranium.castShadow = true;
-    neckPivot.add(cranium);
+    headGroup.add(cranium);
 
     // Dark merle patch around right ice-blue eye (-X when facing +Z)
-    const eyePatch = new THREE.Mesh(new THREE.SphereGeometry(0.056, 8, 8), darkFurMat);
+    const eyePatch = new THREE.Mesh(new THREE.SphereGeometry(0.046, 8, 8), darkFurMat);
     eyePatch.scale.set(0.85, 0.9, 0.4);
-    eyePatch.position.set(-0.062, 0.02, 0.125);
-    neckPivot.add(eyePatch);
+    eyePatch.position.set(-0.050, 0.016, 0.100);
+    headGroup.add(eyePatch);
 
-    // Upper muzzle (white)
-    const upperMuzzle = new THREE.Mesh(new THREE.BoxGeometry(0.098, 0.052, 0.16), whiteFurMat);
-    upperMuzzle.position.set(0, -0.012, 0.145);
-    neckPivot.add(upperMuzzle);
+    // Upper muzzle (white, tapered)
+    const upperMuzzle = new THREE.Mesh(new THREE.BoxGeometry(0.076, 0.042, 0.145), whiteFurMat);
+    upperMuzzle.position.set(0, -0.010, 0.122);
+    headGroup.add(upperMuzzle);
 
-    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 8), noseMat);
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.023, 8, 8), noseMat);
     nose.scale.set(1.2, 0.85, 0.9);
-    nose.position.set(0, 0.002, 0.225);
-    neckPivot.add(nose);
+    nose.position.set(0, 0.002, 0.195);
+    headGroup.add(nose);
 
-    // Articulated Lower Jaw + Pink Tongue (opens on bark, eat, drink, bite, fetch!)
+    // Articulated Lower Jaw + Pink Tongue
     const jawPivot = new THREE.Group();
-    jawPivot.position.set(0, -0.042, 0.075);
-    const lowerJaw = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.028, 0.135), whiteFurMat);
-    lowerJaw.position.set(0, -0.010, 0.062);
+    jawPivot.position.set(0, -0.036, 0.060);
+    const lowerJaw = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.024, 0.118), whiteFurMat);
+    lowerJaw.position.set(0, -0.008, 0.055);
     jawPivot.add(lowerJaw);
 
-    const tongue = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.014, 0.095), tongueMat);
-    tongue.position.set(0, 0.006, 0.072);
+    const tongue = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.012, 0.085), tongueMat);
+    tongue.position.set(0, 0.005, 0.064);
     tongue.visible = false;
     jawPivot.add(tongue);
-    neckPivot.add(jawPivot);
+    headGroup.add(jawPivot);
 
     // Mouth attachment point for holding toy ball
     const mouthAttach = new THREE.Group();
-    mouthAttach.position.set(0, -0.032, 0.22);
-    neckPivot.add(mouthAttach);
+    mouthAttach.position.set(0, -0.028, 0.19);
+    headGroup.add(mouthAttach);
 
     // Heterochromia: Right eye (-X) = Ice-Blue, Left eye (+X) = Amber-Brown
-    addEyeWithShine(neckPivot, -0.060, 0.028, 0.135, 0.023, 0x7fd8ff, 0x99eeff, eyeShineMeshes);
-    addEyeWithShine(neckPivot, 0.060, 0.028, 0.135, 0.023, 0xb86e22, 0xffcc77, eyeShineMeshes);
+    addEyeWithShine(headGroup, -0.048, 0.022, 0.108, 0.019, 0x7fd8ff, 0x99eeff, eyeShineMeshes);
+    addEyeWithShine(headGroup, 0.048, 0.022, 0.108, 0.019, 0xb86e22, 0xffcc77, eyeShineMeshes);
 
     // Articulated semi-flopped Border Collie ears
-    const earGeo = new THREE.ConeGeometry(0.055, 0.14, 5);
+    const earGeo = new THREE.ConeGeometry(0.044, 0.115, 5);
     const earR = new THREE.Group();
-    earR.position.set(-0.105, 0.11, -0.01);
+    earR.position.set(-0.084, 0.090, -0.01);
     const earRMesh = new THREE.Mesh(earGeo, darkFurMat);
-    earRMesh.position.set(-0.01, 0.055, 0);
-    earRMesh.rotation.set(0.25, 0, 0.52);
+    earRMesh.position.set(-0.01, 0.045, 0);
+    earRMesh.rotation.set(0.25, 0, 0.50);
     earR.add(earRMesh);
-    neckPivot.add(earR);
+    headGroup.add(earR);
 
     const earL = new THREE.Group();
-    earL.position.set(0.105, 0.11, -0.01);
+    earL.position.set(0.084, 0.090, -0.01);
     const earLMesh = new THREE.Mesh(earGeo, darkFurMat);
-    earLMesh.position.set(0.01, 0.055, 0);
-    earLMesh.rotation.set(0.25, 0, -0.52);
+    earLMesh.position.set(0.01, 0.045, 0);
+    earLMesh.rotation.set(0.25, 0, -0.50);
     earL.add(earLMesh);
-    neckPivot.add(earL);
+    headGroup.add(earL);
 
-    // 4 Articulated Legs (upper + knee/lower white sock) attached to bodyPivot
-    const upperLegGeo = new THREE.CylinderGeometry(0.042, 0.036, 0.21, 7);
-    const lowerLegGeo = new THREE.CylinderGeometry(0.033, 0.028, 0.18, 7);
-    const pawGeo = new THREE.SphereGeometry(0.034, 6, 6);
+    // 4 Sleek Articulated Legs:
+    // - Front legs (attached to chest/bodyPivot): 2-segment (shoulder/hip -> elbow/knee -> paw)
+    // - Hind legs  (attached to rearPivot):       3-segment Z-leg (hip -> thigh -> stifle/knee -> tibia -> HOCK -> metatarsus + paw)
+    const upperLegGeo = new THREE.CylinderGeometry(0.036, 0.029, 0.21, 7);
+    const lowerLegGeo = new THREE.CylinderGeometry(0.027, 0.022, 0.19, 7);
+    const hindThighGeo = new THREE.CylinderGeometry(0.046, 0.034, 0.17, 7);
+    const hindTibiaGeo = new THREE.CylinderGeometry(0.031, 0.024, 0.16, 7);
+    const hindMetaGeo = new THREE.CylinderGeometry(0.023, 0.020, 0.15, 7);
+    const pawGeo = new THREE.SphereGeometry(0.028, 6, 6);
 
-    const makeLeg = (x: number, y: number, z: number) => {
+    const makeFrontLeg = (x: number, y: number, z: number) => {
         const hip = new THREE.Group();
         hip.position.set(x, y, z);
         const upper = new THREE.Mesh(upperLegGeo, merleMat);
@@ -316,13 +347,13 @@ export function createPixelModel(): THREE.Group {
         const knee = new THREE.Group();
         knee.position.set(0, -0.20, 0);
         const lower = new THREE.Mesh(lowerLegGeo, whiteFurMat);
-        lower.position.y = -0.09;
+        lower.position.y = -0.095;
         lower.castShadow = true;
         knee.add(lower);
 
         const paw = new THREE.Mesh(pawGeo, whiteFurMat);
-        paw.scale.set(1.0, 0.65, 1.25);
-        paw.position.set(0, -0.18, 0.018);
+        paw.scale.set(1.0, 0.65, 1.3);
+        paw.position.set(0, -0.19, 0.016);
         knee.add(paw);
 
         hip.add(knee);
@@ -330,52 +361,88 @@ export function createPixelModel(): THREE.Group {
         return { hip, knee };
     };
 
-    const legFL = makeLeg(0.105, -0.06, 0.20);
-    const legFR = makeLeg(-0.105, -0.06, 0.20);
-    const legBL = makeLeg(0.105, -0.06, -0.20);
-    const legBR = makeLeg(-0.105, -0.06, -0.20);
+    const makeHindLeg = (x: number, y: number, z: number) => {
+        const hip = new THREE.Group();
+        hip.position.set(x, y, z);
+        hip.rotation.x = -0.28;
+        const thigh = new THREE.Mesh(hindThighGeo, merleMat);
+        thigh.position.y = -0.085;
+        thigh.castShadow = true;
+        hip.add(thigh);
 
-    // Articulated fluffy merle/black tail with white tip
+        const knee = new THREE.Group();
+        knee.position.set(0, -0.16, 0);
+        knee.rotation.x = 0.68;
+        const tibia = new THREE.Mesh(hindTibiaGeo, merleMat);
+        tibia.position.y = -0.08;
+        tibia.castShadow = true;
+        knee.add(tibia);
+
+        const hock = new THREE.Group();
+        hock.position.set(0, -0.155, 0);
+        hock.rotation.x = -0.40;
+        const meta = new THREE.Mesh(hindMetaGeo, whiteFurMat);
+        meta.position.y = -0.075;
+        meta.castShadow = true;
+        hock.add(meta);
+
+        const paw = new THREE.Mesh(pawGeo, whiteFurMat);
+        paw.scale.set(1.0, 0.65, 1.3);
+        paw.position.set(0, -0.145, 0.016);
+        hock.add(paw);
+
+        knee.add(hock);
+        hip.add(knee);
+        rearPivot.add(hip);
+        return { hip, knee, hock };
+    };
+
+    const legFL = makeFrontLeg(0.082, -0.04, 0.17);
+    const legFR = makeFrontLeg(-0.082, -0.04, 0.17);
+    const legBL = makeHindLeg(0.080, -0.03, -0.20);
+    const legBR = makeHindLeg(-0.080, -0.03, -0.20);
+
+    // Articulated fluffy merle/black tail with white tip (attached to rearPivot so it follows spine curve!)
     const tailPivot = new THREE.Group();
-    tailPivot.position.set(0, 0.04, -0.29);
-    const tailShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.052, 0.28, 7), darkFurMat);
+    tailPivot.position.set(0, 0.035, -0.29);
+    const tailShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.042, 0.27, 7), darkFurMat);
     tailShaft.rotation.x = -0.75;
-    tailShaft.position.set(0, 0.08, -0.10);
+    tailShaft.position.set(0, 0.075, -0.095);
     tailPivot.add(tailShaft);
-    const tailTip = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.12, 7), whiteFurMat);
+    const tailTip = new THREE.Mesh(new THREE.ConeGeometry(0.034, 0.11, 7), whiteFurMat);
     tailTip.rotation.x = -0.95;
-    tailTip.position.set(0, 0.18, -0.22);
+    tailTip.position.set(0, 0.17, -0.21);
     tailPivot.add(tailTip);
-    bodyPivot.add(tailPivot);
+    rearPivot.add(tailPivot);
 
     // Interactive animation props (hidden by default, toggled cleanly by PixelAnimator!)
     const bowlGroup = new THREE.Group();
-    bowlGroup.position.set(0, 0.06, 0.62);
+    bowlGroup.position.set(0, 0.05, 0.62);
     const bowlOuter = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.14, 0.17, 0.10, 12),
+        new THREE.CylinderGeometry(0.13, 0.16, 0.09, 12),
         new THREE.MeshStandardMaterial({ color: 0x9ca3af, metalness: 0.7, roughness: 0.3 })
     );
     bowlGroup.add(bowlOuter);
     const bowlFillFood = new THREE.Mesh(
-        new THREE.CircleGeometry(0.125, 12),
+        new THREE.CircleGeometry(0.115, 12),
         new THREE.MeshStandardMaterial({ color: 0x6b3f1f, roughness: 0.9 })
     );
     bowlFillFood.rotation.x = -Math.PI / 2;
-    bowlFillFood.position.y = 0.042;
+    bowlFillFood.position.y = 0.038;
     bowlGroup.add(bowlFillFood);
     const bowlFillWater = new THREE.Mesh(
-        new THREE.CircleGeometry(0.125, 12),
+        new THREE.CircleGeometry(0.115, 12),
         new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.1, metalness: 0.35 })
     );
     bowlFillWater.rotation.x = -Math.PI / 2;
-    bowlFillWater.position.y = 0.044;
+    bowlFillWater.position.y = 0.040;
     bowlFillWater.visible = false;
     bowlGroup.add(bowlFillWater);
     bowlGroup.visible = false;
     root.add(bowlGroup);
 
     const toyBall = new THREE.Mesh(
-        new THREE.SphereGeometry(0.075, 12, 10),
+        new THREE.SphereGeometry(0.072, 12, 10),
         new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0x713f12, emissiveIntensity: 0.25, roughness: 0.4 })
     );
     toyBall.castShadow = true;
@@ -386,13 +453,17 @@ export function createPixelModel(): THREE.Group {
         head: neckPivot,
         tail: tailPivot,
         legs: [legFL.hip, legFR.hip, legBL.hip, legBR.hip],
+        legKnees: [legFL.knee, legFR.knee, legBL.knee, legBR.knee],
+        hindHocks: [legBL.hock, legBR.hock],
         eyeShineMeshes
     };
     root.userData.wildlifeRig = rig;
     root.userData.pixelRig = {
         root,
         bodyPivot,
+        rearPivot,
         neckPivot,
+        headGroup,
         jawPivot,
         tongue,
         mouthAttach,
@@ -409,6 +480,122 @@ export function createPixelModel(): THREE.Group {
         toyBall
     };
     return root;
+}
+
+/**
+ * Shared anatomical quadruped leg builder:
+ * - Front legs (FL, FR): 2 segments (shoulder/hip -> elbow/knee -> paw/hoof)
+ * - Hind legs  (BL, BR): 3 segments Z-leg (hip -> thigh -> stifle/knee -> tibia -> HOCK (hasled) -> metatarsus + paw/hoof!)
+ * Populates rig.legs [FL, FR, BL, BR], rig.legKnees [FL, FR, BL, BR], and rig.hindHocks [BL, BR].
+ */
+function addQuadrupedLegs(
+    root: THREE.Group,
+    rig: WildlifeRig,
+    cfg: {
+        frontX: number; frontY: number; frontZ: number;
+        hindX: number; hindY: number; hindZ: number;
+        legLen: number;
+        radiusTop: number;
+        radiusBot: number;
+        upperMat: THREE.Material;
+        lowerMat: THREE.Material;
+        hoofMat?: THREE.Material;
+        hoofHeight?: number;
+        hindParent?: THREE.Object3D;
+    }
+): void {
+    rig.legs = [];
+    rig.legKnees = [];
+    rig.hindHocks = [];
+
+    const fUpperLen = cfg.legLen * 0.50;
+    const fLowerLen = cfg.legLen * 0.50;
+    const hThighLen = cfg.legLen * 0.38;
+    const hTibiaLen = cfg.legLen * 0.36;
+    const hMetaLen  = cfg.legLen * 0.32;
+    const midR = (cfg.radiusTop + cfg.radiusBot) * 0.52;
+
+    const fUpperGeo = new THREE.CylinderGeometry(cfg.radiusTop, midR, fUpperLen, 7);
+    const fLowerGeo = new THREE.CylinderGeometry(midR * 0.92, cfg.radiusBot, fLowerLen, 7);
+    const hThighGeo = new THREE.CylinderGeometry(cfg.radiusTop * 1.18, midR, hThighLen, 7);
+    const hTibiaGeo = new THREE.CylinderGeometry(midR * 0.96, cfg.radiusBot * 1.05, hTibiaLen, 7);
+    const hMetaGeo  = new THREE.CylinderGeometry(cfg.radiusBot * 1.02, cfg.radiusBot * 0.92, hMetaLen, 7);
+    const hoofGeo = cfg.hoofMat && cfg.hoofHeight
+        ? new THREE.CylinderGeometry(cfg.radiusBot * 1.02, cfg.radiusBot * 1.24, cfg.hoofHeight, 6)
+        : null;
+
+    // Front legs: [0] = FL (-X), [1] = FR (+X)
+    for (const side of [-1, 1]) {
+        const hip = new THREE.Group();
+        hip.position.set(side * cfg.frontX, cfg.frontY, cfg.frontZ);
+        hip.rotation.x = 0.06;
+        const upper = new THREE.Mesh(fUpperGeo, cfg.upperMat);
+        upper.position.y = -fUpperLen * 0.5;
+        upper.castShadow = true;
+        hip.add(upper);
+
+        const knee = new THREE.Group();
+        knee.position.set(0, -fUpperLen, 0);
+        knee.rotation.x = -0.06;
+        const lower = new THREE.Mesh(fLowerGeo, cfg.lowerMat);
+        lower.position.y = -fLowerLen * 0.5;
+        lower.castShadow = true;
+        knee.add(lower);
+
+        if (hoofGeo && cfg.hoofMat && cfg.hoofHeight) {
+            const hoof = new THREE.Mesh(hoofGeo, cfg.hoofMat);
+            hoof.position.y = -fLowerLen - cfg.hoofHeight * 0.35;
+            knee.add(hoof);
+        }
+
+        hip.add(knee);
+        root.add(hip);
+        rig.legs.push(hip);
+        rig.legKnees.push(knee);
+    }
+
+    // Hind legs: [2] = BL (-X), [3] = BR (+X) — Z-shaped with prominent backward-pointing hock!
+    const hindContainer = cfg.hindParent || root;
+    const hindOffY = cfg.hindParent ? cfg.hindParent.position.y : 0;
+    const hindOffZ = cfg.hindParent ? cfg.hindParent.position.z : 0;
+    for (const side of [-1, 1]) {
+        const hip = new THREE.Group();
+        hip.position.set(side * cfg.hindX, cfg.hindY - hindOffY, cfg.hindZ - hindOffZ);
+        hip.rotation.x = -0.26;
+        const thigh = new THREE.Mesh(hThighGeo, cfg.upperMat);
+        thigh.position.y = -hThighLen * 0.5;
+        thigh.castShadow = true;
+        hip.add(thigh);
+
+        const knee = new THREE.Group();
+        knee.position.set(0, -hThighLen, 0);
+        knee.rotation.x = 0.64;
+        const tibia = new THREE.Mesh(hTibiaGeo, cfg.upperMat);
+        tibia.position.y = -hTibiaLen * 0.5;
+        tibia.castShadow = true;
+        knee.add(tibia);
+
+        const hock = new THREE.Group();
+        hock.position.set(0, -hTibiaLen, 0);
+        hock.rotation.x = -0.38;
+        const meta = new THREE.Mesh(hMetaGeo, cfg.lowerMat);
+        meta.position.y = -hMetaLen * 0.5;
+        meta.castShadow = true;
+        hock.add(meta);
+
+        if (hoofGeo && cfg.hoofMat && cfg.hoofHeight) {
+            const hoof = new THREE.Mesh(hoofGeo, cfg.hoofMat);
+            hoof.position.y = -hMetaLen - cfg.hoofHeight * 0.35;
+            hock.add(hoof);
+        }
+
+        knee.add(hock);
+        hip.add(knee);
+        hindContainer.add(hip);
+        rig.legs.push(hip);
+        rig.legKnees.push(knee);
+        rig.hindHocks.push(hock);
+    }
 }
 
 /**
@@ -510,12 +697,22 @@ export function createCatModel(opts: {
         return root;
     }
 
-    // Standing / prowling cat
-    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(opts.longHair ? 0.135 : 0.11, 0.28, 6, 10), furMat);
+    // Standing / prowling cat with articulated rear spine for feline flex
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(opts.longHair ? 0.125 : 0.10, 0.16, 6, 10), furMat);
     torso.rotation.x = Math.PI / 2;
-    torso.position.set(0, 0.27, 0);
+    torso.position.set(0, 0.27, 0.06);
     torso.castShadow = true;
     root.add(torso);
+
+    const catRear = new THREE.Group();
+    catRear.position.set(0, 0.27, 0.0);
+    const catPelvis = new THREE.Mesh(new THREE.CapsuleGeometry(opts.longHair ? 0.115 : 0.095, 0.14, 6, 10), furMat);
+    catPelvis.rotation.x = Math.PI / 2;
+    catPelvis.position.set(0, 0, -0.09);
+    catPelvis.castShadow = true;
+    catRear.add(catPelvis);
+    root.add(catRear);
+    rig.rearSpine = catRear;
 
     if (opts.longHair) {
         const chestFluff = new THREE.Mesh(new THREE.DodecahedronGeometry(0.13, 1), furMat);
@@ -560,28 +757,18 @@ export function createCatModel(opts: {
     root.add(headGroup);
     rig.head = headGroup;
 
-    // 4 slender legs
-    const legGeo = new THREE.CylinderGeometry(0.028, 0.022, 0.22, 6);
-    const legCoords = [
-        [-0.065, 0.21, 0.12],
-        [0.065, 0.21, 0.12],
-        [-0.065, 0.21, -0.12],
-        [0.065, 0.21, -0.12]
-    ];
-    for (let i = 0; i < 4; i++) {
-        const pivot = new THREE.Group();
-        pivot.position.set(legCoords[i][0], legCoords[i][1], legCoords[i][2]);
-        const leg = new THREE.Mesh(legGeo, furMat);
-        leg.position.y = -0.105;
-        leg.castShadow = true;
-        pivot.add(leg);
-        root.add(pivot);
-        rig.legs!.push(pivot);
-    }
+    // 4 anatomically articulated legs (front: 2-seg; hind: 3-seg Z-leg on articulated rearSpine!)
+    addQuadrupedLegs(root, rig, {
+        frontX: 0.065, frontY: 0.22, frontZ: 0.12,
+        hindX: 0.065, hindY: 0.23, hindZ: -0.12,
+        legLen: 0.22, radiusTop: 0.028, radiusBot: 0.020,
+        upperMat: furMat, lowerMat: furMat,
+        hindParent: catRear
+    });
 
-    // Tail (plumed for long-haired Panter, sleek for Sotis)
+    // Tail (attached to rearSpine so it flexes with hindquarters!)
     const tailPivot = new THREE.Group();
-    tailPivot.position.set(0, 0.30, -0.18);
+    tailPivot.position.set(0, 0.03, -0.18);
     const tail = new THREE.Mesh(
         new THREE.CylinderGeometry(opts.longHair ? 0.038 : 0.018, opts.longHair ? 0.045 : 0.024, 0.32, 7),
         furMat
@@ -589,7 +776,7 @@ export function createCatModel(opts: {
     tail.rotation.x = -0.65;
     tail.position.set(0, 0.12, -0.10);
     tailPivot.add(tail);
-    root.add(tailPivot);
+    catRear.add(tailPivot);
     rig.tail = tailPivot;
 
     root.userData.wildlifeRig = rig;
@@ -620,11 +807,22 @@ function createLynxModel(): THREE.Group {
     const creamMat = new THREE.MeshStandardMaterial({ color: 0xe6dac8, roughness: 0.9 });
     const darkMat = new THREE.MeshStandardMaterial({ color: 0x1c1816, roughness: 0.8 });
 
-    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.20, 0.52, 6, 12), furMat);
+    // Sleek athletic lynx chest + articulated rear spine for explosive feline bounds!
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.185, 0.26, 6, 12), furMat);
     torso.rotation.x = Math.PI / 2;
-    torso.position.set(0, 0.56, 0);
+    torso.position.set(0, 0.56, 0.11);
     torso.castShadow = true;
     root.add(torso);
+
+    const lynxRear = new THREE.Group();
+    lynxRear.position.set(0, 0.56, 0.0);
+    const lynxPelvis = new THREE.Mesh(new THREE.CapsuleGeometry(0.175, 0.24, 6, 10), furMat);
+    lynxPelvis.rotation.x = Math.PI / 2;
+    lynxPelvis.position.set(0, 0.01, -0.14);
+    lynxPelvis.castShadow = true;
+    lynxRear.add(lynxPelvis);
+    root.add(lynxRear);
+    rig.rearSpine = lynxRear;
 
     const belly = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), creamMat);
     belly.scale.set(0.9, 0.65, 1.55);
@@ -668,32 +866,23 @@ function createLynxModel(): THREE.Group {
     root.add(headGroup);
     rig.head = headGroup;
 
-    // Powerful legs (slightly taller hind legs)
-    const legCoords = [
-        [-0.12, 0.46, 0.23, 0.44],
-        [0.12, 0.46, 0.23, 0.44],
-        [-0.12, 0.49, -0.23, 0.48],
-        [0.12, 0.49, -0.23, 0.48]
-    ];
-    for (let i = 0; i < 4; i++) {
-        const pivot = new THREE.Group();
-        pivot.position.set(legCoords[i][0], legCoords[i][1], legCoords[i][2]);
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.045, legCoords[i][3], 7), furMat);
-        leg.position.y = -legCoords[i][3] * 0.5;
-        leg.castShadow = true;
-        pivot.add(leg);
-        root.add(pivot);
-        rig.legs!.push(pivot);
-    }
+    // Powerful articulated feline legs (3-segment hind legs on articulated rearSpine!)
+    addQuadrupedLegs(root, rig, {
+        frontX: 0.12, frontY: 0.46, frontZ: 0.23,
+        hindX: 0.12, hindY: 0.50, hindZ: -0.23,
+        legLen: 0.46, radiusTop: 0.056, radiusBot: 0.038,
+        upperMat: furMat, lowerMat: furMat,
+        hindParent: lynxRear
+    });
 
-    // Short black-tipped bobtail
+    // Short black-tipped bobtail (attached to rearSpine)
     const tailPivot = new THREE.Group();
-    tailPivot.position.set(0, 0.60, -0.34);
+    tailPivot.position.set(0, 0.04, -0.34);
     const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.045, 0.18, 6), darkMat);
     tail.rotation.x = 0.55;
     tail.position.set(0, -0.04, -0.07);
     tailPivot.add(tail);
-    root.add(tailPivot);
+    lynxRear.add(tailPivot);
     rig.tail = tailPivot;
 
     root.userData.wildlifeRig = rig;
@@ -770,26 +959,13 @@ function createDeerModel(hasAntlers: boolean = true): THREE.Group {
     root.add(headGroup);
     rig.head = headGroup;
 
-    // 4 long slender legs
-    const legCoords = [
-        [-0.12, 0.72, 0.28],
-        [0.12, 0.72, 0.28],
-        [-0.12, 0.72, -0.28],
-        [0.12, 0.72, -0.28]
-    ];
-    for (let i = 0; i < 4; i++) {
-        const pivot = new THREE.Group();
-        pivot.position.set(legCoords[i][0], legCoords[i][1], legCoords[i][2]);
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.028, 0.66, 6), furMat);
-        leg.position.y = -0.33;
-        leg.castShadow = true;
-        pivot.add(leg);
-        const hoof = new THREE.Mesh(new THREE.CylinderGeometry(0.030, 0.034, 0.07, 6), hoofMat);
-        hoof.position.y = -0.68;
-        pivot.add(hoof);
-        root.add(pivot);
-        rig.legs!.push(pivot);
-    }
+    // 4 long slender ungulate legs (3-segment hind legs with high hock + hooves!)
+    addQuadrupedLegs(root, rig, {
+        frontX: 0.12, frontY: 0.72, frontZ: 0.28,
+        hindX: 0.12, hindY: 0.74, hindZ: -0.28,
+        legLen: 0.70, radiusTop: 0.046, radiusBot: 0.025,
+        upperMat: furMat, lowerMat: furMat, hoofMat, hoofHeight: 0.07
+    });
 
     // Little white puff tail
     const tail = new THREE.Mesh(new THREE.SphereGeometry(0.055, 6, 6), whiteMat);
@@ -881,26 +1057,13 @@ function createMooseModel(): THREE.Group {
     root.add(headGroup);
     rig.head = headGroup;
 
-    // 4 tall sturdy moose legs
-    const legCoords = [
-        [-0.25, 1.24, 0.52],
-        [0.25, 1.24, 0.52],
-        [-0.25, 1.22, -0.54],
-        [0.25, 1.22, -0.54]
-    ];
-    for (let i = 0; i < 4; i++) {
-        const pivot = new THREE.Group();
-        pivot.position.set(legCoords[i][0], legCoords[i][1], legCoords[i][2]);
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.062, 1.14, 7), legMat);
-        leg.position.y = -0.57;
-        leg.castShadow = true;
-        pivot.add(leg);
-        const hoof = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.080, 0.12, 6), hoofMat);
-        hoof.position.y = -1.16;
-        pivot.add(hoof);
-        root.add(pivot);
-        rig.legs!.push(pivot);
-    }
+    // 4 tall sturdy moose legs (3-segment hind legs with strong hock + heavy hooves!)
+    addQuadrupedLegs(root, rig, {
+        frontX: 0.25, frontY: 1.24, frontZ: 0.52,
+        hindX: 0.25, hindY: 1.24, hindZ: -0.54,
+        legLen: 1.18, radiusTop: 0.095, radiusBot: 0.056,
+        upperMat: furMat, lowerMat: legMat, hoofMat, hoofHeight: 0.12
+    });
 
     root.userData.wildlifeRig = rig;
     return root;
@@ -916,11 +1079,22 @@ function createWildDogModel(variant = 0): THREE.Group {
     const furMat = new THREE.MeshStandardMaterial({ color: coatHex, roughness: 0.88 });
     const darkMat = new THREE.MeshStandardMaterial({ color: 0x1a1715, roughness: 0.7 });
 
-    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.165, 0.44, 6, 10), furMat);
+    // Sleek hound chest + articulated rear spine
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.145, 0.22, 6, 10), furMat);
     torso.rotation.x = Math.PI / 2;
-    torso.position.set(0, 0.42, 0);
+    torso.position.set(0, 0.42, 0.09);
     torso.castShadow = true;
     root.add(torso);
+
+    const dogRear = new THREE.Group();
+    dogRear.position.set(0, 0.42, 0.0);
+    const dogPelvis = new THREE.Mesh(new THREE.CapsuleGeometry(0.132, 0.20, 6, 10), furMat);
+    dogPelvis.rotation.x = Math.PI / 2;
+    dogPelvis.position.set(0, 0.01, -0.12);
+    dogPelvis.castShadow = true;
+    dogRear.add(dogPelvis);
+    root.add(dogRear);
+    rig.rearSpine = dogRear;
 
     const headGroup = new THREE.Group();
     headGroup.position.set(0, 0.58, 0.30);
@@ -950,30 +1124,22 @@ function createWildDogModel(variant = 0): THREE.Group {
     root.add(headGroup);
     rig.head = headGroup;
 
-    const legCoords = [
-        [-0.095, 0.32, 0.19],
-        [0.095, 0.32, 0.19],
-        [-0.095, 0.32, -0.19],
-        [0.095, 0.32, -0.19]
-    ];
-    for (let i = 0; i < 4; i++) {
-        const pivot = new THREE.Group();
-        pivot.position.set(legCoords[i][0], legCoords[i][1], legCoords[i][2]);
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.030, 0.32, 6), furMat);
-        leg.position.y = -0.16;
-        leg.castShadow = true;
-        pivot.add(leg);
-        root.add(pivot);
-        rig.legs!.push(pivot);
-    }
+    // 4 articulated hound legs (3-segment Z-shaped hind legs on articulated rearSpine!)
+    addQuadrupedLegs(root, rig, {
+        frontX: 0.095, frontY: 0.34, frontZ: 0.19,
+        hindX: 0.095, hindY: 0.36, hindZ: -0.19,
+        legLen: 0.34, radiusTop: 0.042, radiusBot: 0.026,
+        upperMat: furMat, lowerMat: furMat,
+        hindParent: dogRear
+    });
 
     const tailPivot = new THREE.Group();
-    tailPivot.position.set(0, 0.45, -0.28);
+    tailPivot.position.set(0, 0.03, -0.28);
     const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.036, 0.28, 6), furMat);
     tail.rotation.x = -0.7;
     tail.position.set(0, 0.08, -0.10);
     tailPivot.add(tail);
-    root.add(tailPivot);
+    dogRear.add(tailPivot);
     rig.tail = tailPivot;
 
     root.userData.wildlifeRig = rig;

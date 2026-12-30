@@ -123,7 +123,7 @@ const Prologue: React.FC<PrologueProps> = ({ onComplete, isMobileDevice }) => {
                                 return (
                                     <div
                                         key={`desk-${currentPage}-${i}`}
-                                        className={`absolute z-30 w-[210px] lg:w-[250px] bg-zinc-950/90 text-gray-100 px-5 py-4 rounded-[1.75rem] border border-white/20 backdrop-blur-md shadow-[0_12px_36px_rgba(0,0,0,0.85)] animate-thought-spontaneous
+                                        className={`absolute z-30 w-[210px] lg:w-[250px] bg-zinc-950/95 text-gray-100 px-5 py-4 rounded-[1.75rem] border border-white/20 animate-thought-spontaneous
                                             ${isLeft ? 'left-0 lg:left-2' : 'right-0 lg:right-2'}
                                         `}
                                         style={{

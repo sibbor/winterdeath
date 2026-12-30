@@ -1,17 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 64" fill="none">
-  <!-- Industrial Cryo Cannon silhouette matching Winterdeath weapon icon style -->
-  <rect x="14" y="22" width="38" height="16" rx="4" fill="#0ea5e9" stroke="#e0f2fe" stroke-width="2.5"/>
-  <rect x="18" y="38" width="28" height="10" rx="3" fill="#0284c7" stroke="#bae6fd" stroke-width="2"/>
-  <rect x="52" y="25" width="44" height="10" rx="2" fill="#cbd5e1" stroke="#f8fafc" stroke-width="2"/>
-  <!-- Cryo cooling rings -->
-  <line x1="64" y1="22" x2="64" y2="38" stroke="#38bdf8" stroke-width="3"/>
-  <line x1="74" y1="22" x2="74" y2="38" stroke="#38bdf8" stroke-width="3"/>
-  <line x1="84" y1="22" x2="84" y2="38" stroke="#38bdf8" stroke-width="3"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 64" fill="#ffffff">
+  <!-- Monochrome tactical Cryo Cannon silhouette matching all other Winterdeath weapon icons -->
+  <!-- Main pressurized body & dorsal rail -->
+  <rect x="14" y="21" width="38" height="16" rx="3"/>
+  <rect x="20" y="17" width="24" height="3" rx="1"/>
+  <!-- Underslung cryo canister -->
+  <rect x="19" y="39" width="27" height="9" rx="3"/>
+  <!-- Heavy barrel & 3 cryogenic cooling rings -->
+  <rect x="53" y="25" width="42" height="9" rx="1.5"/>
+  <rect x="61" y="22" width="4" height="15" rx="1"/>
+  <rect x="71" y="22" width="4" height="15" rx="1"/>
+  <rect x="81" y="22" width="4" height="15" rx="1"/>
   <!-- Flared cryogenic nozzle -->
-  <polygon points="96,23 112,18 112,42 96,37" fill="#38bdf8" stroke="#e0f2fe" stroke-width="2"/>
-  <!-- Handle & grip -->
-  <path d="M26 38 L22 54 L31 54 L34 38 Z" fill="#475569" stroke="#cbd5e1" stroke-width="1.8"/>
-  <path d="M58 35 L55 50 L63 50 L65 35 Z" fill="#475569" stroke="#cbd5e1" stroke-width="1.8"/>
-  <!-- Frost crystal accent -->
-  <path d="M116 30 L124 30 M120 26 L120 34 M117 27 L123 33 M123 27 L117 33" stroke="#bae6fd" stroke-width="2" stroke-linecap="round"/>
+  <polygon points="96,23 114,17 114,42 96,36"/>
+  <!-- Rear grip & foregrip -->
+  <polygon points="24,47 20,58 29,58 32,47"/>
+  <polygon points="58,34 55,48 63,48 65,34"/>
 </svg>

@@ -252,7 +252,7 @@ export const useInput = (
             if (!document.pointerLockElement && !props.isPaused) {
                 if (overlayRef.current && overlayRef.current !== OverlayType.NONE) return;
                 if (performance.now() - unpauseTimeRef.current < 300) return;
-                if (manager.state.actions[InputAction.CTRL]) return;
+                if (manager.isCursorFree?.() || manager.state.actions[InputAction.CTRL]) return;
 
                 const isExpectedState = refs?.cinematicRef?.current?.active ||
                     refs?.bossIntroTimerRef?.current ||

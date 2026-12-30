@@ -1700,8 +1700,10 @@ export const CharacterModels = {
         const group = new THREE.Group();
         const isAnimal = memberData.race === 'animal';
         const rawScale = memberData.scale || 1.0;
-        // Gently lift child visual scale so Jordan (0.5 -> 0.65) and Loke (0.7 -> 0.80) read well next to camp & world props
-        const scale = isAnimal ? (rawScale * 1.45) : (0.30 + rawScale * 0.70);
+        // Keep Jordan at true 2.5-year-old toddler height (<= 90 cm relative to Robert, ~1.09 world units); gently lift Loke (0.7 -> 0.79)
+        const scale = isAnimal
+            ? (rawScale * 1.45)
+            : (memberData.id === FamilyMemberID.JORDAN ? 0.43 : (0.30 + rawScale * 0.70));
         const geometryHeight = isAnimal ? 0.65 : HUMAN_HEIGHT;
         const baseY = isAnimal ? 0 : geometryHeight / 2;
 

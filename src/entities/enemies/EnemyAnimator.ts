@@ -406,6 +406,19 @@ export const EnemyAnimator = {
                 _animState.targetScaleY = _animState.baseScale * 1.05; // Slight stretch while hanging
                 _animState.targetPosY = mesh.position.y; // Keep current Y from AI displacement
             }
+            else if (e.state === AIState.FEAST && !isMoving) {
+                // Hunched down feasting on a corpse with rhythmic tearing/chewing head-bobs
+                const seed = (e.poolId || 0) * 1.6180339;
+                const feastT = renderTime * 0.0085 + seed;
+                const bite = Math.sin(feastT);
+                const s = e.originalScale || 1.0;
+
+                _animState.targetRotX = 0.88 + bite * 0.24;
+                _animState.targetRotZ = Math.sin(feastT * 0.5) * 0.16;
+                _animState.targetScaleY = _animState.baseScale * (0.78 + bite * 0.04);
+                _animState.targetScaleX = _animState.baseScale * _animState.widthScale * 1.06;
+                _animState.targetPosY = _animState.baseY - 0.48 * s + Math.max(0, bite) * 0.08;
+            }
             else if (isMoving) {
                 // Stable per-enemy phase seed (NEVER use live mesh.position which fights walkTime!)
                 const idHash = e.id ? e.id.charCodeAt(e.id.length - 1) : 0;

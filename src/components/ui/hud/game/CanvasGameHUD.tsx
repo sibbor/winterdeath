@@ -1,0 +1,1015 @@
+import React, { useEffect, useRef } from 'react';
+import { WeaponID, ToolID } from '../../../../entities/player/CombatTypes';
+import { WeaponCategoryColors, WeaponCategory } from '../../../../content/weapons';
+import { StatusEffectID } from '../../../../types/StatusEffects';
+import { PerkCategory, PerkColor } from '../../../../content/perks';
+import { HudStore } from '../../../../store/HudStore';
+import { DataResolver } from '../../../../core/data/DataResolver';
+import { InteractionPromptId, UIEventBridge } from '../../../../systems/ui/UIEventBridge';
+import { CutsceneCameraSystem } from '../../../../systems/CutsceneCameraSystem';
+import { t } from '../../../../utils/i18n';
+import { UISounds } from '../../../../utils/audio/AudioLib';
+import { COLORS } from '../../../../utils/ui/ColorUtils';
+import { MAX_PASSIVES, MAX_BUFFS, MAX_DEBUFFS } from './HudTypes';
+
+interface CanvasGameHUDProps {
+    loadout: { primary: WeaponID; secondary: WeaponID; throwable: WeaponID; special: WeaponID };
+    isMobileDevice: boolean;
+    isBossIntro: boolean;
+    isSideBannerActive: boolean;
+    onSelectWeapon?: (slot: string) => void;
+}
+
+interface HitRect {
+    id: string;
+    kind: 'slot' | 'perk' | 'interact';
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    slot?: string;
+    tooltip?: string;
+}
+
+// ============================================================================
+// WEAPON ICON IMAGE CACHE (Zero-GC: SVG/PNG strings rasterized once to Image)
+// ============================================================================
+const _iconImgCache: Map<number, HTMLCanvasElement | HTMLImageElement> = new Map();
+const _iconLoading: Set<number> = new Set();
+
+function getWeaponIconImage(weaponId: number): HTMLCanvasElement | HTMLImageElement | null {
+    const cached = _iconImgCache.get(weaponId);
+    if (cached) return cached;
+    if (_iconLoading.has(weaponId)) return null;
+
+    const wData = DataResolver.getWeapons()[weaponId];
+    if (!wData || !wData.icon) return null;
+
+    _iconLoading.add(weaponId);
+    const img = new Image();
+    img.onload = () => {
+        // Rasterize once to a pure-white silhouette canvas (matches CSS brightness(0) invert(1)!)
+        const w = Math.max(1, img.naturalWidth || 64);
+        const h = Math.max(1, img.naturalHeight || 64);
+        const off = document.createElement('canvas');
+        off.width = w;
+        off.height = h;
+        const octx = off.getContext('2d');
+        if (octx) {
+            octx.drawImage(img, 0, 0, w, h);
+            octx.globalCompositeOperation = 'source-in';
+            octx.fillStyle = '#ffffff';
+            octx.fillRect(0, 0, w, h);
+            _iconImgCache.set(weaponId, off);
+        } else {
+            _iconImgCache.set(weaponId, img);
+        }
+        _iconLoading.delete(weaponId);
+    };
+    img.onerror = () => { _iconLoading.delete(weaponId); };
+
+    if (wData.iconIsPng) {
+        img.src = wData.icon;
+    } else {
+        let svg = wData.icon.trim();
+        if (!svg.includes('xmlns=')) {
+            svg = svg.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
+        }
+        svg = svg.replace(/currentColor/g, '#ffffff');
+        img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    }
+    return null;
+}
+
+// ============================================================================
+// INTERACTION PROMPT LOOKUP (SMI -> Color & Locale Key, Zero-GC)
+// ============================================================================
+const PROMPT_STYLE: Record<number, { key: string; color: string; border: string; pulse?: boolean }> = {
+    [InteractionPromptId.NONE]: { key: 'ui.interact', color: '#ffffff', border: 'rgba(255,255,255,0.35)' },
+    [InteractionPromptId.INTERACT]: { key: 'ui.interact', color: '#ffffff', border: 'rgba(255,255,255,0.35)' },
+    [InteractionPromptId.ENTER_VEHICLE]: { key: 'ui.enter_vehicle', color: '#60a5fa', border: 'rgba(59,130,246,0.5)' },
+    [InteractionPromptId.EXIT_VEHICLE]: { key: 'ui.exit_vehicle', color: '#60a5fa', border: 'rgba(59,130,246,0.5)' },
+    [InteractionPromptId.PICKUP_COLLECTIBLE]: { key: 'ui.interact_pickup_collectible', color: '#facc15', border: 'rgba(234,179,8,0.5)' },
+    [InteractionPromptId.OPEN_CHEST]: { key: 'ui.interact_open_chest', color: '#fb923c', border: 'rgba(249,115,22,0.5)' },
+    [InteractionPromptId.PLANT_EXPLOSIVE]: { key: 'ui.plant_explosives', color: '#ef4444', border: 'rgba(239,68,68,0.6)' },
+    [InteractionPromptId.KNOCK_ON_PORT]: { key: 'ui.interact_knock_on_port', color: '#ffffff', border: 'rgba(255,255,255,0.35)' },
+    [InteractionPromptId.SKIN_ANIMAL]: { key: 'ui.interact_skin_animal', color: '#fbbf24', border: 'rgba(245,158,11,0.55)' },
+    [InteractionPromptId.FISH]: { key: 'ui.interact_fish', color: '#38bdf8', border: 'rgba(56,189,248,0.55)' },
+    [InteractionPromptId.FISHING_BITE]: { key: 'ui.interact_fishing_bite', color: '#34d399', border: 'rgba(52,211,153,0.75)', pulse: true },
+};
+
+function drawRoundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+}
+
+export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
+    loadout,
+    isMobileDevice,
+    isBossIntro,
+    isSideBannerActive,
+    onSelectWeapon
+}) => {
+    const canvasRef = useRef<HTMLCanvasElement>(null);
+
+    // Props synced to refs so the rAF loop never tears down on prop updates
+    const propsRef = useRef({ loadout, isMobileDevice, isBossIntro, isSideBannerActive, onSelectWeapon });
+    propsRef.current = { loadout, isMobileDevice, isBossIntro, isSideBannerActive, onSelectWeapon };
+
+    useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d', { alpha: true });
+        if (!ctx) return;
+
+        // Pre-warm weapon icons
+        const warmIcons = () => {
+            const lo = propsRef.current.loadout;
+            getWeaponIconImage(lo.primary);
+            getWeaponIconImage(lo.secondary);
+            getWeaponIconImage(lo.throwable);
+            getWeaponIconImage(lo.special);
+            getWeaponIconImage(ToolID.RADIO);
+        };
+        warmIcons();
+
+        // Live state refs
+        let poiCinematic = false;
+        const unsubPoi = CutsceneCameraSystem.subscribePoiOverlay(s => { poiCinematic = s.active; });
+
+        // Fast-stream telemetry mirror (Zero-GC)
+        const live = {
+            hp: 100, maxHp: 100, hpTrail: 1,
+            stamina: 100, maxStamina: 100,
+            xp: 0, nextXp: 1000,
+            ammo: 0, reloadProgress: 1,
+            hasCriticalHp: false,
+            kills: 0,
+            scrap: 0, scrapPulse: 0,
+            sp: 0, spPulse: 0,
+            ammoLowPulse: 0,
+            xpShimmer: 0,
+            bossHpP: 1, bossTrailP: 1, bossAlpha: 0,
+            waveActive: false, waveName: '', waveProgress: 0, waveTrail: 1, waveKills: 0, waveTarget: 0, waveAlpha: 0, waveKilledTimer: 0,
+            isDriving: false, vehicleSpeed: 0, throttleState: 0, isSkidding: false,
+            interactionActive: false, interactionId: InteractionPromptId.NONE, interactionLabel: '',
+            hudAlpha: 1,
+            activeWeaponPrev: -1 as number,
+            slotShimmer: new Float32Array(5),
+        };
+
+        // Sync initial values from HudStore
+        const initState = HudStore.getState();
+        live.hp = initState.hp;
+        live.maxHp = Math.max(1, initState.maxHp);
+        live.stamina = initState.stamina;
+        live.maxStamina = Math.max(1, initState.maxStamina);
+        live.xp = initState.currentXp;
+        live.nextXp = Math.max(1, initState.nextLevelXp);
+        live.kills = initState.kills;
+        live.scrap = initState.scrap;
+        live.sp = initState.spEarned;
+        live.isDriving = initState.isDriving;
+        live.activeWeaponPrev = initState.activeWeapon;
+
+        const unsubFast = HudStore.subscribeFastUpdate((data: any) => {
+            if (data.hp !== undefined) live.hp = data.hp;
+            if (data.maxHp !== undefined) live.maxHp = Math.max(1, data.maxHp);
+            if (data.hasCriticalHp !== undefined) live.hasCriticalHp = !!data.hasCriticalHp;
+            if (data.stamina !== undefined) live.stamina = data.stamina;
+            if (data.maxStamina !== undefined) live.maxStamina = Math.max(1, data.maxStamina);
+            if (data.currentXp !== undefined) live.xp = data.currentXp;
+            if (data.nextLevelXp !== undefined) live.nextXp = Math.max(1, data.nextLevelXp);
+            if (data.ammo !== undefined && data.ammo !== null) live.ammo = data.ammo;
+            if (data.reloadProgress !== undefined) live.reloadProgress = data.reloadProgress;
+            if (data.bossHpP !== undefined && data.bossHpP >= 0) live.bossHpP = Math.max(0, Math.min(1, data.bossHpP));
+            if (data.kills !== undefined) live.kills = data.kills;
+            if (data.scrap !== undefined) {
+                if (data.scrap > live.scrap && live.scrap > 0) {
+                    live.scrapPulse = 1.0;
+                    UISounds.playPickUp();
+                }
+                live.scrap = data.scrap;
+            }
+            if (data.spEarned !== undefined) {
+                if (data.spEarned > live.sp && live.sp >= 0) {
+                    live.spPulse = 1.0;
+                    UISounds.playPickUp();
+                }
+                live.sp = data.spEarned;
+            }
+            if (data.isDriving !== undefined) live.isDriving = !!data.isDriving;
+            if (data.vehicleSpeed !== undefined) live.vehicleSpeed = data.vehicleSpeed;
+            if (data.throttleState !== undefined) live.throttleState = data.throttleState;
+            if (data.isSkidding !== undefined) live.isSkidding = !!data.isSkidding;
+
+            if (data.waveActive !== undefined) {
+                if (data.waveActive) {
+                    live.waveActive = true;
+                    live.waveKilledTimer = 0;
+                    if (data.waveName !== undefined) live.waveName = data.waveName;
+                    if (data.waveProgress !== undefined) live.waveProgress = data.waveProgress;
+                    if (data.waveKills !== undefined) live.waveKills = data.waveKills;
+                    if (data.waveTarget !== undefined) live.waveTarget = data.waveTarget;
+                } else if (data.forceReset) {
+                    live.waveActive = false;
+                    live.waveAlpha = 0;
+                    live.waveKilledTimer = 0;
+                } else if (live.waveActive) {
+                    live.waveActive = false;
+                    live.waveKilledTimer = 1.5;
+                }
+            }
+
+            if (data.interactionActive !== undefined) live.interactionActive = !!data.interactionActive;
+            if (data.interactionId !== undefined) live.interactionId = data.interactionId;
+            if (data.interactionLabel !== undefined) live.interactionLabel = data.interactionLabel;
+        });
+
+        // Interactive hitboxes rebuilt each frame (Zero-GC: reuse objects in pool)
+        const hitRects: HitRect[] = [];
+        let hoveredId: string | null = null;
+        let hoveredKind: 'slot' | 'perk' | 'interact' | null = null;
+        let hoveredTooltip: string | null = null;
+        let hoveredX = 0;
+        let hoveredY = 0;
+        let hoveredBottom = 0;
+        let pressedId: string | null = null;
+        let mobileTooltipTimer = 0;
+
+        const findHit = (cx: number, cy: number): HitRect | null => {
+            for (let i = hitRects.length - 1; i >= 0; i--) {
+                const r = hitRects[i];
+                if (cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h) return r;
+            }
+            return null;
+        };
+
+        // Ignore pointer events if a modal overlay (z >= 150) is covering the canvas
+        const isPointerOnHudLayer = (e: Event): boolean => {
+            const target = e.target as HTMLElement | null;
+            if (!target) return true;
+            // Allow if clicking on the game canvas or body/root, block if clicking inside a modal/button overlay
+            if (target.closest('button, input, select, textarea, [data-modal-root="true"]')) return false;
+            return true;
+        };
+
+        const onPointerMove = (e: PointerEvent) => {
+            if (propsRef.current.isMobileDevice) return;
+            if (live.hudAlpha < 0.2 && !live.interactionActive) {
+                if (hoveredId) { hoveredId = null; hoveredTooltip = null; document.body.style.cursor = ''; }
+                return;
+            }
+            const hit = findHit(e.clientX, e.clientY);
+            if (hit && isPointerOnHudLayer(e)) {
+                hoveredId = hit.id;
+                hoveredKind = hit.kind;
+                hoveredTooltip = hit.tooltip || null;
+                hoveredX = hit.x + hit.w * 0.5;
+                hoveredY = hit.y;
+                hoveredBottom = hit.y + hit.h;
+                document.body.style.cursor = hit.kind === 'perk' ? 'help' : 'pointer';
+            } else if (hoveredId !== null) {
+                hoveredId = null;
+                hoveredKind = null;
+                hoveredTooltip = null;
+                document.body.style.cursor = '';
+            }
+        };
+
+        const onPointerDown = (e: PointerEvent) => {
+            if (!isPointerOnHudLayer(e)) return;
+            const hit = findHit(e.clientX, e.clientY);
+            if (!hit) return;
+
+            e.stopPropagation();
+            if (e.cancelable) e.preventDefault();
+            pressedId = hit.id;
+
+            if (hit.kind === 'slot' && hit.slot) {
+                const slotIdx = Number(hit.slot) - 1;
+                if (slotIdx >= 0 && slotIdx < 5) live.slotShimmer[slotIdx] = 1.0;
+                propsRef.current.onSelectWeapon?.(hit.slot);
+                UISounds.playClick();
+            } else if (hit.kind === 'interact') {
+                UIEventBridge.setInteractionTrigger(true);
+                UISounds.playClick();
+            } else if (hit.kind === 'perk' && hit.tooltip) {
+                hoveredId = hit.id;
+                hoveredKind = hit.kind;
+                hoveredTooltip = hit.tooltip;
+                hoveredX = hit.x + hit.w * 0.5;
+                hoveredY = hit.y;
+                hoveredBottom = hit.y + hit.h;
+                mobileTooltipTimer = 2.2;
+            }
+        };
+
+        const onPointerUp = () => {
+            if (pressedId === 'interact') {
+                UIEventBridge.setInteractionTrigger(false);
+            }
+            pressedId = null;
+        };
+
+        window.addEventListener('pointermove', onPointerMove, { passive: true });
+        window.addEventListener('pointerdown', onPointerDown, { capture: true, passive: false });
+        window.addEventListener('pointerup', onPointerUp, { passive: true });
+        window.addEventListener('pointercancel', onPointerUp, { passive: true });
+
+        // Resize handler (DPR capped at 1.5 for crisp text & blazing mobile fill-rate)
+        let viewW = window.innerWidth;
+        let viewH = window.innerHeight;
+        let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        const resize = () => {
+            viewW = window.innerWidth;
+            viewH = window.innerHeight;
+            dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+            canvas.width = Math.max(1, Math.floor(viewW * dpr));
+            canvas.height = Math.max(1, Math.floor(viewH * dpr));
+        };
+        resize();
+        window.addEventListener('resize', resize);
+
+        // Main 2D Canvas Render Loop
+        let rafId = 0;
+        let lastTs = performance.now();
+
+        const render = (ts: number) => {
+            rafId = requestAnimationFrame(render);
+            const dt = Math.min(0.05, (ts - lastTs) * 0.001);
+            lastTs = ts;
+            const tSec = ts * 0.001;
+
+            const state = HudStore.getState();
+            const { loadout: lo, isMobileDevice: mobile, isBossIntro: bossIntro, isSideBannerActive: sideBanner } = propsRef.current;
+
+            // Detect weapon switch via keyboard [1-5] for slot shimmer
+            if (state.activeWeapon !== live.activeWeaponPrev) {
+                live.activeWeaponPrev = state.activeWeapon;
+                const slots = [lo.primary, lo.secondary, lo.throwable, lo.special, ToolID.RADIO];
+                const idx = slots.indexOf(state.activeWeapon);
+                if (idx >= 0) live.slotShimmer[idx] = 1.0;
+            }
+
+            // Smooth timers & trails
+            const hpRatio = live.maxHp > 0 ? Math.max(0, Math.min(1, live.hp / live.maxHp)) : 0;
+            live.hpTrail += (hpRatio - live.hpTrail) * Math.min(1, dt * 4.5);
+            live.bossTrailP += (live.bossHpP - live.bossTrailP) * Math.min(1, dt * 3.2);
+            const waveRem = Math.max(0, Math.min(1, 1.0 - live.waveProgress));
+            live.waveTrail += (waveRem - live.waveTrail) * Math.min(1, dt * 3.5);
+
+            if (live.scrapPulse > 0) live.scrapPulse = Math.max(0, live.scrapPulse - dt * 2.2);
+            if (live.spPulse > 0) live.spPulse = Math.max(0, live.spPulse - dt * 2.2);
+            if (live.ammoLowPulse > 0) live.ammoLowPulse = Math.max(0, live.ammoLowPulse - dt * 2.5);
+            if (live.xpShimmer > 0) live.xpShimmer = Math.max(0, live.xpShimmer - dt * 1.5);
+            if (mobileTooltipTimer > 0) {
+                mobileTooltipTimer -= dt;
+                if (mobileTooltipTimer <= 0) { hoveredId = null; hoveredTooltip = null; }
+            }
+            for (let i = 0; i < 5; i++) {
+                if (live.slotShimmer[i] > 0) live.slotShimmer[i] = Math.max(0, live.slotShimmer[i] - dt * 2.4);
+            }
+
+            // Cutscene / Visibility fade
+            const showMain = state.hudVisible && !sideBanner && !state.dialogueCinematicActive && !bossIntro && !poiCinematic && !state.isDead && !state.isDisoriented;
+            const targetAlpha = showMain ? 1.0 : 0.0;
+            live.hudAlpha += (targetAlpha - live.hudAlpha) * Math.min(1, dt * 7.5);
+
+            // Boss & Wave alpha
+            const showBoss = !bossIntro && state.bossActive && !state.bossDefeated;
+            live.bossAlpha += ((showBoss ? 1 : 0) - live.bossAlpha) * Math.min(1, dt * (showBoss ? 5.0 : 2.5));
+            if (live.waveKilledTimer > 0) live.waveKilledTimer = Math.max(0, live.waveKilledTimer - dt);
+            const showWave = live.waveActive || live.waveKilledTimer > 0;
+            live.waveAlpha += ((showWave ? 1 : 0) - live.waveAlpha) * Math.min(1, dt * (showWave ? 6.0 : 2.8));
+
+            // Clear frame
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.clearRect(0, 0, viewW, viewH);
+            hitRects.length = 0;
+
+            if (live.hudAlpha > 0.01) {
+                ctx.save();
+                ctx.globalAlpha = live.hudAlpha;
+
+                // Subtle top & bottom readability vignettes (very cheap linear gradients)
+                const topG = ctx.createLinearGradient(0, 0, 0, mobile ? 80 : 120);
+                topG.addColorStop(0, 'rgba(0,0,0,0.72)');
+                topG.addColorStop(1, 'rgba(0,0,0,0)');
+                ctx.fillStyle = topG;
+                ctx.fillRect(0, 0, viewW, mobile ? 80 : 120);
+
+                const botH = mobile ? 110 : 165;
+                const botG = ctx.createLinearGradient(0, viewH - botH, 0, viewH);
+                botG.addColorStop(0, 'rgba(0,0,0,0)');
+                botG.addColorStop(1, 'rgba(0,0,0,0.82)');
+                ctx.fillStyle = botG;
+                ctx.fillRect(0, viewH - botH, viewW, botH);
+
+                // ============================================================
+                // 1. TOP-LEFT: VITALS (HP, Stamina, XP)
+                // ============================================================
+                const padX = mobile ? 16 : 32;
+                const padY = mobile ? 16 : 32;
+                const vitalsW = mobile ? 160 : 320;
+                const hpH = mobile ? 16 : 24;
+                const stH = mobile ? 11 : 15;
+                const xpH = 4;
+
+                // HP bar background
+                ctx.fillStyle = 'rgba(0,0,0,0.68)';
+                ctx.fillRect(padX, padY, vitalsW, hpH);
+                // HP damage trail
+                if (live.hpTrail > hpRatio) {
+                    ctx.fillStyle = 'rgba(251,146,60,0.55)';
+                    ctx.fillRect(padX, padY, vitalsW * live.hpTrail, hpH);
+                }
+                // HP fill
+                const critPulse = live.hasCriticalHp ? (0.65 + 0.35 * Math.sin(tSec * 10)) : 1.0;
+                ctx.fillStyle = live.hasCriticalHp ? `rgba(239,68,68,${critPulse})` : '#dc2626';
+                ctx.fillRect(padX, padY, vitalsW * hpRatio, hpH);
+                ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+                ctx.lineWidth = 1;
+                ctx.strokeRect(padX + 0.5, padY + 0.5, vitalsW - 1, hpH - 1);
+
+                // HP value only (no text label)
+                ctx.font = `700 ${mobile ? 10 : 12}px monospace`;
+                ctx.fillStyle = '#ffffff';
+                ctx.textBaseline = 'middle';
+                ctx.textAlign = 'right';
+                ctx.fillText(`${Math.ceil(live.hp)} / ${live.maxHp}`, padX + vitalsW - 6, padY + hpH * 0.5);
+
+                // Stamina bar
+                const stY = padY + hpH + 4;
+                const stRatio = live.maxStamina > 0 ? Math.max(0, Math.min(1, live.stamina / live.maxStamina)) : 0;
+                ctx.fillStyle = 'rgba(0,0,0,0.68)';
+                ctx.fillRect(padX, stY, vitalsW, stH);
+                ctx.fillStyle = live.stamina < 30 ? '#f59e0b' : '#3b82f6';
+                ctx.fillRect(padX, stY, vitalsW * stRatio, stH);
+                ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+                ctx.strokeRect(padX + 0.5, stY + 0.5, vitalsW - 1, stH - 1);
+
+                // Stamina value only (no text label)
+                ctx.font = `700 ${mobile ? 8 : 10}px monospace`;
+                ctx.fillStyle = 'rgba(255,255,255,0.92)';
+                ctx.textAlign = 'right';
+                ctx.fillText(`${Math.ceil(live.stamina)} / ${Math.round(live.maxStamina)}`, padX + vitalsW - 6, stY + stH * 0.5);
+
+                // XP bar
+                const xpY = stY + stH + 4;
+                const xpRatio = live.nextXp > 0 ? Math.max(0, Math.min(1, live.xp / live.nextXp)) : 0;
+                ctx.fillStyle = 'rgba(0,0,0,0.6)';
+                ctx.fillRect(padX, xpY, vitalsW, xpH);
+                ctx.fillStyle = '#a855f7';
+                ctx.fillRect(padX, xpY, vitalsW * xpRatio, xpH);
+
+                // ============================================================
+                // 2. TOP-LEFT (BELOW VITALS): PERKS / BUFFS / DEBUFFS
+                // ============================================================
+                let perkX = padX;
+                const perkY = xpY + xpH + 10;
+                const perkSize = mobile ? 30 : 38;
+                const perkGap = 6;
+
+                const drawPerkBadge = (id: StatusEffectID, isPassive: boolean, progress: number, color: string) => {
+                    const key = `perk_${id}_${isPassive ? 'p' : 'a'}`;
+                    const isHov = hoveredId === key;
+                    const perksMap = DataResolver.getPerks();
+                    const icon = perksMap[id]?.icon || '⚡';
+                    const nameKey = DataResolver.getPerkName(id);
+                    const descKey = DataResolver.getPerkDescription(id);
+                    const tip = nameKey ? `${t(nameKey)}: ${t(descKey)}` : String(id);
+
+                    ctx.save();
+                    ctx.fillStyle = 'rgba(0,0,0,0.82)';
+                    ctx.strokeStyle = isHov ? '#fb923c' : color;
+                    ctx.lineWidth = isHov ? 2.5 : 2;
+                    if (isPassive) {
+                        ctx.beginPath();
+                        ctx.arc(perkX + perkSize * 0.5, perkY + perkSize * 0.5, perkSize * 0.5, 0, Math.PI * 2);
+                        ctx.fill();
+                        ctx.stroke();
+                    } else {
+                        drawRoundRect(ctx, perkX, perkY, perkSize, perkSize, 4);
+                        ctx.fill();
+                        ctx.stroke();
+                        // Duration bar below square badge
+                        ctx.fillStyle = 'rgba(0,0,0,0.5)';
+                        ctx.fillRect(perkX, perkY + perkSize + 2, perkSize, 3);
+                        ctx.fillStyle = color;
+                        ctx.fillRect(perkX, perkY + perkSize + 2, perkSize * Math.max(0, Math.min(1, progress)), 3);
+                    }
+                    ctx.font = `${mobile ? 13 : 16}px sans-serif`;
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillText(icon, perkX + perkSize * 0.5, perkY + perkSize * 0.5 + 1);
+                    ctx.restore();
+
+                    hitRects.push({ id: key, kind: 'perk', x: perkX, y: perkY, w: perkSize, h: perkSize, tooltip: tip });
+                    perkX += perkSize + perkGap;
+                };
+
+                const pCount = Math.min(state.activePassivesCount, MAX_PASSIVES);
+                for (let i = 0; i < pCount; i++) {
+                    drawPerkBadge(state.activePassives[i] as StatusEffectID, true, 1, PerkColor[PerkCategory.PASSIVE]?.str || '#38bdf8');
+                }
+                const sCount = state.statusEffectsCount;
+                for (let i = 0; i < sCount && i < MAX_BUFFS + MAX_DEBUFFS; i++) {
+                    const sid = state.StatusEffectIDs[i] as StatusEffectID;
+                    const pDef = DataResolver.getPerks()[sid];
+                    const col = pDef ? (PerkColor[pDef.category]?.str || '#4ade80') : '#4ade80';
+                    drawPerkBadge(sid, false, state.statusEffectProgress[i] ?? 1, col);
+                }
+
+                // ============================================================
+                // 3. TOP-RIGHT: KILLS & CURRENCY (Scrap = Gold, SP = Purple)
+                // ============================================================
+                const rightX = viewW - (mobile ? 16 : 40);
+                ctx.textAlign = 'right';
+                ctx.textBaseline = 'top';
+                ctx.font = `900 ${mobile ? 22 : 34}px monospace`;
+                ctx.fillStyle = '#ffffff';
+                ctx.fillText(String(live.kills), rightX, padY - 2);
+                ctx.font = `700 ${mobile ? 9 : 11}px monospace`;
+                ctx.fillStyle = 'rgba(255,255,255,0.45)';
+                ctx.fillText(t('ui.kills').toUpperCase(), rightX, padY + (mobile ? 22 : 34));
+
+                const boxSz = mobile ? 42 : 52;
+                const currY = padY + (mobile ? 42 : 58);
+
+                // SP box (Purple — matches Camp!)
+                const spScale = 1 + live.spPulse * 0.12;
+                const spX = rightX - boxSz;
+                ctx.save();
+                ctx.translate(spX + boxSz * 0.5, currY + boxSz * 0.5);
+                ctx.scale(spScale, spScale);
+                ctx.fillStyle = 'rgba(59,7,100,0.82)';
+                ctx.strokeStyle = '#a855f7';
+                ctx.lineWidth = 1.5;
+                ctx.fillRect(-boxSz * 0.5, -boxSz * 0.5, boxSz, boxSz);
+                ctx.strokeRect(-boxSz * 0.5, -boxSz * 0.5, boxSz, boxSz);
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.font = `700 ${mobile ? 8 : 9}px monospace`;
+                ctx.fillStyle = '#c084fc';
+                ctx.fillText(t('ui.sp').toUpperCase(), 0, -boxSz * 0.22);
+                ctx.font = `900 ${mobile ? 14 : 18}px monospace`;
+                ctx.fillStyle = '#e9d5ff';
+                ctx.fillText(String(live.sp), 0, boxSz * 0.14);
+                ctx.restore();
+
+                // Scrap box (Gold/Yellow — matches Camp!)
+                const scScale = 1 + live.scrapPulse * 0.12;
+                const scX = spX - boxSz - 8;
+                ctx.save();
+                ctx.translate(scX + boxSz * 0.5, currY + boxSz * 0.5);
+                ctx.scale(scScale, scScale);
+                ctx.fillStyle = 'rgba(66,32,6,0.82)';
+                ctx.strokeStyle = '#eab308';
+                ctx.lineWidth = 1.5;
+                ctx.fillRect(-boxSz * 0.5, -boxSz * 0.5, boxSz, boxSz);
+                ctx.strokeRect(-boxSz * 0.5, -boxSz * 0.5, boxSz, boxSz);
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.font = `700 ${mobile ? 8 : 9}px monospace`;
+                ctx.fillStyle = '#facc15';
+                ctx.fillText(t('ui.scrap').toUpperCase(), 0, -boxSz * 0.22);
+                ctx.font = `900 ${mobile ? 14 : 18}px monospace`;
+                ctx.fillStyle = '#fef08a';
+                ctx.fillText(String(live.scrap), 0, boxSz * 0.14);
+                ctx.restore();
+
+                // ============================================================
+                // 4. TOP-CENTER: ENEMY WAVE PANEL
+                // ============================================================
+                if (live.waveAlpha > 0.01) {
+                    ctx.save();
+                    ctx.globalAlpha = live.hudAlpha * live.waveAlpha;
+                    const wW = mobile ? 240 : 440;
+                    const wH = mobile ? 10 : 14;
+                    const wX = (viewW - wW) * 0.5;
+                    const wY = mobile ? 76 : 112;
+                    const isCleared = live.waveProgress >= 1.0 || !live.waveActive;
+
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'bottom';
+                    ctx.font = `900 ${mobile ? 13 : 20}px monospace`;
+                    ctx.fillStyle = isCleared ? '#4ade80' : '#f87171';
+                    const titleTxt = isCleared ? (t('ui.wave_cleared') || 'WAVE CLEARED') : (live.waveName ? t(live.waveName) : 'WAVE');
+                    ctx.fillText(titleTxt.toUpperCase(), viewW * 0.5, wY - 6);
+
+                    ctx.fillStyle = 'rgba(0,0,0,0.68)';
+                    ctx.fillRect(wX, wY, wW, wH);
+                    ctx.fillStyle = 'rgba(251,146,60,0.45)';
+                    ctx.fillRect(wX, wY, wW * live.waveTrail, wH);
+                    ctx.fillStyle = isCleared ? '#22c55e' : '#dc2626';
+                    ctx.fillRect(wX, wY, wW * waveRem, wH);
+                    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+                    ctx.strokeRect(wX + 0.5, wY + 0.5, wW - 1, wH - 1);
+
+                    ctx.textBaseline = 'top';
+                    ctx.font = `700 ${mobile ? 10 : 12}px monospace`;
+                    ctx.fillStyle = isCleared ? '#86efac' : '#fca5a5';
+                    ctx.fillText(`${live.waveKills} / ${live.waveTarget}`, viewW * 0.5, wY + wH + 5);
+                    ctx.restore();
+                }
+
+                // ============================================================
+                // 5. BOTTOM-CENTER: VEHICLE SPEEDOMETER OR ACTION BAR
+                // ============================================================
+                if (live.isDriving) {
+                    const cx = viewW * 0.5;
+                    const cy = viewH - (mobile ? 88 : 110);
+                    const r = mobile ? 56 : 74;
+
+                    ctx.save();
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, r + 10, 0, Math.PI * 2);
+                    ctx.fillStyle = 'rgba(0,0,0,0.65)';
+                    ctx.fill();
+                    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+                    ctx.lineWidth = 1.5;
+                    ctx.stroke();
+
+                    // Track arc (135 deg -> 405 deg)
+                    const startA = Math.PI * 0.75;
+                    const sweep = Math.PI * 1.5;
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, r, startA, startA + sweep);
+                    ctx.strokeStyle = 'rgba(255,255,255,0.09)';
+                    ctx.lineWidth = 7;
+                    ctx.lineCap = 'round';
+                    ctx.stroke();
+
+                    // Speed arc
+                    const spdFrac = Math.max(0, Math.min(1, live.vehicleSpeed / 160));
+                    if (spdFrac > 0.005) {
+                        ctx.beginPath();
+                        ctx.arc(cx, cy, r, startA, startA + sweep * spdFrac);
+                        ctx.strokeStyle = spdFrac > 0.7 ? '#ef4444' : (spdFrac > 0.35 ? '#22c55e' : '#3b82f6');
+                        ctx.lineWidth = 7;
+                        ctx.lineCap = 'round';
+                        ctx.stroke();
+                    }
+
+                    // Speed text
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.font = `900 ${mobile ? 26 : 36}px monospace`;
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillText(String(Math.round(live.vehicleSpeed)), cx, cy - 4);
+                    ctx.font = `700 10px monospace`;
+                    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+                    ctx.fillText(t('ui.speed_unit').toUpperCase(), cx, cy + 20);
+
+                    // Pedals (Gas / Skid / Brake)
+                    const py = cy + 36;
+                    const drawLed = (ox: number, active: boolean, col: string) => {
+                        ctx.beginPath();
+                        ctx.arc(cx + ox, py, 4.5, 0, Math.PI * 2);
+                        ctx.fillStyle = active ? col : 'rgba(0,0,0,0.65)';
+                        ctx.fill();
+                        ctx.strokeStyle = active ? col : 'rgba(255,255,255,0.18)';
+                        ctx.lineWidth = 1.5;
+                        ctx.stroke();
+                    };
+                    drawLed(-14, live.throttleState > 0, '#3b82f6');
+                    drawLed(0, live.isSkidding, '#f97316');
+                    drawLed(14, live.throttleState < 0, '#ef4444');
+                    ctx.restore();
+                } else {
+                    const slots = [
+                        { slot: '1', type: lo.primary },
+                        { slot: '2', type: lo.secondary },
+                        { slot: '3', type: lo.throwable },
+                        { slot: '4', type: lo.special },
+                        { slot: '5', type: ToolID.RADIO }
+                    ];
+                    const slotSz = mobile ? 58 : 76;
+                    const gap = mobile ? 6 : 12;
+                    const totalW = slots.length * slotSz + (slots.length - 1) * gap;
+                    const startX = (viewW - totalW) * 0.5;
+                    const baseY = viewH - slotSz - (mobile ? 18 : 26);
+
+                    // Ammo readout above slots
+                    const activeWep = DataResolver.getWeapons()[state.activeWeapon];
+                    if (activeWep && state.activeWeapon !== ToolID.RADIO) {
+                        const ammoStr = state.unlimitedAmmo
+                            ? '∞'
+                            : (activeWep.isEnergy ? `${Math.floor(live.ammo)}%` : String(live.ammo));
+                        const magStr = !activeWep.isEnergy ? ` / ${activeWep.magSize || 0}` : '';
+
+                        ctx.save();
+                        ctx.textBaseline = 'alphabetic';
+                        ctx.font = `700 ${mobile ? 24 : 36}px monospace`;
+                        const ammoW = ctx.measureText(ammoStr).width;
+                        ctx.font = `700 ${mobile ? 11 : 18}px monospace`;
+                        const magW = magStr ? ctx.measureText(magStr).width : 0;
+                        const tx = (viewW - (ammoW + magW)) * 0.5;
+                        const ty = baseY - (mobile ? 12 : 16);
+
+                        ctx.textAlign = 'left';
+                        ctx.font = `700 ${mobile ? 24 : 36}px monospace`;
+                        ctx.fillStyle = live.ammoLowPulse > 0 ? '#ef4444' : '#ffffff';
+                        ctx.fillText(ammoStr, tx, ty);
+                        if (magStr) {
+                            ctx.font = `700 ${mobile ? 11 : 18}px monospace`;
+                            ctx.fillStyle = 'rgba(255,255,255,0.35)';
+                            ctx.fillText(magStr, tx + ammoW, ty);
+                        }
+                        ctx.restore();
+                    }
+
+                    // Render 5 weapon slots
+                    for (let i = 0; i < slots.length; i++) {
+                        const { slot, type } = slots[i];
+                        const wData = DataResolver.getWeapons()[Number(type)];
+                        if (!wData) continue;
+
+                        const sx = startX + i * (slotSz + gap);
+                        const sy = baseY;
+                        const hitId = `slot_${slot}`;
+                        const isActive = state.activeWeapon === type;
+                        const isHov = hoveredId === hitId;
+                        const isPressed = pressedId === hitId;
+                        const cColor = WeaponCategoryColors[wData.category] || COLORS.WHITE;
+                        const tipText = wData.displayName ? t(wData.displayName) : String(wData.id);
+
+                        hitRects.push({ id: hitId, kind: 'slot', x: sx, y: sy, w: slotSz, h: slotSz, slot, tooltip: tipText });
+
+                        const scale = isPressed ? 0.92 : (isActive ? 1.10 : (isHov ? 1.04 : 1.0));
+                        ctx.save();
+                        ctx.translate(sx + slotSz * 0.5, sy + slotSz * 0.5);
+                        ctx.scale(scale, scale);
+                        ctx.globalAlpha = live.hudAlpha * (isActive || isHov ? 1.0 : 0.72);
+
+                        // Slot background
+                        drawRoundRect(ctx, -slotSz * 0.5, -slotSz * 0.5, slotSz, slotSz, 4);
+                        ctx.fillStyle = isActive ? 'rgba(15,18,24,0.85)' : 'rgba(10,12,16,0.65)';
+                        ctx.fill();
+
+                        // Hover / active outline
+                        if (isHov || isActive) {
+                            ctx.strokeStyle = isHov ? 'rgba(251,146,60,0.85)' : 'rgba(255,255,255,0.28)';
+                            ctx.lineWidth = isHov ? 2 : 1.2;
+                            ctx.stroke();
+                        }
+
+                        // Selection shimmer sweep
+                        if (live.slotShimmer[i] > 0) {
+                            const prog = 1 - live.slotShimmer[i];
+                            const gx = -slotSz + prog * slotSz * 2.2;
+                            ctx.save();
+                            ctx.clip();
+                            ctx.fillStyle = 'rgba(255,255,255,0.25)';
+                            ctx.fillRect(gx, -slotSz * 0.5, slotSz * 0.35, slotSz);
+                            ctx.restore();
+                        }
+
+                        // Weapon icon (aspect-ratio preserving pure white silhouette)
+                        const img = getWeaponIconImage(Number(type));
+                        const icoSz = mobile ? 32 : 42;
+                        if (img) {
+                            const iw = (img as HTMLCanvasElement).width || icoSz;
+                            const ih = (img as HTMLCanvasElement).height || icoSz;
+                            const scaleFit = Math.min(icoSz / iw, icoSz / ih);
+                            const dw = iw * scaleFit;
+                            const dh = ih * scaleFit;
+                            ctx.drawImage(img, -dw * 0.5, -dh * 0.5 - 4, dw, dh);
+                        }
+
+                        // Bottom color / reload bar
+                        const barH = isActive ? 5 : 2;
+                        ctx.fillStyle = 'rgba(255,255,255,0.12)';
+                        ctx.fillRect(-slotSz * 0.5, slotSz * 0.5 - barH, slotSz, barH);
+                        const fillFrac = isActive ? Math.max(0, Math.min(1, live.reloadProgress)) : 1;
+                        ctx.fillStyle = cColor.str;
+                        ctx.fillRect(-slotSz * 0.5, slotSz * 0.5 - barH, slotSz * fillFrac, barH);
+
+                        // Key number (PC)
+                        if (!mobile) {
+                            ctx.font = '700 10px monospace';
+                            ctx.fillStyle = 'rgba(255,255,255,0.35)';
+                            ctx.textAlign = 'right';
+                            ctx.textBaseline = 'bottom';
+                            ctx.fillText(slot, slotSz * 0.5 - 5, slotSz * 0.5 - 7);
+                        }
+
+                        // Throwable pips
+                        if (wData.category === WeaponCategory.THROWABLE && (wData.magSize || 0) > 0) {
+                            const cnt = wData.magSize || 0;
+                            const pipGap = 2;
+                            const pipW = (slotSz - 10 - (cnt - 1) * pipGap) / cnt;
+                            for (let p = 0; p < cnt; p++) {
+                                const px = -slotSz * 0.5 + 5 + p * (pipW + pipGap);
+                                ctx.fillStyle = p < state.throwableAmmo ? cColor.str : 'rgba(255,255,255,0.1)';
+                                ctx.fillRect(px, slotSz * 0.5 - 12, pipW, 4);
+                            }
+                        }
+
+                        // Radio LOCATED label
+                        if (type === ToolID.RADIO && state.familyFound) {
+                            ctx.font = '900 9px monospace';
+                            ctx.fillStyle = '#93c5fd';
+                            ctx.textAlign = 'center';
+                            ctx.textBaseline = 'bottom';
+                            ctx.fillText(t('ui.located').toUpperCase(), 0, slotSz * 0.5 - 6);
+                        }
+
+                        ctx.restore();
+                    }
+                }
+
+                // ============================================================
+                // 6. HOVER / TAP TOOLTIP (Word-wrapped, strictly clamped on-screen!)
+                // ============================================================
+                if (hoveredTooltip) {
+                    ctx.save();
+                    ctx.font = '700 12px monospace';
+                    const padXTip = 12;
+                    const padYTip = 8;
+                    const lineH = 16;
+                    const maxTextW = Math.min(340, viewW - 48);
+
+                    // Word-wrap into lines that fit comfortably inside maxTextW
+                    const words = hoveredTooltip.split(' ');
+                    const lines: string[] = [];
+                    let cur = '';
+                    for (let wi = 0; wi < words.length; wi++) {
+                        const test = cur ? `${cur} ${words[wi]}` : words[wi];
+                        if (ctx.measureText(test).width > maxTextW && cur) {
+                            lines.push(cur);
+                            cur = words[wi];
+                        } else {
+                            cur = test;
+                        }
+                    }
+                    if (cur) lines.push(cur);
+
+                    let widest = 0;
+                    for (let li = 0; li < lines.length; li++) {
+                        const w = ctx.measureText(lines[li]).width;
+                        if (w > widest) widest = w;
+                    }
+
+                    const tw = Math.min(viewW - 24, widest + padXTip * 2);
+                    const th = lines.length * lineH + padYTip * 2;
+                    const bx = Math.max(12, Math.min(viewW - tw - 12, hoveredX - tw * 0.5));
+                    // Place perk tooltips BELOW badges so they never overlap HP/Stamina bars!
+                    const rawBy = hoveredKind === 'perk' ? (hoveredBottom + 10) : (hoveredY - th - 10);
+                    const by = Math.max(12, Math.min(viewH - th - 12, rawBy));
+
+                    drawRoundRect(ctx, bx, by, tw, th, 5);
+                    ctx.fillStyle = 'rgba(9,9,11,0.96)';
+                    ctx.fill();
+                    ctx.strokeStyle = 'rgba(251,146,60,0.75)';
+                    ctx.lineWidth = 1.2;
+                    ctx.stroke();
+
+                    ctx.fillStyle = '#fb923c';
+                    ctx.textAlign = 'left';
+                    ctx.textBaseline = 'middle';
+                    for (let li = 0; li < lines.length; li++) {
+                        ctx.fillText(lines[li], bx + padXTip, by + padYTip + li * lineH + lineH * 0.5);
+                    }
+                    ctx.restore();
+                }
+
+                ctx.restore();
+            }
+
+            // ================================================================
+            // 7. BOSS HP PANEL (Renders cleanly outside main hudAlpha!)
+            // ================================================================
+            if (live.bossAlpha > 0.01) {
+                ctx.save();
+                ctx.globalAlpha = live.bossAlpha;
+                const bW = mobile ? 250 : 500;
+                const bH = mobile ? 10 : 16;
+                const bX = (viewW - bW) * 0.5;
+                const bY = mobile ? 78 : 124;
+
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'bottom';
+                ctx.font = `900 ${mobile ? 14 : 26}px monospace`;
+                ctx.fillStyle = '#ffffff';
+                ctx.fillText((state.bossName ? t(state.bossName) : 'BOSS').toUpperCase(), viewW * 0.5, bY - 8);
+
+                ctx.fillStyle = 'rgba(0,0,0,0.72)';
+                ctx.fillRect(bX, bY, bW, bH);
+                ctx.fillStyle = 'rgba(251,146,60,0.5)';
+                ctx.fillRect(bX, bY, bW * live.bossTrailP, bH);
+                const g = ctx.createLinearGradient(bX, bY, bX + bW, bY);
+                g.addColorStop(0, '#b91c1c');
+                g.addColorStop(1, '#ef4444');
+                ctx.fillStyle = g;
+                ctx.fillRect(bX, bY, bW * live.bossHpP, bH);
+
+                // 25% / 50% / 75% ticks
+                ctx.fillStyle = 'rgba(255,255,255,0.4)';
+                ctx.fillRect(bX + bW * 0.25, bY, 1, bH);
+                ctx.fillRect(bX + bW * 0.50, bY, 1, bH);
+                ctx.fillRect(bX + bW * 0.75, bY, 1, bH);
+
+                ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+                ctx.lineWidth = 1;
+                ctx.strokeRect(bX + 0.5, bY + 0.5, bW - 1, bH - 1);
+                ctx.restore();
+            }
+
+            // ================================================================
+            // 8. INTERACTION PROMPT [E] / [TAP] (Clickable & Tappable!)
+            // ================================================================
+            if (live.interactionActive && !state.dialogueCinematicActive && !poiCinematic) {
+                const cfg = PROMPT_STYLE[live.interactionId] || PROMPT_STYLE[InteractionPromptId.NONE];
+                const rawKey = (live.interactionLabel && live.interactionId === InteractionPromptId.NONE)
+                    ? live.interactionLabel
+                    : cfg.key;
+                const labelTxt = (t(rawKey) || rawKey).toUpperCase();
+                const keyTxt = mobile ? t('ui.tap').toUpperCase() : 'E';
+
+                const scale = (mobile ? 1.25 : 1.0) * (pressedId === 'interact' ? 0.92 : (hoveredId === 'interact' ? 1.04 : 1.0));
+                const pulseA = cfg.pulse ? (0.7 + 0.3 * Math.sin(tSec * 8)) : 1.0;
+
+                ctx.save();
+                ctx.font = '700 13px monospace';
+                const keyW = Math.max(26, ctx.measureText(keyTxt).width + 12);
+                const lblW = ctx.measureText(labelTxt).width;
+                const boxW = keyW + lblW + 36;
+                const boxH = 38;
+                const cx = viewW * 0.5;
+                const cy = viewH - (mobile ? 132 : 164);
+
+                const hitW = boxW * scale;
+                const hitH = boxH * scale;
+                hitRects.push({ id: 'interact', kind: 'interact', x: cx - hitW * 0.5, y: cy - hitH * 0.5, w: hitW, h: hitH });
+
+                ctx.translate(cx, cy);
+                ctx.scale(scale, scale);
+                ctx.globalAlpha = pulseA;
+
+                drawRoundRect(ctx, -boxW * 0.5, -boxH * 0.5, boxW, boxH, 5);
+                ctx.fillStyle = 'rgba(0,0,0,0.84)';
+                ctx.fill();
+                ctx.strokeStyle = cfg.border;
+                ctx.lineWidth = 1.5;
+                ctx.stroke();
+
+                // Key badge
+                const kx = -boxW * 0.5 + 10;
+                drawRoundRect(ctx, kx, -12, keyW, 24, 3);
+                ctx.fillStyle = 'rgba(0,0,0,0.6)';
+                ctx.fill();
+                ctx.strokeStyle = cfg.border;
+                ctx.lineWidth = 1;
+                ctx.stroke();
+
+                ctx.fillStyle = cfg.color;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.font = '700 11px monospace';
+                ctx.fillText(keyTxt, kx + keyW * 0.5, 1);
+
+                // Label text
+                ctx.textAlign = 'left';
+                ctx.font = '700 13px monospace';
+                ctx.fillText(labelTxt, kx + keyW + 10, 1);
+
+                ctx.restore();
+            }
+        };
+
+        rafId = requestAnimationFrame(render);
+
+        return () => {
+            cancelAnimationFrame(rafId);
+            unsubFast();
+            unsubPoi();
+            window.removeEventListener('pointermove', onPointerMove);
+            window.removeEventListener('pointerdown', onPointerDown, true);
+            window.removeEventListener('pointerup', onPointerUp);
+            window.removeEventListener('pointercancel', onPointerUp);
+            window.removeEventListener('resize', resize);
+            document.body.style.cursor = '';
+        };
+    }, []);
+
+    return (
+        <canvas
+            ref={canvasRef}
+            className="absolute inset-0 w-full h-full pointer-events-none z-[110]"
+        />
+    );
+});
+
+export default CanvasGameHUD;

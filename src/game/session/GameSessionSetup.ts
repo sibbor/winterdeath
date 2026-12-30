@@ -501,8 +501,21 @@ export class GameSessionSetup {
         if (spawn.rot) playerGroup.rotation.y = spawn.rot;
 
         const flashlight = ModelFactory.createFlashlight();
-        playerGroup.add(flashlight);
-        playerGroup.add(flashlight.target);
+        // Attach flashlight directly to the articulated body mesh so it rotates & falls WITH the player on death!
+        const playerBodyForLight = playerGroup.children.find(c => c.userData?.isBody) || playerGroup;
+        const lightBodyOffsetY = playerBodyForLight === playerGroup ? 0 : (playerBodyForLight.userData?.baseY ?? playerBodyForLight.position.y);
+        flashlight.position.set(
+            flashlight.position.x,
+            flashlight.position.y - lightBodyOffsetY,
+            flashlight.position.z
+        );
+        flashlight.target.position.set(
+            flashlight.target.position.x,
+            flashlight.target.position.y - lightBodyOffsetY,
+            flashlight.target.position.z
+        );
+        playerBodyForLight.add(flashlight);
+        playerBodyForLight.add(flashlight.target);
         playerGroup.userData.flashlightRef = flashlight;
         refs.flashlightRef.current = flashlight;
         state.ui.flashlightOn = true;

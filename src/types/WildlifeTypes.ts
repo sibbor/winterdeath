@@ -161,7 +161,10 @@ export const WILDLIFE_SPECS: ReadonlyArray<WildlifeSpeciesSpec> = [
 export interface WildlifeRig {
     head?: THREE.Object3D;
     tail?: THREE.Object3D;
+    rearSpine?: THREE.Object3D;
     legs?: THREE.Object3D[];
+    legKnees?: THREE.Object3D[];
+    hindHocks?: THREE.Object3D[];
     wingL?: THREE.Object3D;
     wingR?: THREE.Object3D;
     eyeShineMeshes?: THREE.Mesh[];

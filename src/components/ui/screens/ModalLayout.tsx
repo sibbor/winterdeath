@@ -15,14 +15,8 @@ export const HORIZONTAL_HATCHING_STYLE: React.CSSProperties = {
 };
 
 export const GRITTY_HEADER_TITLE_STYLE: React.CSSProperties = {
-    background: 'linear-gradient(to bottom, #ffffff, #d1d1d6)',
-    WebkitBackgroundClip: 'text',
-    WebkitTextFillColor: 'transparent',
-    textShadow: `
-        0 2px 4px rgba(0, 0, 0, 0.5),
-        0 0 10px rgba(255, 255, 255, 0.05)
-    `,
-    filter: 'drop-shadow(0 0 1px rgba(255, 255, 255, 0.1))',
+    color: '#f4f4f5',
+    textShadow: '0 2px 4px rgba(0, 0, 0, 0.6)',
     letterSpacing: '-0.03em'
 };
 

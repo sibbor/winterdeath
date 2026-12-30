@@ -217,8 +217,8 @@ const CampHUD: React.FC<CampHUDProps> = React.memo(({
             {/* Top Right Logo */}
             <div className={`absolute top-0 right-0 p-8 flex flex-col items-end pointer-events-none z-30 transition-opacity duration-300 opacity-100 ${isMobileDevice ? 'scale-75 origin-top-right' : ''}`}>
                 <div className="mb-4 text-right">
-                    <h1 className="text-6xl font-mono text-white drop-shadow-lg leading-none">{t('ui.game_title_1')}</h1>
-                    <h1 className="text-6xl font-mono text-red-600 drop-shadow-lg leading-none">{t('ui.game_title_2')}</h1>
+                    <h1 className="text-6xl font-mono text-white leading-none">{t('ui.game_title_1')}</h1>
+                    <h1 className="text-6xl font-mono text-red-600 leading-none">{t('ui.game_title_2')}</h1>
                 </div>
             </div>
 

@@ -259,12 +259,16 @@ export const WildlifeAnimator = {
                 targetHeadX = peckDip * 0.65;
                 targetHeadY = Math.sin(timeSec * 1.7) * 0.25;
             } else if (mode === 'walk') {
-                // Bouncy crow hop-walk on ground
-                const hop = Math.abs(Math.sin(phase));
-                targetY = baseY + hop * 0.11;
-                targetPitch = 0.12 - hop * 0.15;
-                targetHeadX = -0.05 + hop * 0.12;
-                legSwing = Math.sin(phase) * 0.45;
+                // Authentic crow stiff-legged hop! Birds like crows do NOT walk with alternating knees —
+                // both stiff legs pivot synchronously from the hip as the crow hops forward!
+                const hopCycle = Math.sin(phase);
+                const hopLift = Math.max(0, hopCycle);
+                targetY = baseY + hopLift * 0.14;
+                // Pitch forward slightly on push-off, level on landing
+                targetPitch = 0.16 - hopLift * 0.22;
+                targetHeadX = -0.06 + hopLift * 0.14;
+                // Both legs locked straight together, pivoting from hip
+                legSwing = hopLift > 0.05 ? 0.42 * hopLift : -0.18 * Math.abs(hopCycle);
             } else {
                 // PERCHED / IDLE — alert quick bird head-tilts
                 const lookStep = Math.sin(timeSec * 1.4);
@@ -282,13 +286,9 @@ export const WildlifeAnimator = {
             if (rig.wingL) rig.wingL.rotation.z = damp(rig.wingL.rotation.z, targetWingL, 20, delta);
             if (rig.wingR) rig.wingR.rotation.z = damp(rig.wingR.rotation.z, targetWingR, 20, delta);
             if (rig.legs && rig.legs.length >= 2) {
-                if (mode === 'fly') {
-                    rig.legs[0].rotation.x = damp(rig.legs[0].rotation.x, legSwing, 12, delta);
-                    rig.legs[1].rotation.x = damp(rig.legs[1].rotation.x, legSwing, 12, delta);
-                } else {
-                    rig.legs[0].rotation.x = legSwing;
-                    rig.legs[1].rotation.x = -legSwing;
-                }
+                // Synchronized stiff-leg hip pivot (both legs move together on hop & tuck back in flight!)
+                rig.legs[0].rotation.x = damp(rig.legs[0].rotation.x, legSwing, 16, delta);
+                rig.legs[1].rotation.x = damp(rig.legs[1].rotation.x, legSwing, 16, delta);
             }
             if (rig.tail) {
                 rig.tail.rotation.x = tailRestX + (mode === 'peck' ? -0.25 : Math.sin(timeSec * 3.0) * 0.06);
@@ -365,6 +365,14 @@ export const WildlifeAnimator = {
         }
 
         // --- QUADRUPEDS: DEER, MOOSE, LYNX, CAT, DOG ---
+        // Anatomical Z-shaped hind leg baseline (hip: -0.26 forward, knee: +0.64 back to hock, hock: -0.38 down)
+        // Front elbow rule: hip > 0 (upper arm back) + knee < 0 (forearm forward) lowers shoulders cleanly!
+        const H_HIP = -0.26;
+        const H_KNEE = 0.64;
+        const H_HOCK = -0.38;
+        const F_HIP = 0.10;
+        const F_KNEE = -0.10;
+
         const isDeer = species === WildlifeSpecies.DEER;
         const isMoose = species === WildlifeSpecies.MOOSE;
         const isLynx = species === WildlifeSpecies.LYNX;
@@ -373,71 +381,108 @@ export const WildlifeAnimator = {
         let targetPitch = 0;
         let targetRoll = 0;
         let targetY = baseY;
+        let rearPitch = 0;
+        let rearYaw = 0;
         let targetHeadX = 0;
         let targetHeadY = 0;
         let targetHeadYPos = headRestY;
-        let legFL = 0;
-        let legFR = 0;
-        let legBL = 0;
-        let legBR = 0;
+        let legFL = F_HIP, kneeFL = F_KNEE;
+        let legFR = F_HIP, kneeFR = F_KNEE;
+        let legBL = H_HIP, kneeBL = H_KNEE, hockBL = H_HOCK;
+        let legBR = H_HIP, kneeBR = H_KNEE, hockBR = H_HOCK;
 
         if (mode === 'graze') {
-            // Deep authentic herbivore grazing: lower neck & head toward ground + gentle chewing nod
+            // Keep torso almost completely level so hind hooves stay 100% planted on the ground (zero seesaw lift!)
+            // Neck & head dip deeply to the grass while front legs brace naturally.
             const chew = Math.sin(timeSec * 4.2) * 0.07;
-            const sway = Math.sin(timeSec * 1.1) * 0.16;
-            targetPitch = isMoose ? 0.16 : 0.18;
-            targetHeadX = (isMoose ? 0.72 : 1.02) + chew;
+            const sway = Math.sin(timeSec * 1.1) * 0.18;
+            targetPitch = 0.03;
+            targetHeadX = (isMoose ? 0.92 : 1.18) + chew;
             targetHeadY = sway;
-            targetHeadYPos = headRestY - (isMoose ? 0.22 : 0.14);
-            // Slight stable grazing stance (front legs spread gently)
-            legFL = 0.14;
-            legFR = -0.10;
-            legBL = -0.06;
-            legBR = 0.06;
+            targetHeadYPos = headRestY - (isMoose ? 0.24 : 0.16);
+            // Natural grazing stance: one front leg stepped slightly forward, one slightly back, hind hooves planted
+            legFL = -0.14; kneeFL = 0.04;
+            legFR = 0.18; kneeFR = -0.14;
+            legBL = H_HIP - 0.04; kneeBL = H_KNEE + 0.04; hockBL = H_HOCK - 0.02;
+            legBR = H_HIP + 0.04; kneeBR = H_KNEE - 0.02; hockBR = H_HOCK + 0.01;
         } else if (mode === 'prowl') {
-            // Low stalking / sniffing gait for Lynx, Cat, Dog
-            const s = Math.sin(phase) * 0.32;
-            legFL = s;
-            legFR = -s;
-            legBL = -s;
-            legBR = s;
-            targetY = baseY - (isLynx ? 0.08 : 0.04);
-            targetPitch = 0.09;
-            targetHeadX = 0.38 + Math.sin(timeSec * 3.4) * 0.08;
-            targetHeadY = Math.sin(timeSec * 1.9) * 0.22;
-            targetHeadYPos = headRestY - 0.05;
+            // Low stalking / sniffing gait for Lynx, Cat, Dog:
+            // Anatomically correct front elbow bend (hip > 0 back, knee < 0 forward) + level hindquarters!
+            const s = Math.sin(phase) * 0.34;
+            const lift = Math.max(0, Math.cos(phase));
+            const liftOpp = Math.max(0, -Math.cos(phase));
+            legFL = 0.48 - s; kneeFL = -0.52 + lift * 0.30;
+            legFR = 0.48 + s; kneeFR = -0.52 + liftOpp * 0.30;
+            legBL = H_HIP - 0.20 + s; kneeBL = H_KNEE + 0.34 + liftOpp * 0.24; hockBL = H_HOCK - 0.28 - liftOpp * 0.24;
+            legBR = H_HIP - 0.20 - s; kneeBR = H_KNEE + 0.34 + lift * 0.24; hockBR = H_HOCK - 0.28 - lift * 0.24;
+            targetY = baseY - (isLynx ? 0.07 : 0.035);
+            targetPitch = 0.04;
+            rearPitch = -0.04; // Keeps hind legs firmly at ground level!
+            rearYaw = Math.sin(phase) * 0.08;
+            targetHeadX = 0.42 + Math.sin(timeSec * 3.4) * 0.08;
+            targetHeadY = Math.sin(timeSec * 1.9) * 0.24;
+            targetHeadYPos = headRestY - 0.04;
         } else if (mode === 'walk') {
-            // Smooth 4-beat diagonal quadruped walk
+            // Smooth 4-beat diagonal quadruped walk with flexing knees & hind hocks
             const amp = isMoose ? 0.32 : (isDeer ? 0.38 : 0.42);
-            const s = Math.sin(phase) * amp;
-            const sDiag = Math.sin(phase + 0.55) * amp;
-            legFL = s;
-            legFR = -s;
-            legBL = -sDiag;
-            legBR = sDiag;
-            targetY = baseY + Math.abs(Math.sin(phase)) * (isMoose ? 0.04 : 0.03);
-            targetRoll = Math.sin(phase) * 0.035;
+            const sF = Math.sin(phase);
+            const lF = Math.max(0, Math.cos(phase));
+            const lFOpp = Math.max(0, -Math.cos(phase));
+            const sB = Math.sin(phase + 0.55);
+            const lB = Math.max(0, Math.cos(phase + 0.55));
+            const lBOpp = Math.max(0, -Math.cos(phase + 0.55));
+
+            legFL = F_HIP - sF * amp; kneeFL = F_KNEE + lF * 0.44;
+            legFR = F_HIP + sF * amp; kneeFR = F_KNEE + lFOpp * 0.44;
+            legBL = H_HIP + sB * amp; kneeBL = H_KNEE + lBOpp * 0.42 - Math.max(0, sB) * 0.18; hockBL = H_HOCK - lBOpp * 0.46 + Math.max(0, sB) * 0.18;
+            legBR = H_HIP - sB * amp; kneeBR = H_KNEE + lB * 0.42 - Math.max(0, -sB) * 0.18; hockBR = H_HOCK - lB * 0.46 + Math.max(0, -sB) * 0.18;
+
+            targetY = baseY + Math.abs(sF) * (isMoose ? 0.04 : 0.025);
+            targetRoll = sF * 0.032;
+            rearYaw = sF * 0.07;
             targetHeadX = Math.sin(phase * 2.0) * 0.05;
             targetHeadY = Math.sin(timeSec * 1.2) * 0.10;
         } else if (mode === 'run') {
-            // Bounding gallop (front pair & hind pair phase-offset!)
-            const frontSwing = Math.sin(phase) * (isMoose ? 0.62 : 0.78);
-            const hindSwing = Math.sin(phase - 1.15) * (isMoose ? 0.62 : 0.82);
-            legFL = frontSwing;
-            legFR = frontSwing * 0.88 + 0.08;
-            legBL = -hindSwing;
-            legBR = -hindSwing * 0.88 - 0.08;
+            // True 4-phase rotary gallop: high hip rotation, deep knee/hock coiling on gather & explosive backward drive!
+            const extF_L = Math.cos(phase);
+            const liftF_L = Math.max(0, Math.sin(phase));
+            const extF_R = Math.cos(phase - 0.34);
+            const liftF_R = Math.max(0, Math.sin(phase - 0.34));
 
-            // Signature bounding leap for Deer & Lynx!
+            const extB_L = Math.cos(phase - 0.20);
+            const gathB_L = Math.max(0, -extB_L);
+            const pushB_L = Math.max(0, extB_L);
+            const extB_R = Math.cos(phase - 0.54);
+            const gathB_R = Math.max(0, -extB_R);
+            const pushB_R = Math.max(0, extB_R);
+
+            const fAmp = isMoose ? 0.72 : 1.02;
+            const bAmp = isMoose ? 0.85 : 1.24;
+
+            legFL = -extF_L * fAmp + 0.05;
+            kneeFL = liftF_L * (isMoose ? 0.80 : 1.18) + Math.max(0, -extF_L) * 0.48 - Math.max(0, extF_L) * 0.10;
+            legFR = -extF_R * fAmp + 0.05;
+            kneeFR = liftF_R * (isMoose ? 0.80 : 1.18) + Math.max(0, -extF_R) * 0.48 - Math.max(0, extF_R) * 0.10;
+
+            legBL = H_HIP + extB_L * bAmp;
+            kneeBL = H_KNEE + gathB_L * (isMoose ? 0.75 : 1.22) - pushB_L * 0.50;
+            hockBL = H_HOCK - gathB_L * (isMoose ? 0.55 : 0.90) + pushB_L * 0.28;
+
+            legBR = H_HIP + extB_R * bAmp;
+            kneeBR = H_KNEE + gathB_R * (isMoose ? 0.75 : 1.22) - pushB_R * 0.50;
+            hockBR = H_HOCK - gathB_R * (isMoose ? 0.55 : 0.90) + pushB_R * 0.28;
+
+            // Signature bounding leap for Deer & Lynx + agile double-suspension for Cat & Dog
             const hop = (isDeer || isLynx)
-                ? Math.abs(Math.sin(phase * 0.65)) * (isDeer ? 0.54 : 0.44)
-                : Math.abs(Math.sin(phase)) * (isMoose ? 0.18 : 0.14);
+                ? Math.abs(Math.cos(phase)) * (isDeer ? 0.52 : 0.42)
+                : Math.abs(Math.cos(phase)) * (isMoose ? 0.18 : 0.15);
             targetY = baseY + hop;
-            targetPitch = Math.cos(phase) * (isMoose ? 0.09 : 0.15);
-            targetHeadX = isHerbivore ? -0.18 : 0.06;
+            targetPitch = Math.sin(phase) * (isMoose ? 0.10 : 0.20);
+            // Articulated predator spine arches strongly on gathered coil & extends flat on full stretch!
+            rearPitch = -extB_L * 0.28;
+            targetHeadX = isHerbivore ? -0.18 : (-targetPitch * 0.65 + 0.08);
         } else if (mode === 'alert') {
-            // Freeze & lift head high, scanning side to side
-            targetPitch = -0.05;
+            targetPitch = -0.04;
             targetHeadX = isMoose ? -0.22 : -0.28;
             targetHeadY = Math.sin(timeSec * 1.8) * 0.36;
             targetHeadYPos = headRestY + (isHerbivore ? 0.04 : 0.02);
@@ -453,6 +498,11 @@ export const WildlifeAnimator = {
         mesh.rotation.z = damp(mesh.rotation.z, targetRoll, 12, delta);
         if (applyRootY) mesh.position.y = damp(mesh.position.y, targetY, 16, delta);
 
+        if (rig.rearSpine) {
+            rig.rearSpine.rotation.x = damp(rig.rearSpine.rotation.x, rearPitch, 14, delta);
+            rig.rearSpine.rotation.y = damp(rig.rearSpine.rotation.y, rearYaw, 14, delta);
+        }
+
         if (rig.head) {
             rig.head.rotation.x = damp(rig.head.rotation.x, targetHeadX, 12, delta);
             rig.head.rotation.y = damp(rig.head.rotation.y, targetHeadY, 10, delta);
@@ -465,6 +515,16 @@ export const WildlifeAnimator = {
             rig.legs[1].rotation.x = damp(rig.legs[1].rotation.x, legFR, 18, delta);
             rig.legs[2].rotation.x = damp(rig.legs[2].rotation.x, legBL, 18, delta);
             rig.legs[3].rotation.x = damp(rig.legs[3].rotation.x, legBR, 18, delta);
+        }
+        if (rig.legKnees && rig.legKnees.length >= 4) {
+            rig.legKnees[0].rotation.x = damp(rig.legKnees[0].rotation.x, kneeFL, 18, delta);
+            rig.legKnees[1].rotation.x = damp(rig.legKnees[1].rotation.x, kneeFR, 18, delta);
+            rig.legKnees[2].rotation.x = damp(rig.legKnees[2].rotation.x, kneeBL, 18, delta);
+            rig.legKnees[3].rotation.x = damp(rig.legKnees[3].rotation.x, kneeBR, 18, delta);
+        }
+        if (rig.hindHocks && rig.hindHocks.length >= 2) {
+            rig.hindHocks[0].rotation.x = damp(rig.hindHocks[0].rotation.x, hockBL, 18, delta);
+            rig.hindHocks[1].rotation.x = damp(rig.hindHocks[1].rotation.x, hockBR, 18, delta);
         }
 
         if (rig.tail) {
