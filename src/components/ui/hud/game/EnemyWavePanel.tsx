@@ -162,14 +162,13 @@ export const EnemyWavePanel: React.FC<EnemyWavePanelProps> = React.memo(({
             {compassPortal}
 
             {/* WAVE PROGRESS PANEL */}
-            <div ref={wavePanelRef} className="relative w-full flex justify-center transition-all duration-700 ease-out opacity-0 -translate-y-4 blur-md pointer-events-none" style={{ display: 'none' }}>
+            <div ref={wavePanelRef} className="relative w-full flex justify-center transition-all duration-700 ease-out opacity-0 -translate-y-4 pointer-events-none" style={{ display: 'none' }}>
                 <div className="relative p-6 flex flex-col items-center justify-center w-full min-w-[320px] max-w-[500px] text-center">
                     {/* SMOKY CINEMATIC BACKGROUND */}
                     <div
                         className="absolute inset-0 pointer-events-none"
                         style={{
-                            background: 'radial-gradient(50% 50% at 50% 50%, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.65) 60%, transparent 100%)',
-                            filter: 'blur(16px)',
+                            background: 'radial-gradient(60% 55% at 50% 50%, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.55) 55%, transparent 100%)',
                             transform: 'scaleX(1.3) scaleY(1.15)'
                         }}
                     />

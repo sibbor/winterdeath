@@ -116,8 +116,7 @@ export const ActionBarPanel: React.FC<ActionBarPanelProps> = React.memo(({
 
             <div className="absolute inset-0 pointer-events-none"
                 style={{
-                    background: 'radial-gradient(50% 50% at 50% 50%, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.65) 60%, transparent 100%)',
-                    filter: 'blur(16px)',
+                    background: 'radial-gradient(60% 55% at 50% 50%, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.55) 55%, transparent 100%)',
                     transform: 'scaleX(1.5) scaleY(1.15)'
                 }}
             />
@@ -152,7 +151,7 @@ export const ActionBarPanel: React.FC<ActionBarPanelProps> = React.memo(({
                                 {/* Local Tooltip (PC only, anchored to this specific slot relative to its parent) */}
                                 {!isMobileDevice && isHovered && hoveredText && (
                                     <div
-                                        className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 px-3 py-1.5 bg-zinc-950/90 border border-white/10 backdrop-blur-md rounded-md shadow-lg pointer-events-none z-30 animate-fadeIn"
+                                        className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 px-3 py-1.5 bg-zinc-950/95 border border-white/10 rounded-md shadow-lg pointer-events-none z-30 animate-fadeIn"
                                         style={{
                                             width: 'max-content',
                                             maxWidth: '200px'

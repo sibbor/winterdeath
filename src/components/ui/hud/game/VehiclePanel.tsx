@@ -22,8 +22,7 @@ export const VehiclePanel: React.FC<VehiclePanelProps> = React.memo(({
         <div className={`absolute ${isMobileDevice ? 'bottom-2 pb-safe' : 'bottom-4'} left-1/2 -translate-x-1/2 flex flex-col items-center justify-center p-6 min-w-[320px]`}>
             <div className="absolute inset-0 pointer-events-none"
                 style={{
-                    background: 'radial-gradient(50% 50% at 50% 50%, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.65) 60%, transparent 100%)',
-                    filter: 'blur(16px)',
+                    background: 'radial-gradient(60% 55% at 50% 50%, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.55) 55%, transparent 100%)',
                     transform: 'scaleX(1.5) scaleY(1.15)'
                 }}
             />

@@ -206,8 +206,7 @@ const InteractionPrompt: React.FC<InteractionPromptProps> = ({ isMobileDevice })
                 <div
                     className="absolute inset-0 pointer-events-none"
                     style={{
-                        background: 'radial-gradient(50% 50% at 50% 50%, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.65) 50%, transparent 100%)',
-                        filter: 'blur(10px)',
+                        background: 'radial-gradient(60% 55% at 50% 50%, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.55) 55%, transparent 100%)',
                         transform: 'scaleX(1.4) scaleY(1.1)'
                     }}
                 />

@@ -310,7 +310,7 @@ export const PerksPanel: React.FC<PerksPanelProps> = React.memo(({
             </div>
             {/* INLINE PERK TOOLTIP (Drawn right below the actual perk icons, with wrapping text) */}
             {tooltipContent && (
-                <div className="mt-1 px-3 py-2 bg-zinc-950/90 border border-white/10 backdrop-blur-md rounded-md shadow-lg max-w-[280px] text-left pointer-events-none animate-fadeIn">
+                <div className="mt-1 px-3 py-2 bg-zinc-950/95 border border-white/10 rounded-md shadow-lg max-w-[280px] text-left pointer-events-none animate-fadeIn">
                     <p className={`text-white leading-tight font-mono tracking-wide text-wrap break-words ${isMobileDevice ? 'text-[10px]' : 'text-[13px] md:text-[14px]'}`}>
                         {(() => {
                             const parts = tooltipContent.split(':');

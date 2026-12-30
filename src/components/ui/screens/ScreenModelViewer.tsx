@@ -2194,20 +2194,20 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
 
     const renderStudioControls = (compact: boolean) => {
         const rowWrap = compact
-            ? 'flex flex-nowrap items-center gap-1 overflow-x-auto w-full bg-black/75 border border-white/10 px-2 py-1 backdrop-blur-md'
-            : 'flex flex-wrap items-center justify-end gap-1 bg-black/75 border border-white/10 px-2 py-1 backdrop-blur-md';
+            ? 'flex flex-nowrap items-center gap-1 overflow-x-auto w-full bg-black/85 border border-white/10 px-2 py-1'
+            : 'flex flex-wrap items-center justify-end gap-1 bg-black/85 border border-white/10 px-2 py-1';
         const redRowWrap = compact
-            ? 'flex flex-nowrap items-center gap-1 overflow-x-auto w-full bg-black/75 border border-red-900/40 px-2 py-1 backdrop-blur-md'
-            : 'flex flex-wrap items-center justify-end gap-1 bg-black/75 border border-red-900/40 px-2 py-1 backdrop-blur-md';
+            ? 'flex flex-nowrap items-center gap-1 overflow-x-auto w-full bg-black/85 border border-red-900/40 px-2 py-1'
+            : 'flex flex-wrap items-center justify-end gap-1 bg-black/85 border border-red-900/40 px-2 py-1';
         const amberRowWrap = compact
-            ? 'flex flex-nowrap items-center gap-1 overflow-x-auto w-full bg-black/75 border border-amber-500/30 px-2 py-1 backdrop-blur-md'
-            : 'flex flex-wrap items-center justify-end gap-1 bg-black/75 border border-amber-500/30 px-2 py-1 backdrop-blur-md';
+            ? 'flex flex-nowrap items-center gap-1 overflow-x-auto w-full bg-black/85 border border-amber-500/30 px-2 py-1'
+            : 'flex flex-wrap items-center justify-end gap-1 bg-black/85 border border-amber-500/30 px-2 py-1';
         const greenRowWrap = compact
-            ? 'flex flex-nowrap items-center gap-1 overflow-x-auto w-full bg-black/75 border border-emerald-500/35 px-2 py-1 backdrop-blur-md'
-            : 'flex flex-wrap items-center justify-end gap-1 bg-black/75 border border-emerald-500/35 px-2 py-1 backdrop-blur-md';
+            ? 'flex flex-nowrap items-center gap-1 overflow-x-auto w-full bg-black/85 border border-emerald-500/35 px-2 py-1'
+            : 'flex flex-wrap items-center justify-end gap-1 bg-black/85 border border-emerald-500/35 px-2 py-1';
         const purpleRowWrap = compact
-            ? 'flex flex-nowrap items-center gap-1 overflow-x-auto w-full bg-black/75 border border-purple-500/35 px-2 py-1 backdrop-blur-md'
-            : 'flex flex-wrap items-center justify-end gap-1 bg-black/75 border border-purple-500/35 px-2 py-1 backdrop-blur-md';
+            ? 'flex flex-nowrap items-center gap-1 overflow-x-auto w-full bg-black/85 border border-purple-500/35 px-2 py-1'
+            : 'flex flex-wrap items-center justify-end gap-1 bg-black/85 border border-purple-500/35 px-2 py-1';
 
         return (
             <>
@@ -2215,7 +2215,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                 <div className={compact ? 'flex flex-nowrap items-center gap-1 overflow-x-auto w-full' : 'flex flex-wrap justify-end gap-1.5'}>
                     <button
                         onClick={() => { UISounds.playClick(); setAutoRotate((v) => !v); }}
-                        className={`shrink-0 px-2 py-1 text-[10px] sm:text-[11px] font-mono uppercase tracking-wider border backdrop-blur-md cursor-pointer transition-colors ${
+                        className={`shrink-0 px-2 py-1 text-[10px] sm:text-[11px] font-mono uppercase tracking-wider border backdrop-blur-none cursor-pointer transition-colors ${
                             autoRotate ? 'bg-blue-600/80 border-blue-400 text-white' : 'bg-black/70 border-white/15 text-zinc-400 hover:text-white'
                         }`}
                     >
@@ -2223,7 +2223,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                     </button>
                     <button
                         onClick={() => { UISounds.playClick(); setAnimateModel((v) => !v); }}
-                        className={`shrink-0 px-2 py-1 text-[10px] sm:text-[11px] font-mono uppercase tracking-wider border backdrop-blur-md cursor-pointer transition-colors ${
+                        className={`shrink-0 px-2 py-1 text-[10px] sm:text-[11px] font-mono uppercase tracking-wider border backdrop-blur-none cursor-pointer transition-colors ${
                             animateModel ? 'bg-emerald-600/80 border-emerald-400 text-white' : 'bg-black/70 border-white/15 text-zinc-400 hover:text-white'
                         }`}
                     >
@@ -2231,7 +2231,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                     </button>
                     <button
                         onClick={() => { UISounds.playClick(); setWireframe((v) => !v); }}
-                        className={`shrink-0 px-2 py-1 text-[10px] sm:text-[11px] font-mono uppercase tracking-wider border backdrop-blur-md cursor-pointer transition-colors ${
+                        className={`shrink-0 px-2 py-1 text-[10px] sm:text-[11px] font-mono uppercase tracking-wider border backdrop-blur-none cursor-pointer transition-colors ${
                             wireframe ? 'bg-amber-600/80 border-amber-400 text-white' : 'bg-black/70 border-white/15 text-zinc-400 hover:text-white'
                         }`}
                     >
@@ -2239,7 +2239,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                     </button>
                     <button
                         onClick={handleResetCamera}
-                        className="shrink-0 px-2 py-1 text-[10px] sm:text-[11px] font-mono uppercase tracking-wider border bg-black/70 border-white/15 text-zinc-300 hover:text-white hover:border-white/40 backdrop-blur-md cursor-pointer transition-colors"
+                        className="shrink-0 px-2 py-1 text-[10px] sm:text-[11px] font-mono uppercase tracking-wider border bg-black/70 border-white/15 text-zinc-300 hover:text-white hover:border-white/40 backdrop-blur-none cursor-pointer transition-colors"
                     >
                         {t('ui.mv_reset_view')}
                     </button>
@@ -2318,7 +2318,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
 
                 {/* Robert Equipped Weapon Switcher + Live Fire */}
                 {currentItem?.isPlayerCharacter && (
-                    <div className={compact ? 'flex items-center justify-between gap-2 w-full bg-black/75 border border-white/10 px-2.5 py-1 backdrop-blur-md' : 'flex items-center gap-2 bg-black/75 border border-white/10 px-2.5 py-1 backdrop-blur-md'}>
+                    <div className={compact ? 'flex items-center justify-between gap-2 w-full bg-black/85 border border-white/10 px-2.5 py-1' : 'flex items-center gap-2 bg-black/85 border border-white/10 px-2.5 py-1'}>
                         <div className="flex items-center gap-2">
                             <span className="text-[10px] font-mono uppercase text-zinc-400">{t('ui.mv_weapons')}:</span>
                             <select
@@ -2418,7 +2418,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                         {currentItem.category === 'zombies' && (
                             <div className={compact ? 'flex flex-nowrap items-center gap-1.5 overflow-x-auto w-full' : 'flex flex-wrap items-center justify-end gap-1.5'}>
                                 {currentItem.supportsGender && (
-                                    <div className="shrink-0 flex items-center gap-1 bg-black/75 border border-white/10 p-1 backdrop-blur-md">
+                                    <div className="shrink-0 flex items-center gap-1 bg-black/85 border border-white/10 p-1">
                                         {(['male', 'female'] as ZombieGender[]).map((g) => (
                                             <button
                                                 key={g}
@@ -2432,7 +2432,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                                         ))}
                                     </div>
                                 )}
-                                <div className="shrink-0 flex items-center gap-1 bg-black/75 border border-white/10 p-1 backdrop-blur-md">
+                                <div className="shrink-0 flex items-center gap-1 bg-black/85 border border-white/10 p-1">
                                     {([0, 1, 2, 3] as ZombieTexturePreset[]).map((preset) => (
                                         <button
                                             key={preset}
@@ -2491,7 +2491,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
     return (
         <div className="fixed inset-0 z-[2100] flex flex-col bg-[#070b12] text-white select-none cursor-default overflow-hidden">
             {/* Top Header Bar */}
-            <header className="relative z-20 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 px-3 sm:px-6 py-2 sm:py-3 bg-black/80 border-b border-white/10 backdrop-blur-md">
+            <header className="relative z-20 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 px-3 sm:px-6 py-2 sm:py-3 bg-black/90 border-b border-white/10">
                 <div className="flex items-center gap-3 sm:gap-4">
                     <button
                         onClick={handleClose}
@@ -2537,7 +2537,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
 
                 {/* Top-Left Model Info Card (ultra-compact on mobile so model head is 100% unobstructed!) */}
                 {currentItem && (
-                    <div className="pointer-events-none absolute top-2.5 left-2.5 sm:top-4 sm:left-4 z-10 max-w-[70vw] sm:max-w-xs bg-black/65 border border-white/15 backdrop-blur-md px-2.5 py-1.5 sm:px-4 sm:py-3">
+                    <div className="pointer-events-none absolute top-2.5 left-2.5 sm:top-4 sm:left-4 z-10 max-w-[70vw] sm:max-w-xs bg-black/80 border border-white/15 px-2.5 py-1.5 sm:px-4 sm:py-3">
                         <div className="flex items-center gap-2">
                             <span className="inline-block w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full shrink-0" style={{ backgroundColor: currentItem.accentColor }} />
                             <h3 className="text-sm sm:text-2xl font-black uppercase tracking-wider text-white leading-tight truncate">
@@ -2566,26 +2566,26 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                 <button
                     onClick={handlePrev}
                     aria-label="Previous model"
-                    className="absolute left-2 sm:left-5 top-1/2 -translate-y-1/2 z-10 w-9 h-12 sm:w-12 sm:h-16 flex items-center justify-center bg-black/60 hover:bg-white/15 border border-white/15 hover:border-white/40 text-xl sm:text-2xl font-bold text-white transition-all cursor-pointer backdrop-blur-sm"
+                    className="absolute left-2 sm:left-5 top-1/2 -translate-y-1/2 z-10 w-9 h-12 sm:w-12 sm:h-16 flex items-center justify-center bg-black/60 hover:bg-white/15 border border-white/15 hover:border-white/40 text-xl sm:text-2xl font-bold text-white transition-all cursor-pointer"
                 >
                     ‹
                 </button>
                 <button
                     onClick={handleNext}
                     aria-label="Next model"
-                    className="absolute right-2 sm:right-5 top-1/2 -translate-y-1/2 z-10 w-9 h-12 sm:w-12 sm:h-16 flex items-center justify-center bg-black/60 hover:bg-white/15 border border-white/15 hover:border-white/40 text-xl sm:text-2xl font-bold text-white transition-all cursor-pointer backdrop-blur-sm"
+                    className="absolute right-2 sm:right-5 top-1/2 -translate-y-1/2 z-10 w-9 h-12 sm:w-12 sm:h-16 flex items-center justify-center bg-black/60 hover:bg-white/15 border border-white/15 hover:border-white/40 text-xl sm:text-2xl font-bold text-white transition-all cursor-pointer"
                 >
                     ›
                 </button>
             </div>
 
             {/* Mobile Portrait Bottom Controls Dock (directly above Model Selector, keeping 3D viewport clean!) */}
-            <div className="flex sm:hidden flex-col gap-1 px-2.5 py-2 bg-black/85 border-t border-white/10 backdrop-blur-md z-20">
+            <div className="flex sm:hidden flex-col gap-1 px-2.5 py-2 bg-black/90 border-t border-white/10 px-2.5 py-2 z-20">
                 {renderStudioControls(true)}
             </div>
 
             {/* Bottom Model Selector Strip */}
-            <footer className="relative z-20 bg-black/90 border-t border-white/10 px-3 sm:px-4 py-2 sm:py-3 backdrop-blur-md flex flex-col gap-2">
+            <footer className="relative z-20 bg-black/92 border-t border-white/10 px-3 sm:px-4 py-2 sm:py-3 flex flex-col gap-2">
                 {isSectorFiltered && availableSectors.length > 0 && (
                     <div className={`flex items-center gap-1.5 overflow-x-auto ${isMobileDevice ? 'justify-start' : 'justify-center'}`}>
                         {availableSectors.map((sec) => {

@@ -1,76 +1,6 @@
 import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
-const createZombieBodyGeo = () => {
-    const points = [];
-    const r = 0.5;
-    const totalH = 2.0;
-    const base = -totalH / 2; // -1.0
-    const cylHeight = totalH - r; // 1.5 (Cylinder part)
-    const domeStart = base + cylHeight; // 0.5
-
-    points.push(new THREE.Vector2(0, base));
-    points.push(new THREE.Vector2(r, base));
-    points.push(new THREE.Vector2(r, domeStart));
-    for (let i = 0; i <= 8; i++) {
-        const a = (i / 8) * (Math.PI / 2);
-        const x = r * Math.cos(a);
-        const y = domeStart + r * Math.sin(a);
-        points.push(new THREE.Vector2(x, y));
-    }
-    return new THREE.LatheGeometry(points, 16);
-};
-
-const createHumanBodyGeo = () => {
-    const points = [];
-    const r = 0.5;
-    const totalH = 2.0;
-    const base = -totalH / 2; // -1.0
-    const cylHeight = totalH - r; // 1.5 (Cylinder part)
-    const domeStart = base + cylHeight; // 0.5
-
-    points.push(new THREE.Vector2(0, base));
-    points.push(new THREE.Vector2(r, base));
-    points.push(new THREE.Vector2(r, domeStart));
-    for (let i = 0; i <= 8; i++) {
-        const a = (i / 8) * (Math.PI / 2);
-        const x = r * Math.cos(a);
-        const y = domeStart + r * Math.sin(a);
-        points.push(new THREE.Vector2(x, y));
-    }
-    return new THREE.LatheGeometry(points, 16);
-};
-
-const createPetBodyGeo = () => {
-    const points = [];
-    const r = 0.35;
-    const cylHeight = 0.15;
-    const totalH = cylHeight + r;
-    const base = -totalH / 2;
-
-    points.push(new THREE.Vector2(0, base));
-    points.push(new THREE.Vector2(r, base));
-    points.push(new THREE.Vector2(r, base + cylHeight));
-
-    const domeStart = base + cylHeight;
-    for (let i = 0; i <= 8; i++) {
-        const a = (i / 8) * (Math.PI / 2);
-        const x = r * Math.cos(a);
-        const y = domeStart + r * Math.sin(a);
-        points.push(new THREE.Vector2(x, y));
-    }
-    return new THREE.LatheGeometry(points, 16);
-};
-
-const createPetTailGeo = () => {
-    const path = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(0, -0.15, -0.30),
-        new THREE.Vector3(0, 0.1, -0.45),
-        new THREE.Vector3(0, 0.4, -0.35),
-    ]);
-    return new THREE.TubeGeometry(path, 8, 0.04, 6, false);
-};
-
 const createSplashGeo = () => {
     // Crossed droplet planes for splash. 25% larger than the previous 0.2 sphere limit.
     const w = 0.25;
@@ -214,10 +144,6 @@ export const GEOMETRY = {
     treeTrunk: new THREE.CylinderGeometry(0.3, 0.5, 3.5, 7),
     treeFirNeedles: new THREE.ConeGeometry(3, 18, 7),
     foliageCluster: new THREE.DodecahedronGeometry(1.0, 0),
-    human: createHumanBodyGeo(),
-    zombie: createZombieBodyGeo(),
-    petBody: createPetBodyGeo(),
-    petTail: createPetTailGeo(),
     familyRingFill: new THREE.CircleGeometry(5.0, 32),
     familyRingBorder: new THREE.RingGeometry(4.8, 5.0, 32),
     enemyRingFill: new THREE.CircleGeometry(1.0, 32),
@@ -239,7 +165,6 @@ export const GEOMETRY = {
     decal: new THREE.CircleGeometry(1, 12),
     splatterDecal: createSplatterGeo(),
     scorchDecal: new THREE.CircleGeometry(1, 12),
-    fogParticle: new THREE.PlaneGeometry(20, 20),
     weatherParticle: new THREE.PlaneGeometry(0.1, 0.1),
     barrel: new THREE.CylinderGeometry(0.8, 0.8, 2.5, 10),
     road: new THREE.PlaneGeometry(16, 300),
@@ -257,7 +182,6 @@ export const GEOMETRY = {
     impactSplat: createImpactSplatGeo(),
     splash: createSplashGeo(),
     bloodSplatter: createBloodSplatterGeo(),
-    buff_shield_bubble: new THREE.SphereGeometry(1.2, 32, 32),
     perkShield: new THREE.CylinderGeometry(0.46, 0.86, 1.85, 24, 1, true, -Math.PI / 3, Math.PI * 0.66),
 
     // Zombie:

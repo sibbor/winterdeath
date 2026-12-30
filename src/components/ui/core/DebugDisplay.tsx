@@ -206,7 +206,7 @@ const DebugDisplay: React.FC<DebugDisplayProps> = React.memo(() => {
                 onClick={toggleMinimized}
                 onPointerDown={(e) => e.stopPropagation()}
                 style={{ paddingTop: 'max(0.25rem, env(safe-area-inset-top))', paddingRight: 'max(0.75rem, env(safe-area-inset-right))' }}
-                className="fixed top-0 right-0 z-[9998] bg-black/80 text-white/85 pl-3 pb-1 font-mono text-[11px] select-none backdrop-blur-md border-l border-b border-white/15 rounded-bl-lg shadow-2xl cursor-pointer pointer-events-auto flex items-center gap-3">
+                className="fixed top-0 right-0 z-[9998] bg-black/85 text-white/85 pl-3 pb-1 font-mono text-[11px] select-none border-l border-b border-white/15 rounded-bl-lg shadow-2xl cursor-pointer pointer-events-auto flex items-center gap-3">
                 <div className="flex items-center gap-3">
                     <div className="flex items-center gap-1.5">
                         <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span>
@@ -437,7 +437,7 @@ const DebugDisplay: React.FC<DebugDisplayProps> = React.memo(() => {
 
             {/* FULLSCREEN LOG WINDOW (Mobile Only) */}
             {showLogs && isMobile && (
-                <div className="fixed inset-0 z-[99999] bg-black/95 flex flex-col pointer-events-auto backdrop-blur-md pb-safe" onPointerDown={(e) => e.stopPropagation()}>
+                <div className="fixed inset-0 z-[99999] bg-black/95 flex flex-col pointer-events-auto pb-safe" onPointerDown={(e) => e.stopPropagation()}>
                     {/* ROW 1: Header + Close */}
                     <div className="flex justify-between items-center bg-white/10 p-2 border-b border-white/20 shadow-lg shrink-0 pt-safe">
                         <span className="text-white font-bold tracking-widest uppercase text-[10px] ml-1">{t('ui.system_logs')}</span>
