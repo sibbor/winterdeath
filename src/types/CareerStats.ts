@@ -112,8 +112,9 @@ export enum StatWeaponIndex {
     FLAMETHROWER = 10,
     ARC_CANNON = 11,
 
-    // --- TOOLS (12-20) ---
+    // --- TOOLS (12) ---
     RADIO = 12,
+    CRYO_CANNON = 13,
 
     // --- ABILITIES (20-29) ---
     RUSH = 21,

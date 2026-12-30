@@ -466,6 +466,7 @@ export const DataResolver = {
 
   getDamageColor(source: number): number {
     if (source === DamageID.BURN || source === WeaponID.MOLOTOV || source === WeaponID.FLAMETHROWER) return 0xff4400;
+    if (source === DamageID.FROST || source === WeaponID.CRYO_CANNON) return 0x66e8ff;
     if (source === DamageID.ELECTRIC || source === WeaponID.ARC_CANNON) return 0x00ffff;
     if (source === DamageID.FROST || source === DamageID.DROWNING) return 0x4488ff;
     if (source === DamageID.EXPLOSION || source === WeaponID.GRENADE) return 0xffcc00;

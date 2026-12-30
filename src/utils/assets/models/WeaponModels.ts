@@ -251,6 +251,34 @@ export const WeaponModels = {
                 break;
             }
 
+            case WeaponID.CRYO_CANNON: {
+                holdStyle = WeaponHoldStyle.TWO_HAND_RIFLE;
+                // Industrial Liquid-Nitrogen Cryo Cannon (twin frosted blue canisters + flared cryo nozzle)
+                const cryoTankMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.35, metalness: 0.55 });
+                const frostRimMat = new THREE.MeshStandardMaterial({ color: 0xcffafe, emissive: 0x38bdf8, emissiveIntensity: 0.55, roughness: 0.25 });
+                addBox(group, W_MAT.darkSteel, 0.12, 0.14, 0.48, 0, 0.08, 0.16);       // Main chassis
+                // Twin pressurized liquid-nitrogen canisters on sides
+                addCyl(group, cryoTankMat, 0.072, 0.072, 0.38, 8, -0.095, -0.01, 0.24);
+                addCyl(group, cryoTankMat, 0.072, 0.072, 0.38, 8, 0.095, -0.01, 0.24);
+                // Top brass pressure gauge & cryo valve
+                addCyl(group, W_MAT.brass, 0.038, 0.038, 0.04, 8, 0, 0.17, 0.22, 0, 0, 0);
+                // Frosted barrel + 3 glowing cyan cryo-cooling fins
+                addCyl(group, W_MAT.chrome, 0.042, 0.048, 0.48, 8, 0, 0.09, 0.60);
+                for (let i = 0; i < 3; i++) {
+                    addCyl(group, frostRimMat, 0.078, 0.078, 0.035, 8, 0, 0.09, 0.46 + i * 0.11);
+                }
+                // Flared cryogenic diffuser cone nozzle
+                addCyl(group, W_MAT.gunmetal, 0.095, 0.052, 0.16, 8, 0, 0.09, 0.86);
+                const cryoCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.052, 0), W_MAT.glowCyan);
+                cryoCore.position.set(0, 0.09, 0.90);
+                group.add(cryoCore);
+                // Grip & rear cryo stock
+                addBox(group, W_MAT.polymer, 0.06, 0.16, 0.08, 0, -0.04, -0.02, 0.2);
+                addBox(group, W_MAT.gunmetal, 0.085, 0.12, 0.20, 0, 0.06, -0.17);
+                muzzleOffset.set(0, 0.09, 0.96);
+                break;
+            }
+
             case ToolID.RADIO: {
                 holdStyle = WeaponHoldStyle.RADIO;
                 // Military Walkie-Talkie matching Robban.jpg

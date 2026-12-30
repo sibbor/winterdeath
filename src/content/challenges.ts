@@ -57,9 +57,10 @@ export enum ChallengeID {
     WILDLIFE_SPOTTER = 20,
     HUNTER = 21,
     ANGLER = 22,
+    FROSTBITE = 23,
 
     // NUMBER OF CHALLENGES
-    COUNT = 23
+    COUNT = 24
 }
 
 /**
@@ -274,5 +275,13 @@ export const CHALLENGES: ReadonlyArray<ChallengeDef> = [
         descriptionKey: 'challenges.angler.desc',
         targets: [1, 5, 20],
         cpRewards: [15, 45, 150]
+    },
+    {
+        id: ChallengeID.FROSTBITE,
+        categoryId: ChallengeCategory.TACTICS,
+        titleKey: 'challenges.frostbite.title',
+        descriptionKey: 'challenges.frostbite.desc',
+        targets: [10, 25, 50],
+        cpRewards: [15, 40, 150]
     }
 ];

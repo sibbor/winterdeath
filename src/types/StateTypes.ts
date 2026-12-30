@@ -87,6 +87,7 @@ export const DEFAULT_STATE: GameState = {
         [WeaponID.FLASHBANG]: 1,
         [WeaponID.FLAMETHROWER]: 1,
         [WeaponID.ARC_CANNON]: 1,
+        [WeaponID.CRYO_CANNON]: 1,
     },
     settings: {
         ...SETTINGS_DEFAULT,

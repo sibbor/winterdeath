@@ -135,6 +135,7 @@ const CHARACTER_HOLDABLES: { id: HoldableID; labelKey: string }[] = [
     { id: WeaponID.MINIGUN, labelKey: 'weapons.minigun' },
     { id: WeaponID.FLAMETHROWER, labelKey: 'weapons.flamethrower' },
     { id: WeaponID.ARC_CANNON, labelKey: 'weapons.arc_cannon' },
+    { id: WeaponID.CRYO_CANNON, labelKey: 'weapons.cryo_cannon' },
     { id: WeaponID.MOLOTOV, labelKey: 'weapons.molotov' },
     { id: WeaponID.GRENADE, labelKey: 'weapons.grenade' },
     { id: WeaponID.FLASHBANG, labelKey: 'weapons.flashbang' },
@@ -150,6 +151,7 @@ const WEAPON_META_LIST: { id: HoldableID; key: string; fallbackName: string; col
     { id: WeaponID.MINIGUN, key: 'weapons.minigun', fallbackName: 'Minigun', color: '#f97316' },
     { id: WeaponID.FLAMETHROWER, key: 'weapons.flamethrower', fallbackName: 'Flamethrower', color: '#ea580c' },
     { id: WeaponID.ARC_CANNON, key: 'weapons.arc_cannon', fallbackName: 'Arc Cannon', color: '#06b6d4' },
+    { id: WeaponID.CRYO_CANNON, key: 'weapons.cryo_cannon', fallbackName: 'Cryo Cannon', color: '#38bdf8' },
     { id: WeaponID.GRENADE, key: 'weapons.grenade', fallbackName: 'Grenade', color: '#22c55e' },
     { id: WeaponID.MOLOTOV, key: 'weapons.molotov', fallbackName: 'Molotov', color: '#f97316' },
     { id: WeaponID.FLASHBANG, key: 'weapons.flashbang', fallbackName: 'Flashbang', color: '#eab308' },
@@ -809,6 +811,8 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
 
             if (wid === WeaponID.FLAMETHROWER) {
                 WeaponSounds.playFlamethrowerIgnite();
+            } else if (wid === WeaponID.CRYO_CANNON) {
+                WeaponSounds.playCryoIgnite();
             } else if (wid === WeaponID.ARC_CANNON) {
                 audioEngine.playSound(SoundID.ARC_CHAIN_ZAP, 0.72);
             } else if (wid === WeaponID.GRENADE) {

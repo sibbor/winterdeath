@@ -581,7 +581,8 @@ export const sv = {
         untouchable: { title: "Oåtkomlig", desc: "Uppnå en killstreak på {target}" },
         wildlife_spotter: { title: "Vildmarksspårare", desc: "Upptäck {target} unika djurarter i vildmarken." },
         hunter: { title: "Jägare", desc: "Jaga och fäll {target} vilda djur." },
-        angler: { title: "Sportfiskare", desc: "Dra upp {target} fiskar från strandkanten." }
+        angler: { title: "Sportfiskare", desc: "Dra upp {target} fiskar från strandkanten." },
+        frostbite: { title: "Köldskada", desc: "Frys ihjäl {target} fiender med Kryokanonen." }
     },
     report: {
         damage: {
@@ -804,6 +805,7 @@ export const sv = {
         minigun: "Minigun",
         flamethrower: "Eldkastare",
         arc_cannon: "Arc-Kanon",
+        cryo_cannon: "Kryokanon",
         radio: "Radio",
     },
     abilities: {

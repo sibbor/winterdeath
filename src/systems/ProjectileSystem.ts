@@ -942,7 +942,7 @@ export class ProjectileSystem implements System {
         ) return;
 
         const wepId = state.combat.activeWeapon;
-        if (wepId !== WeaponID.FLAMETHROWER && wepId !== WeaponID.ARC_CANNON) return;
+        if (wepId !== WeaponID.FLAMETHROWER && wepId !== WeaponID.ARC_CANNON && wepId !== WeaponID.CRYO_CANNON) return;
         const isUnlimited = !!state.sectorState?.unlimitedAmmo;
         if (!isUnlimited && state.combat.weaponAmmo[wepId] <= 0) return;
 
@@ -952,10 +952,10 @@ export class ProjectileSystem implements System {
         const aimX = state.player.aimDirection.x;
         const aimZ = state.player.aimDirection.y;
 
-        const baseRange = wepId === WeaponID.FLAMETHROWER ? 10 : 14;
+        const baseRange = wepId === WeaponID.FLAMETHROWER ? 10 : (wepId === WeaponID.CRYO_CANNON ? 12 : 14);
         const range = baseRange * (state.player.statsBuffer[StatID.MULTIPLIER_RANGE] || 1.0);
         const rangeSq = range * range;
-        const damage = (wepId === WeaponID.FLAMETHROWER ? 0.8 : 1.2) * (60 * delta);
+        const damage = (wepId === WeaponID.FLAMETHROWER ? 0.8 : (wepId === WeaponID.CRYO_CANNON ? 0.9 : 1.2)) * (60 * delta);
 
         const enemies = EnemyManager.getActiveEnemies();
         const activeCount = EnemyPoolState.activeCount;
@@ -982,7 +982,7 @@ export class ProjectileSystem implements System {
                     if (dot <= 0) continue;
 
                     let hit = false;
-                    if (wepId === WeaponID.FLAMETHROWER) {
+                    if (wepId === WeaponID.FLAMETHROWER || wepId === WeaponID.CRYO_CANNON) {
                         const cosHalfAngle = COMBAT.FLAMETHROWER_CONE_COS;
                         const invDist = 1.0 / Math.sqrt(dSq);
                         if ((ex * invDist * aimX + ez * invDist * aimZ) > cosHalfAngle) {
@@ -1057,6 +1057,68 @@ export class ProjectileSystem implements System {
                         // Strict no-blood rule: Flamethrower spawns fire/sparks only — ZERO blood splatter or blood puddles!
                         if (Math.random() > 0.72) {
                             this.session.spawnParticle(EnemyPoolState.posX[i], 1.1, EnemyPoolState.posZ[i], FXParticleType.ENEMY_EFFECT_FLAME, 2);
+                        }
+                    }
+                }
+                break;
+            }
+
+            case WeaponID.CRYO_CANNON: {
+                const cosHalfAngle = COMBAT.FLAMETHROWER_CONE_COS - 0.02;
+
+                _v1.set(aimX, 0, aimZ).normalize();
+                _v2.copy(state.player.position);
+                _v2.y += 1.4;
+                WeaponFX.drawCryoStream(this.session.engine.scene, _v2, _v1, range);
+
+                // Also hits wildlife inside the frost cone
+                WildlifeSystem.hitPoint(this.session, px + aimX * (range * 0.45), pz + aimZ * (range * 0.45), 2.2, damage);
+
+                for (let i = 0; i < activeCount; i++) {
+                    const target = enemies[i];
+                    if (!target || target.deathState !== EnemyDeathState.ALIVE || target.hp <= 0) continue;
+                    if (((EnemyPoolState.statusFlags[i] | 0) & EnemyFlags.DEAD) !== 0) continue;
+
+                    const ex = EnemyPoolState.posX[i] - px;
+                    const ez = EnemyPoolState.posZ[i] - pz;
+                    const dSq = ex * ex + ez * ez;
+                    if (dSq > rangeSq) continue;
+
+                    const dot = ex * aimX + ez * aimZ;
+                    if (dot <= 0) continue;
+
+                    const invDist = 1.0 / Math.sqrt(dSq);
+                    if ((ex * invDist * aimX + ez * invDist * aimZ) > cosHalfAngle) {
+                        anyHit = true;
+
+                        const alreadyChilled = (target.statusFlags & EnemyFlags.SLOWED) !== 0;
+                        const finalDmg = alreadyChilled ? damage * 1.35 : damage;
+
+                        target.lastDamageType = wepId;
+                        target.lastHitWasHighImpact = false;
+
+                        const killed = state.handleEnemyHit(target, finalDmg, DamageType.FROST, wepId as unknown as DamageID, false);
+
+                        if (killed) {
+                            // Shatter frozen zombie into flying ice crystals & frost nova!
+                            state.metrics.hitStopTime = Math.max(state.metrics.hitStopTime || 0, 35) | 0;
+                            this.session.spawnParticle(EnemyPoolState.posX[i], 1.1, EnemyPoolState.posZ[i], FXParticleType.GLASS, 10, undefined, undefined, 0xbaf2ff, 1.3);
+                            this.session.spawnParticle(EnemyPoolState.posX[i], 0.8, EnemyPoolState.posZ[i], FXParticleType.SNOW_PUFF, 6, undefined, undefined, 0xd8f6ff, 1.1);
+                            this.session.spawnParticle(EnemyPoolState.posX[i], 0.15, EnemyPoolState.posZ[i], FXParticleType.FROST_NOVA, 1, undefined, undefined, 0x88f0ff, 2.2);
+                        } else {
+                            // Chill & slow enemy heavily (and extinguish burning!)
+                            target.statusFlags = ((target.statusFlags | EnemyFlags.SLOWED) & ~EnemyFlags.BURNING) | 0;
+                            EnemyPoolState.statusFlags[i] = target.statusFlags;
+                            target.slowDuration = Math.max(target.slowDuration, 4.0);
+                            target.burnDuration = 0;
+
+                            // Frost crystal puffs clinging to frozen zombie
+                            if (Math.random() > 0.72) {
+                                this.session.spawnParticle(EnemyPoolState.posX[i], 1.0, EnemyPoolState.posZ[i], FXParticleType.SNOW_PUFF, 2, undefined, undefined, 0xbaf2ff, 0.65);
+                            }
+                            if (Math.random() > 0.86) {
+                                this.session.spawnParticle(EnemyPoolState.posX[i], 1.2, EnemyPoolState.posZ[i], FXParticleType.GLASS, 2, undefined, undefined, 0xcffafe, 0.7);
+                            }
                         }
                     }
                 }

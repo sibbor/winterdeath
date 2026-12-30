@@ -1492,6 +1492,7 @@ const ALL_PLAYER_HOLDABLES: HoldableID[] = [
     WeaponID.MINIGUN,
     WeaponID.FLAMETHROWER,
     WeaponID.ARC_CANNON,
+    WeaponID.CRYO_CANNON,
     ToolID.RADIO,
 ];
 

@@ -45,6 +45,10 @@ export class DamageNumberSystem implements System {
             case DamageID.ARC_CANNON:
                 return 0x00ffff;
 
+            case DamageID.FROST:
+            case DamageID.CRYO_CANNON:
+                return 0x88f0ff;
+
             case DamageID.DROWNING:
                 return 0x3b82f6;
 

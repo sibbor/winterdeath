@@ -515,6 +515,41 @@ export const WeaponFX = {
         }
     },
 
+    /**
+     * Spawns pressurized liquid-nitrogen Cryo Cannon frost mist & ice crystal particles
+     * strictly bounded by the gameplay collision cone.
+     */
+    drawCryoStream: (scene: THREE.Scene, start: THREE.Vector3, direction: THREE.Vector3, range: number) => {
+        const halfAngle = Math.acos(COMBAT.FLAMETHROWER_CONE_COS) * 1.1;
+        const baseAngle = Math.atan2(direction.x, direction.z);
+        const baseSpeed = 20.0;
+
+        for (let i = 0; i < 3; i++) {
+            const speed = baseSpeed + Math.random() * 6.5;
+            const life = (range / speed) * (0.85 + Math.random() * 0.35);
+            const randomAngle = baseAngle + (Math.random() - 0.5) * 2.0 * halfAngle;
+
+            const vx = Math.sin(randomAngle) * speed;
+            const vz = Math.cos(randomAngle) * speed;
+            const vy = direction.y * speed + (Math.random() * 1.6 - 0.8) * 1.8;
+            const scale = 0.38 + Math.random() * 0.36;
+
+            // Crisp icy cyan-white cryogenic vapor color profile
+            const r = 0.62 + Math.random() * 0.32;
+            const g = 0.92 + Math.random() * 0.08;
+            const b = 1.0;
+
+            ParticlePool.spawnParticle(start.x, start.y, start.z, vx, vy, vz, scale, life, r, g, b);
+        }
+
+        // Cold cyan cryogenic glow along the mist jet
+        if (Math.random() < 0.24) {
+            _v1.copy(start).addScaledVector(direction, range * 0.48);
+            _v1.y += 0.4;
+            WeaponFX.spawnDynamicLight(scene, _v1, 0x66e8ff, 6.5 + Math.random() * 3.5, range * 1.4, 0.16, WeaponLightType.ELECTRIC);
+        }
+    },
+
     // Water conductivity burst: 3-4 crackling electric arcs radiating around an electrified target in water!
     drawWaterArcBurst: (scene: THREE.Scene, targetPos: THREE.Vector3, radius: number = 2.2, surfaceY: number = 0.35) => {
         initPools(scene);
@@ -967,6 +1002,12 @@ export const WeaponFX = {
         if (weaponId === WeaponID.FLAMETHROWER) {
             WeaponFX.drawFlames(scene, muzzlePos, dir, 6.5);
             WeaponFX.createMuzzleEffect(scene, WeaponID.FLAMETHROWER, muzzlePos, dir);
+            return;
+        }
+
+        if (weaponId === WeaponID.CRYO_CANNON) {
+            WeaponFX.drawCryoStream(scene, muzzlePos, dir, 7.5);
+            WeaponFX.createMuzzleEffect(scene, WeaponID.CRYO_CANNON, muzzlePos, dir);
             return;
         }
 

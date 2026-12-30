@@ -94,6 +94,7 @@ export const WeaponHandler = {
      */
     stopContinuousSounds: () => {
         WeaponSounds.stopFlamethrower();
+        WeaponSounds.stopCryoCannon();
         WeaponSounds.stopArcCannon();
     },
 
@@ -128,6 +129,8 @@ export const WeaponHandler = {
         if (state.combat.activeWeapon !== next) {
             if (state.combat.activeWeapon === WeaponID.FLAMETHROWER) {
                 WeaponSounds.stopFlamethrower();
+            } else if (state.combat.activeWeapon === WeaponID.CRYO_CANNON) {
+                WeaponSounds.stopCryoCannon();
             } else if (state.combat.activeWeapon === WeaponID.ARC_CANNON) {
                 WeaponSounds.stopArcCannon();
             }
@@ -207,6 +210,8 @@ export const WeaponHandler = {
                 if (nextWep !== state.combat.activeWeapon) {
                     if (state.combat.activeWeapon === WeaponID.FLAMETHROWER) {
                         WeaponSounds.stopFlamethrower();
+                    } else if (state.combat.activeWeapon === WeaponID.CRYO_CANNON) {
+                        WeaponSounds.stopCryoCannon();
                     } else if (state.combat.activeWeapon === WeaponID.ARC_CANNON) {
                         WeaponSounds.stopArcCannon();
                     }
@@ -327,6 +332,8 @@ export const WeaponHandler = {
                 if (isFiring) {
                     if (wepId === WeaponID.FLAMETHROWER && !(state.combat as any).lastFireState) {
                         WeaponSounds.playFlamethrowerIgnite();
+                    } else if (wepId === WeaponID.CRYO_CANNON && !(state.combat as any).lastFireState) {
+                        WeaponSounds.playCryoIgnite();
                     }
                     if (weapon.isEnergy) {
                         state.combat.weaponAmmo[wepId] -= 20 * delta;
@@ -335,15 +342,16 @@ export const WeaponHandler = {
                         const actualFireRate = (weapon.fireRate || 100);
                         if (simTime > state.combat.lastShotTime + actualFireRate) {
                             if (wepId == WeaponID.FLAMETHROWER) WeaponSounds.playFlamethrower();
+                            else if (wepId == WeaponID.CRYO_CANNON) WeaponSounds.playCryoCannon();
                             else if (wepId == WeaponID.ARC_CANNON) WeaponSounds.playArcCannon();
                             else WeaponSounds.playShot(wepId);
 
-                            // Alert nearby enemies to roaring flames or crackling arc discharges
+                            // Alert nearby enemies to roaring flames, cryo hiss or crackling arc discharges
                             if (state.callbacks && state.callbacks.makeNoise) {
                                 state.callbacks.makeNoise(
                                     playerGroup.position,
                                     NoiseType.GUNSHOT,
-                                    wepId === WeaponID.FLAMETHROWER ? 35 : 50
+                                    wepId === WeaponID.FLAMETHROWER ? 35 : (wepId === WeaponID.CRYO_CANNON ? 30 : 50)
                                 );
                             }
 
@@ -375,6 +383,8 @@ export const WeaponHandler = {
                 } else {
                     if (wepId === WeaponID.FLAMETHROWER) {
                         WeaponSounds.stopFlamethrower();
+                    } else if (wepId === WeaponID.CRYO_CANNON) {
+                        WeaponSounds.stopCryoCannon();
                     } else if (wepId === WeaponID.ARC_CANNON) {
                         WeaponSounds.stopArcCannon();
                     }

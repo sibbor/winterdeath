@@ -21,7 +21,8 @@ export enum WeaponID {
     FLASHBANG = 8,
     MINIGUN = 9,
     FLAMETHROWER = 10,
-    ARC_CANNON = 11
+    ARC_CANNON = 11,
+    CRYO_CANNON = 13
 }
 
 export enum ToolID {
@@ -88,6 +89,7 @@ export enum DamageID {
     MINIGUN = WeaponID.MINIGUN,
     FLAMETHROWER = WeaponID.FLAMETHROWER,
     ARC_CANNON = WeaponID.ARC_CANNON,
+    CRYO_CANNON = WeaponID.CRYO_CANNON,
     RADIO = ToolID.RADIO,
 
     // --- TACTICS (21-22) ---

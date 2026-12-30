@@ -202,3 +202,16 @@ WEAPONS[WeaponID.ARC_CANNON] = {
     lightIntensity: 4.0, lightDistance: 6.0, lightType: WeaponLightType.ELECTRIC
   }
 };
+
+WEAPONS[WeaponID.CRYO_CANNON] = {
+  id: WeaponID.CRYO_CANNON, displayName: 'weapons.cryo_cannon', category: WeaponCategory.SPECIAL, behavior: WeaponBehavior.CONTINUOUS, defaultDamageType: DamageType.FROST,
+  damage: 8, fireRate: 40, range: 12, spread: 0.28, magSize: 100, isEnergy: true, reloadTime: 0,
+  icon: PNG_PATH + 'cryo_cannon.svg', iconIsPng: true,
+  impactType: EnemyDeathState.SHOT, statusEffect: { type: StatusEffectID.FREEZING, duration: 4.0, damagePerTick: 4 },
+  muzzle: {
+    count: 3, spread: 0.35, speedBase: 4, speedVar: 2.5,
+    scaleBase: 0.22, scaleVar: 0.26, lifeBase: 0.14, lifeVar: 0.10,
+    colorHex: 0x88f0ff,
+    lightIntensity: 4.2, lightDistance: 7.0, lightType: WeaponLightType.ELECTRIC
+  }
+};

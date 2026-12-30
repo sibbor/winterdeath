@@ -533,6 +533,41 @@ export const Generators = {
         normalizePeak(d, 0.82);
         return buf;
     },
+    shot_cryo_cannon: (ctx: AudioContext) => {
+        // Seamless 2.4s pressurized liquid-nitrogen jet hiss + icy crystalline shimmer
+        const { buf, d, sr, len } = allocMono(ctx, 2.4);
+        let lp = 0, hpPrev = 0, modWalk = 0;
+        for (let i = 0; i < len; i++) {
+            const t = i / sr;
+            const noise = Math.random() * 2 - 1;
+            lp += 0.22 * (noise - lp);
+            const hiss = noise - lp * 0.65;
+            const crisp = hiss - hpPrev * 0.55;
+            hpPrev = hiss;
+            modWalk += 0.0018 * (noise - modWalk);
+            const mod = 0.82 + 0.18 * Math.sin(modWalk * 60);
+            const crystal = (Math.sin(TWO_PI * 3400 * t) * 0.05 + Math.sin(TWO_PI * 5120 * t) * 0.035) * (0.5 + 0.5 * Math.sin(TWO_PI * 11 * t));
+            d[i] = softClip((crisp * 1.35 + lp * 0.55 + crystal) * mod, 1.15);
+        }
+        applyBiquad(d, sr, 'hp', 650, 0.7);
+        makeSeamlessLoop(d, Math.floor(sr * 0.18));
+        normalizePeak(d, 0.62);
+        return buf;
+    },
+    cryo_ignite: (ctx: AudioContext) => {
+        // Pressurized liquid-nitrogen valve pop + freezing rush
+        const { buf, d, sr, len } = allocMono(ctx, 0.32);
+        for (let i = 0; i < len; i++) {
+            const t = i / sr;
+            const noise = Math.random() * 2 - 1;
+            const valve = Math.sin(TWO_PI * (920 + t * 1400) * t) * Math.exp(-38 * t) * 0.45;
+            const env = (t < 0.025 ? t / 0.025 : Math.exp(-7.5 * (t - 0.025)));
+            d[i] = softClip((noise * 0.85 + valve) * env, 1.3);
+        }
+        applyBiquad(d, sr, 'hp', 900, 0.75);
+        normalizePeak(d, 0.74);
+        return buf;
+    },
     mech_mag_out: (ctx: AudioContext) => {
         // Authentic metallic mag-release click + slide out (FIXES silent zero-buffer!)
         const { buf, d, sr, len } = allocMono(ctx, 0.19);
@@ -2125,6 +2160,12 @@ export const WeaponSounds = {
     },
     playFlamethrowerIgnite: () => audioEngine.playSound(SoundID.FLAMETHROWER_IGNITE, 0.55, 0.95 + Math.random() * 0.1),
     stopFlamethrower: () => audioEngine.stopLoop(SoundID.SHOT_FLAMETHROWER, 0.14),
+    playCryoCannon: () => {
+        const idx = audioEngine.playLoop(SoundID.SHOT_CRYO_CANNON, 0.42, 1.0);
+        return idx !== -1;
+    },
+    playCryoIgnite: () => audioEngine.playSound(SoundID.CRYO_IGNITE, 0.52, 0.95 + Math.random() * 0.1),
+    stopCryoCannon: () => audioEngine.stopLoop(SoundID.SHOT_CRYO_CANNON, 0.14),
     playExplosion: (pos: THREE.Vector3) => {
         audioEngine.duckMix(0.50, 0.16, 0.55);
         audioEngine.playSpatialSound(SoundID.EXPLOSION, pos, 1.0, 125.0, 0.92 + Math.random() * 0.14);
@@ -2335,6 +2376,7 @@ export function registerSoundGenerators() {
     map(SoundID.SHOT_MINIGUN, Generators.shot_minigun);
     map(SoundID.SHOT_ARC_CANNON, Generators.shot_arc_cannon);
     map(SoundID.SHOT_FLAMETHROWER, Generators.shot_flamethrower);
+    map(SoundID.SHOT_CRYO_CANNON, Generators.shot_cryo_cannon);
     map(SoundID.WEAPON_EMPTY, Generators.mech_empty_click);
     map(SoundID.WEAPON_RELOAD, Generators.mech_mag_in);
     map(SoundID.WEAPON_SWITCH, Generators.mech_mag_out);
@@ -2347,6 +2389,7 @@ export function registerSoundGenerators() {
     map(SoundID.WEAPON_THROW, Generators.weapon_throw);
     map(SoundID.WEAPON_SHELL_CASING, Generators.weapon_shell_casing);
     map(SoundID.FLAMETHROWER_IGNITE, Generators.flamethrower_ignite);
+    map(SoundID.CRYO_IGNITE, Generators.cryo_ignite);
     map(SoundID.ARC_CHAIN_ZAP, Generators.arc_chain_zap);
     map(SoundID.COMBAT_PARRY, Generators.combat_parry);
     map(SoundID.GORE_GIB_EXPLODE, Generators.gore_gib_explode);

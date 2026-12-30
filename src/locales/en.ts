@@ -621,7 +621,8 @@ export const en = {
         untouchable: { title: "Untouchable", desc: "Achieve a killstreak of {target}" },
         wildlife_spotter: { title: "Wildlife Spotter", desc: "Discover {target} unique animal species in the wild." },
         hunter: { title: "Hunter", desc: "Hunt and take down {target} wild animals." },
-        angler: { title: "Angler", desc: "Catch {target} fish from the shoreline." }
+        angler: { title: "Angler", desc: "Catch {target} fish from the shoreline." },
+        frostbite: { title: "Frostbite", desc: "Freeze and shatter {target} enemies with the Cryo Cannon." }
     },
     location: {
         near: "NEARBY",
@@ -853,6 +854,7 @@ export const en = {
         minigun: "Minigun",
         flamethrower: "Flamethrower",
         arc_cannon: "Arc-Cannon",
+        cryo_cannon: "Cryo Cannon",
         radio: "Radio",
     },
     abilities: {

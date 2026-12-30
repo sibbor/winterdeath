@@ -171,6 +171,8 @@ export class ChallengeSystem implements System {
                 return buffer[StatID.TOTAL_ANIMALS_HUNTED];
             case ChallengeID.ANGLER:
                 return buffer[StatID.TOTAL_FISH_CAUGHT];
+            case ChallengeID.FROSTBITE:
+                return wk[StatWeaponIndex.CRYO_CANNON];
 
             default:
                 return 0;

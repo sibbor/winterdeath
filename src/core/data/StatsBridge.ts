@@ -230,6 +230,7 @@ export class StatsBridge {
             case ChallengeID.BOSS_SLAYER: return enemyKills[StatEnemyIndex.BOSS];
             case ChallengeID.GIBBER: return StatsBridge.getStatInt(stats, StatID.TOTAL_GIBBED_BY_REVOLVER_SHOTGUN);
             case ChallengeID.PYROMANIAC: return killsBuffer[StatWeaponIndex.BURN] + killsBuffer[StatWeaponIndex.MOLOTOV] + killsBuffer[StatWeaponIndex.FLAMETHROWER];
+            case ChallengeID.FROSTBITE: return killsBuffer[StatWeaponIndex.CRYO_CANNON];
             case ChallengeID.SHOCK_THERAPY: return killsBuffer[StatWeaponIndex.ELECTRIC] + killsBuffer[StatWeaponIndex.ARC_CANNON];
             case ChallengeID.DEMOLITION_EXPERT: return killsBuffer[StatWeaponIndex.GRENADE];
             case ChallengeID.BRAWLER: return killsBuffer[StatWeaponIndex.RUSH] + killsBuffer[StatWeaponIndex.DODGE] + killsBuffer[StatWeaponIndex.PHYSICAL];
