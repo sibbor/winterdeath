@@ -1,5 +1,6 @@
 import React, { useRef, useEffect } from 'react';
 import { HudStore } from '../../../../store/HudStore';
+import { WinterEngine } from '../../../../core/engine/WinterEngine';
 import { VIGNETTE_COLORS } from '../../../../utils/ui/ColorUtils';
 import { PlayerStatusFlags } from '../../../../types/CareerStats';
 
@@ -92,20 +93,19 @@ const ScreenEffect: React.FC = () => {
                 g.style.opacity = '0';
                 g.style.animation = 'none';
 
+                // Drive screen blur 100% on GPU (1/4-res Dual-Kawase in WinterEngine) — ZERO CSS backdropFilter readbacks!
+                WinterEngine.getInstance().setScreenBlur(
+                    needsBlur ? (effect === EFFECT_DISORIENTED ? 0.85 : 0.40) : 0
+                );
+
                 if (b) {
                     b.classList.remove('screen-fx-blur-disoriented', 'screen-fx-blur-burning');
                     b.style.opacity = '0';
                     b.style.transform = 'scale(1)';
                     b.style.animation = 'none';
-                    if (needsBlur) {
-                        b.style.display = 'block';
-                        b.style.backdropFilter = 'blur(5px)';
-                        b.style.webkitBackdropFilter = 'blur(5px)';
-                    } else {
-                        b.style.display = 'none';
-                        b.style.backdropFilter = 'none';
-                        b.style.webkitBackdropFilter = 'none';
-                    }
+                    b.style.display = 'none';
+                    b.style.backdropFilter = 'none';
+                    b.style.webkitBackdropFilter = 'none';
                 }
 
                 // 2. Apply new effect — CSS keyframes drive continuous animation (high quality only),

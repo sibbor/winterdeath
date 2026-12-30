@@ -76,6 +76,14 @@ export class WinterEngine {
 
     // On-demand GPU Depth-of-Field + Bloom pass for POI Discovery Cinematics (zero cost during normal gameplay)
     private _poiFocusAmount: number = 0;
+    // On-demand 1/4-res Dual-Kawase GPU screen blur (0 overhead when blur === 0!)
+    private _targetScreenBlur: number = 0;
+    private _currentScreenBlur: number = 0;
+    private _blurTargetA: THREE.WebGLRenderTarget | null = null;
+    private _blurTargetB: THREE.WebGLRenderTarget | null = null;
+    private _blurQuad: THREE.Mesh | null = null;
+    private _blurMaterial: THREE.ShaderMaterial | null = null;
+
     private _poiTarget: THREE.WebGLRenderTarget | null = null;
     private _poiQuad: THREE.Mesh | null = null;
     private _poiResizeScratch = new THREE.Vector2();
@@ -568,6 +576,78 @@ export class WinterEngine {
         }
     }
 
+    public setScreenBlur(intensity: number) {
+        this._targetScreenBlur = Math.max(0, Math.min(1, intensity));
+    }
+
+    private _ensureBlurResources() {
+        const w = Math.max(64, Math.floor(this.screenWidth * 0.5));
+        const h = Math.max(64, Math.floor(this.screenHeight * 0.5));
+        const qw = Math.max(32, Math.floor(w * 0.5));
+        const qh = Math.max(32, Math.floor(h * 0.5));
+
+        if (!this._blurTargetA) {
+            this._blurTargetA = new THREE.WebGLRenderTarget(w, h, {
+                minFilter: THREE.LinearFilter,
+                magFilter: THREE.LinearFilter,
+                format: THREE.RGBAFormat,
+                depthBuffer: true,
+                stencilBuffer: false
+            });
+            this._blurTargetA.texture.generateMipmaps = false;
+        } else if (this._blurTargetA.width !== w || this._blurTargetA.height !== h) {
+            this._blurTargetA.setSize(w, h);
+        }
+
+        if (!this._blurTargetB) {
+            this._blurTargetB = new THREE.WebGLRenderTarget(qw, qh, {
+                minFilter: THREE.LinearFilter,
+                magFilter: THREE.LinearFilter,
+                format: THREE.RGBAFormat,
+                depthBuffer: false,
+                stencilBuffer: false
+            });
+            this._blurTargetB.texture.generateMipmaps = false;
+        } else if (this._blurTargetB.width !== qw || this._blurTargetB.height !== qh) {
+            this._blurTargetB.setSize(qw, qh);
+        }
+
+        if (!this._blurMaterial) {
+            this._blurMaterial = new THREE.ShaderMaterial({
+                uniforms: {
+                    tDiffuse: { value: null },
+                    uTexelSize: { value: new THREE.Vector2(1 / w, 1 / h) },
+                    uSpread: { value: 1.5 }
+                },
+                vertexShader: `
+                    varying vec2 vUv;
+                    void main() {
+                        vUv = uv;
+                        gl_Position = vec4(position.xy, 0.0, 1.0);
+                    }
+                `,
+                fragmentShader: `
+                    uniform sampler2D tDiffuse;
+                    uniform vec2 uTexelSize;
+                    uniform float uSpread;
+                    varying vec2 vUv;
+                    void main() {
+                        vec2 off = uTexelSize * uSpread;
+                        vec4 c = texture2D(tDiffuse, vUv + vec2(-off.x, -off.y))
+                               + texture2D(tDiffuse, vUv + vec2( off.x, -off.y))
+                               + texture2D(tDiffuse, vUv + vec2(-off.x,  off.y))
+                               + texture2D(tDiffuse, vUv + vec2( off.x,  off.y));
+                        gl_FragColor = c * 0.25;
+                    }
+                `,
+                depthTest: false,
+                depthWrite: false
+            });
+            this._blurQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this._blurMaterial);
+            this._blurQuad.frustumCulled = false;
+        }
+    }
+
     public dispose() {
         this.stop();
         window.removeEventListener('resize', this.handleResize);
@@ -594,6 +674,13 @@ export class WinterEngine {
             this._poiQuad = null;
             this._poiUniforms = null;
         }
+        if (this._blurTargetA) { this._blurTargetA.dispose(); this._blurTargetA = null; }
+        if (this._blurTargetB) { this._blurTargetB.dispose(); this._blurTargetB = null; }
+        if (this._blurQuad) {
+            this._blurQuad.geometry.dispose();
+            this._blurQuad = null;
+        }
+        if (this._blurMaterial) { this._blurMaterial.dispose(); this._blurMaterial = null; }
 
         this.clearActiveScene(true);
         this.renderer.dispose();
@@ -962,9 +1049,41 @@ export class WinterEngine {
                     this.renderer.autoClear = oldAutoClear;
                 }
             } else {
+                // Smoothly step on-demand GPU blur intensity (Zero-GC, 0 overhead when inactive!)
+                if (this._currentScreenBlur !== this._targetScreenBlur) {
+                    const diff = this._targetScreenBlur - this._currentScreenBlur;
+                    this._currentScreenBlur = Math.abs(diff) < 0.01 ? this._targetScreenBlur : this._currentScreenBlur + diff * Math.min(1, 0.16);
+                }
+
                 monitor.begin('render_draw');
                 try {
-                    this.renderer.render(this.scene, this.camera.threeCamera);
+                    if (this._currentScreenBlur > 0.01) {
+                        this._ensureBlurResources();
+                        const rtA = this._blurTargetA!;
+                        const rtB = this._blurTargetB!;
+                        const mat = this._blurMaterial!;
+                        const quad = this._blurQuad!;
+
+                        // 1. Render scene at 50% res (4x fewer shaded pixels than fullscreen!)
+                        this.renderer.setRenderTarget(rtA);
+                        this.renderer.render(this.scene, this.camera.threeCamera);
+
+                        // 2. Kawase 4-tap downsample blur -> 25% res
+                        mat.uniforms.tDiffuse.value = rtA.texture;
+                        mat.uniforms.uTexelSize.value.set(1 / rtA.width, 1 / rtA.height);
+                        mat.uniforms.uSpread.value = 1.25 * this._currentScreenBlur;
+                        this.renderer.setRenderTarget(rtB);
+                        this.renderer.render(quad as any, _screenQuadCamera);
+
+                        // 3. Kawase 4-tap upsample blur -> screen backbuffer
+                        mat.uniforms.tDiffuse.value = rtB.texture;
+                        mat.uniforms.uTexelSize.value.set(1 / rtB.width, 1 / rtB.height);
+                        mat.uniforms.uSpread.value = 1.85 * this._currentScreenBlur;
+                        this.renderer.setRenderTarget(null);
+                        this.renderer.render(quad as any, _screenQuadCamera);
+                    } else {
+                        this.renderer.render(this.scene, this.camera.threeCamera);
+                    }
                 } catch (e) {
                     console.error("[WebGL Render Crash]", e);
                 }

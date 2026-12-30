@@ -989,9 +989,14 @@ const GameSession = React.forwardRef<GameSessionHandle, GameCanvasProps>((props,
     useEffect(() => {
         if (props.isPaused) {
             audioEngine.setSnapshot(AudioSnapshot.PAUSED, 0.2);
+            WinterEngine.getInstance().setScreenBlur(0.8);
         } else {
             audioEngine.setSnapshot(AudioSnapshot.GAMEPLAY, 0.25);
+            WinterEngine.getInstance().setScreenBlur(0);
         }
+        return () => {
+            WinterEngine.getInstance().setScreenBlur(0);
+        };
     }, [props.isPaused]);
 
     useEffect(() => {
