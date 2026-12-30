@@ -42,6 +42,7 @@ import { COLLECTIBLES } from '../../../content/collectibles';
 import { buildPoiPreviewModel } from '../core/PoiPreview';
 import { WildlifeSpecies, WILDLIFE_SPECS } from '../../../types/WildlifeTypes';
 import { createWildlifeModel } from '../../../utils/assets/models/WildlifeModels';
+import { WildlifeAnimator, WildlifeAnimMode, getWildlifeAnimations, getDefaultWildlifeAnim } from '../../../entities/wildlife/WildlifeAnimator';
 import { PixelAnimator, PixelAnimMode, PIXEL_ANIMATIONS } from '../../../entities/pets/PixelAnimator';
 import { FamilyMemberID } from '../../../content/constants';
 
@@ -117,6 +118,7 @@ interface ModelEntry {
     isHumanCharacter?: boolean;
     isPlayerCharacter?: boolean;
     isPixel?: boolean;
+    wildlifeSpecies?: WildlifeSpecies;
     zombieType?: EnemyType;
     bossId?: number;
     weaponId?: HoldableID;
@@ -342,6 +344,7 @@ function buildCatalog(): Record<ModelCategory, ModelEntry[]> {
     const wildlife: ModelEntry[] = WILDLIFE_SPECS.map((spec) => ({
         id: `wildlife_${spec.key}`,
         category: 'wildlife' as ModelCategory,
+        wildlifeSpecies: spec.id,
         name: t(`wildlife.${spec.key}` as any) || spec.key.toUpperCase(),
         subtitle: `HP ${spec.maxHp} • ${spec.isFishYield ? t('wildlife.fish') : t('wildlife.meat_label')} x${spec.meatYield}`,
         accentColor: '#34d399',
@@ -433,6 +436,11 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
     // Weapon studio states
     const [weaponAutoFire, setWeaponAutoFire] = useState<boolean>(false);
     const [weaponOverheat, setWeaponOverheat] = useState<boolean>(false);
+
+    // Wildlife animation states (1:1 SSoT with gameplay WildlifeAnimator)
+    const [wildlifeAnimMode, setWildlifeAnimMode] = useState<WildlifeAnimMode>('graze');
+    const wildlifeAnimModeRef = useRef<WildlifeAnimMode>('graze');
+    const wildlifePhaseRef = useRef<number>(0);
 
     const [geoStats, setGeoStats] = useState<{ meshes: number; triangles: number }>({ meshes: 0, triangles: 0 });
 
@@ -560,6 +568,16 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
     }, [catalog, category, isSectorFiltered, availableSectors, selectedSector]);
 
     const currentItem = items[Math.min(selectedIndex, Math.max(0, items.length - 1))] || items[0];
+
+    // Sync default wildlife animation whenever switching to a new wildlife species
+    useEffect(() => {
+        if (currentItem?.category === 'wildlife' && currentItem.wildlifeSpecies !== undefined) {
+            const def = getDefaultWildlifeAnim(currentItem.wildlifeSpecies);
+            setWildlifeAnimMode(def);
+            wildlifeAnimModeRef.current = def;
+            wildlifePhaseRef.current = 0;
+        }
+    }, [currentItem?.id]);
 
     // Reset stage: clear all old decals/particles/FX & freshly spawn the model in neutral idle pose
     const resetStageAndSpawnModel = useCallback(() => {
@@ -1964,6 +1982,21 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
 
                     // Shared Minigun barrel spin (1:1 PlayerAnimator.animateHeldWeapon!)
                     PlayerAnimator.animateHeldWeapon(model, wid as number, weaponAutoFireRef.current, charLastShotTimeRef.current, now, delta);
+                } else if (entry.category === 'wildlife' && entry.wildlifeSpecies !== undefined) {
+                    const baseY = model.userData.viewerBaseY ?? 0;
+                    const mode = wildlifeAnimModeRef.current;
+                    const rate = WildlifeAnimator.getPhaseRate(entry.wildlifeSpecies, mode);
+                    wildlifePhaseRef.current += delta * rate;
+                    WildlifeAnimator.update(
+                        model as THREE.Group,
+                        entry.wildlifeSpecies,
+                        mode,
+                        wildlifePhaseRef.current,
+                        tSec,
+                        delta,
+                        baseY,
+                        true
+                    );
                 }
             }
 
@@ -2262,6 +2295,28 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                                 }}
                                 className={`shrink-0 px-2 py-0.5 text-[10px] font-mono uppercase cursor-pointer transition-colors ${
                                     pixelAnimMode === anim.id ? 'bg-sky-400 text-black font-bold' : 'text-zinc-400 hover:text-white'
+                                }`}
+                            >
+                                {anim.labelSv}
+                            </button>
+                        ))}
+                    </div>
+                )}
+
+                {/* WILDLIFE: Species-Specific Animations (1:1 SSoT with Gameplay WildlifeAnimator) */}
+                {currentItem?.category === 'wildlife' && currentItem.wildlifeSpecies !== undefined && animateModel && (
+                    <div className={rowWrap}>
+                        <span className="shrink-0 text-[9px] font-mono uppercase text-emerald-400 mr-1">{currentItem.name}:</span>
+                        {getWildlifeAnimations(currentItem.wildlifeSpecies).map((anim) => (
+                            <button
+                                key={anim.id}
+                                onClick={() => {
+                                    UISounds.playClick();
+                                    setWildlifeAnimMode(anim.id);
+                                    wildlifeAnimModeRef.current = anim.id;
+                                }}
+                                className={`shrink-0 px-2 py-0.5 text-[10px] font-mono uppercase cursor-pointer transition-colors ${
+                                    wildlifeAnimMode === anim.id ? 'bg-emerald-400 text-black font-bold' : 'text-zinc-400 hover:text-white'
                                 }`}
                             >
                                 {anim.labelSv}

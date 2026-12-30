@@ -614,6 +614,19 @@ export function buildPoiPreviewModel(poiType: PoiType): THREE.Object3D {
             return PoiGenerator.createBarn();
         case PoiType.DEALERSHIP:
             return PoiGenerator.createDealership();
+        case PoiType.TRAIN_WORKSHOP:
+            return PoiGenerator.createTrainWorkshop();
+        case PoiType.SCRAP_CRANE: {
+            const g = PoiGenerator.createScrapCrane();
+            const sway = g.userData.swayPivot as THREE.Object3D | undefined;
+            if (sway) {
+                g.userData.onViewerTick = (t: number) => {
+                    sway.rotation.z = Math.sin(t * 1.15) * 0.06;
+                    sway.rotation.x = Math.cos(t * 0.85) * 0.04;
+                };
+            }
+            return g;
+        }
 
         case PoiType.TRAIN_YARD: {
             const g = new THREE.Group();

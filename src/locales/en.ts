@@ -1125,6 +1125,11 @@ export const en = {
                 title: "Gånghester Train Station",
                 description: "The old railway station. There was a massive explosion here, blocking the tunnel out of town.",
                 reaction: "Hmm... the smoke comes from the train."
+            },
+            "7": {
+                title: "Train Station Workshop",
+                description: "An open corrugated sheet metal shed with overhead fluorescent lights, workbench, tool pegboard, and railway spare parts. Ideal for weapon upgrades.",
+                reaction: "An old railway workshop shed with tools and spare parts. I can upgrade my weapons here!"
             }
         },
         "1": {
@@ -1182,6 +1187,11 @@ export const en = {
                 title: "The Scrapyard",
                 description: "A labyrinth of rusted metal and stacked cars. A death trap filled with lurking horrors.",
                 reaction: "The old scrapyard... a perfect place to hide. Or die."
+            },
+            "2": {
+                title: "Magnetic Scrap Crane",
+                description: "A towering blue lattice crane with a dangling electromagnet hovering over the scrap mountain. Next to it stands a weathered workshop cabin stocked with tools.",
+                reaction: "Look at that magnetic crane... and the work lamp is still on inside the cabin next to it!"
             }
         }
     },

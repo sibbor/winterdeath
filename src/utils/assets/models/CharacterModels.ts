@@ -1003,10 +1003,10 @@ function buildArticulatedHuman(style: CharacterStyle, isPlayer: boolean): { body
         })
         : null;
 
-    // --- ROOT HIPS (y = -0.12 so feet sit cleanly at y = -1.375) ---
+    // --- ROOT HIPS (y = -0.12 for adults; -0.54 for 2.5-yr-old toddler Jordan whose legs are 0.66x tall so boots still sit cleanly at y = -1.375) ---
     const hips = new THREE.Group();
     hips.name = 'hips';
-    hips.position.set(0, -0.12, 0);
+    hips.position.set(0, style.isChild ? -0.54 : -0.12, 0);
     body.add(hips);
 
     addPart(hips, CHAR_GEO.pelvis, matPants, 0, -0.02, 0, 0, 0, 0, style.isSlim ? 0.90 : 1.0, 1.0, 1.0);
@@ -1062,6 +1062,12 @@ function buildArticulatedHuman(style: CharacterStyle, isPlayer: boolean): { body
 
     const leftLeg = buildLeg(1);
     const rightLeg = buildLeg(-1);
+
+    // Authentic 2.5-year-old toddler leg proportions for Jordan (34% shorter, slightly sturdier legs)
+    if (style.isChild) {
+        leftLeg.hip.scale.set(1.06, 0.66, 1.06);
+        rightLeg.hip.scale.set(1.06, 0.66, 1.06);
+    }
 
     // --- 2. TORSO & WINTER OUTERWEAR ---
     const torso = new THREE.Group();
@@ -1203,6 +1209,12 @@ function buildArticulatedHuman(style: CharacterStyle, isPlayer: boolean): { body
     const leftArm = buildArm(1);
     const rightArm = buildArm(-1);
 
+    // Toddler arm length for Jordan so hands sit naturally at hip level
+    if (style.isChild) {
+        leftArm.shoulder.scale.set(1.02, 0.84, 1.02);
+        rightArm.shoulder.scale.set(1.02, 0.84, 1.02);
+    }
+
     const weaponMount = new THREE.Group();
     weaponMount.name = 'weaponMount';
     weaponMount.position.set(0, -0.05, 0.03);
@@ -1221,6 +1233,10 @@ function buildArticulatedHuman(style: CharacterStyle, isPlayer: boolean): { body
     const head = new THREE.Group();
     head.name = 'head';
     head.position.set(0, style.isChild ? 1.16 : 1.14, 0.02);
+    if (style.isChild) {
+        // Authentic 2.5-year-old toddler head-to-body ratio (~18% larger head)
+        head.scale.setScalar(1.18);
+    }
     torso.add(head);
 
     const headGeo =

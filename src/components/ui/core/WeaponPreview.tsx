@@ -32,6 +32,9 @@ const WeaponPreview: React.FC<WeaponPreviewProps> = React.memo(({ weaponId, acce
 
     const orbitRef = useRef({
         dragging: false,
+        didDrag: false,
+        startX: 0,
+        startY: 0,
         lastX: 0,
         lastY: 0,
         yaw: 0.72,
@@ -140,8 +143,10 @@ const WeaponPreview: React.FC<WeaponPreviewProps> = React.memo(({ weaponId, acce
     }, [isVisible, size.width, size.height, weaponId, accentColor]);
 
     const onPointerDown = (e: React.PointerEvent) => {
-        e.stopPropagation();
         orbitRef.current.dragging = true;
+        orbitRef.current.didDrag = false;
+        orbitRef.current.startX = e.clientX;
+        orbitRef.current.startY = e.clientY;
         orbitRef.current.lastX = e.clientX;
         orbitRef.current.lastY = e.clientY;
         (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -149,9 +154,13 @@ const WeaponPreview: React.FC<WeaponPreviewProps> = React.memo(({ weaponId, acce
 
     const onPointerMove = (e: React.PointerEvent) => {
         if (!orbitRef.current.dragging) return;
-        e.stopPropagation();
         const dx = e.clientX - orbitRef.current.lastX;
         const dy = e.clientY - orbitRef.current.lastY;
+        const totalDx = e.clientX - orbitRef.current.startX;
+        const totalDy = e.clientY - orbitRef.current.startY;
+        if (totalDx * totalDx + totalDy * totalDy > 36) {
+            orbitRef.current.didDrag = true;
+        }
         orbitRef.current.lastX = e.clientX;
         orbitRef.current.lastY = e.clientY;
         orbitRef.current.yaw -= dx * 0.012;
@@ -165,6 +174,15 @@ const WeaponPreview: React.FC<WeaponPreviewProps> = React.memo(({ weaponId, acce
         } catch { /* ignore */ }
     };
 
+    const onClick = (e: React.MouseEvent) => {
+        // Only swallow click if the user actually dragged to orbit the 3D weapon;
+        // a normal click bubbles up to select/equip the weapon card!
+        if (orbitRef.current.didDrag) {
+            e.stopPropagation();
+            orbitRef.current.didDrag = false;
+        }
+    };
+
     const onWheel = (e: React.WheelEvent) => {
         e.stopPropagation();
         const next = orbitRef.current.zoom + (e.deltaY > 0 ? 0.1 : -0.1);
@@ -174,13 +192,13 @@ const WeaponPreview: React.FC<WeaponPreviewProps> = React.memo(({ weaponId, acce
     return (
         <div
             ref={containerRef}
-            onClick={(e) => e.stopPropagation()}
+            onClick={onClick}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
             onPointerCancel={onPointerUp}
             onWheel={onWheel}
-            className="w-full h-full relative select-none cursor-grab active:cursor-grabbing overflow-hidden"
+            className="w-full h-full relative select-none cursor-pointer active:cursor-grabbing overflow-hidden"
         />
     );
 });

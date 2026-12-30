@@ -273,16 +273,18 @@ const WeaponCard: React.FC<WeaponCardProps> = React.memo(({
                 </div>
 
                 {isUpgradeable && (
-                    <TacticalButton
-                        onClick={(e) => onUpgrade(e, weapon.id)}
-                        disabled={!canAfford}
-                        variant={canAfford ? 'primary' : 'ghost'}
-                        className="w-full h-10 text-[10px] border-none font-mono"
-                        style={canAfford ? { backgroundColor: 'rgba(234, 179, 8, 0.1)', color: COLORS.YELLOW.str } : { opacity: 0.4 }}
-                    >
-                        <span className="opacity-60 mr-1.5">{t('ui.upgrade')}</span>
-                        <span className="font-bold">[{cost}]</span>
-                    </TacticalButton>
+                    <div onClick={(e) => e.stopPropagation()} className="w-full">
+                        <TacticalButton
+                            onClick={(e) => onUpgrade(e, weapon.id)}
+                            disabled={!canAfford}
+                            variant={canAfford ? 'primary' : 'ghost'}
+                            className="w-full h-10 text-[10px] border-none font-mono"
+                            style={canAfford ? { backgroundColor: 'rgba(234, 179, 8, 0.1)', color: COLORS.YELLOW.str } : { opacity: 0.4 }}
+                        >
+                            <span className="opacity-60 mr-1.5">{t('ui.upgrade')}</span>
+                            <span className="font-bold">[{cost}]</span>
+                        </TacticalButton>
+                    </div>
                 )}
 
                 <div className={`absolute top-0 left-0 ${isMobileDevice ? 'text-[10px] px-2 py-1' : 'text-[11px] px-3 py-1.5'} font-mono font-bold bg-zinc-950 border-r border-b border-white/10 text-zinc-400 tracking-tighter uppercase`}>

@@ -1118,6 +1118,11 @@ export const sv = {
                 title: "Gånghester tågstation",
                 description: "Den gamla järnvägsstationen. Det skedde en massiv explosion här, vilket blockerar tunneln ut ur staden.",
                 reaction: "Hmm... röken kommer från tåget."
+            },
+            "7": {
+                title: "Tågstationens Arbetsbod",
+                description: "Ett öppet sinusplåtskjul med arbetsbänk, lysrör, verktygstavla och reservdelar till järnvägen. Perfekt för att uppgradera vapen.",
+                reaction: "En gammal verkstadsbod med verktyg och reservdelar. Här kan jag meka med vapnen!"
             }
         },
         "1": {
@@ -1174,6 +1179,11 @@ export const sv = {
                 title: "Skroten",
                 description: "En labyrint av rostande metall och staplade bilar. En dödsfälla fylld av lurande fasor.",
                 reaction: "Den gamla skroten... en perfekt plats att gömma sig. Eller dö."
+            },
+            "2": {
+                title: "Magnetisk Lyftkran",
+                description: "En massiv blå fackverkskran med dinglande elektromagnet över skrotberget. Bredvid står en sliten arbetsbyscha fylld med verktyg.",
+                reaction: "Kolla in den där magnetkranen... och det lyser inne i byschan bredvid!"
             }
         }
     },

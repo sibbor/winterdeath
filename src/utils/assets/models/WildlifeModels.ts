@@ -1043,12 +1043,17 @@ function createCrowModel(): THREE.Group {
     root.add(tail);
     rig.tail = tail;
 
-    // Two slender legs
+    // Two slender legs (articulated pivots so crow can hop/walk cleanly!)
+    rig.legs = [];
     const legGeo = new THREE.CylinderGeometry(0.009, 0.009, 0.11, 5);
     for (const side of [-1, 1]) {
+        const pivot = new THREE.Group();
+        pivot.position.set(side * 0.04, 0.11, 0);
         const leg = new THREE.Mesh(legGeo, beakMat);
-        leg.position.set(side * 0.04, 0.055, 0);
-        root.add(leg);
+        leg.position.y = -0.055;
+        pivot.add(leg);
+        root.add(pivot);
+        rig.legs.push(pivot);
     }
 
     root.userData.wildlifeRig = rig;

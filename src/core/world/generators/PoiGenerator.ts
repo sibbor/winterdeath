@@ -2152,24 +2152,115 @@ export const PoiGenerator = {
         floor.receiveShadow = true;
         tunnelGroup.add(floor);
 
-        // Collapsed rockslide / rubble mound blocking the player-facing mouth of the tunnel!
+        // Overturned train carriage lying on its side diagonally into the tunnel mouth (undercarriage visible!)
+        const trainGroup = new THREE.Group();
+        const trainBodyMat = new THREE.MeshStandardMaterial({ color: 0x3b4d5c, roughness: 0.65, metalness: 0.35, userData: { isSharedAsset: true } });
+        const trainStripeMat = new THREE.MeshStandardMaterial({ color: 0x8b2c26, roughness: 0.6, userData: { isSharedAsset: true } });
+        const underMat = new THREE.MeshStandardMaterial({ color: 0x1e2024, roughness: 0.72, metalness: 0.55, userData: { isSharedAsset: true } });
+        const steelMat = MATERIALS.steel || underMat;
+
+        // Main carriage shell (13.5m long, 3.3m wide, 3.2m tall)
+        const carHull = new THREE.Mesh(new THREE.BoxGeometry(3.3, 3.1, 13.5), trainBodyMat);
+        carHull.position.set(0, 2.35, 0);
+        carHull.castShadow = true;
+        carHull.receiveShadow = true;
+        trainGroup.add(carHull);
+
+        // Red/rust livery stripe along carriage sides
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(3.36, 0.55, 13.55), trainStripeMat);
+        stripe.position.set(0, 1.95, 0);
+        trainGroup.add(stripe);
+
+        // Rounded train roof
+        const roof = new THREE.Mesh(new THREE.CylinderGeometry(1.65, 1.65, 13.5, 10, 1, false, 0, Math.PI), underMat);
+        roof.rotation.z = Math.PI / 2;
+        roof.rotation.y = Math.PI / 2;
+        roof.scale.set(1, 0.38, 1);
+        roof.position.set(0, 3.9, 0);
+        trainGroup.add(roof);
+
+        // Dark windows along both sides
+        const winMat = MATERIALS.windowDark || underMat;
+        for (let w = -4.8; w <= 4.8; w += 2.4) {
+            const win = new THREE.Mesh(new THREE.BoxGeometry(3.38, 0.95, 1.55), winMat);
+            win.position.set(0, 2.85, w);
+            trainGroup.add(win);
+        }
+
+        // Detailed exposed undercarriage (chassis beams, twin wheel bogies, 8 steel wheels, air brake tanks, buffers!)
+        const underParts: THREE.BufferGeometry[] = [];
+        const frameMain = new THREE.BoxGeometry(2.9, 0.42, 13.6);
+        frameMain.translate(0, 0.65, 0);
+        underParts.push(frameMain);
+        for (const sideX of [-1.15, 1.15]) {
+            const iBeam = new THREE.BoxGeometry(0.18, 0.34, 13.2);
+            iBeam.translate(sideX, 0.36, 0);
+            underParts.push(iBeam);
+        }
+        // Compressed-air tanks & battery box under center belly
+        const airTank1 = new THREE.CylinderGeometry(0.32, 0.32, 2.2, 8);
+        airTank1.rotateX(Math.PI / 2);
+        airTank1.translate(-0.55, 0.25, 0.4);
+        underParts.push(airTank1);
+        const airTank2 = new THREE.CylinderGeometry(0.26, 0.26, 1.8, 8);
+        airTank2.rotateX(Math.PI / 2);
+        airTank2.translate(0.55, 0.28, -0.5);
+        underParts.push(airTank2);
+        const battBox = new THREE.BoxGeometry(1.1, 0.42, 1.5);
+        battBox.translate(0.2, 0.25, 1.9);
+        underParts.push(battBox);
+
+        // Twin wheel bogies (front & rear) with axles & 8 flanged wheels
+        for (const bogieZ of [-4.2, 4.2]) {
+            const bogieFrame = new THREE.BoxGeometry(2.3, 0.28, 2.6);
+            bogieFrame.translate(0, 0.28, bogieZ);
+            underParts.push(bogieFrame);
+            for (const axleOff of [-0.85, 0.85]) {
+                const axle = new THREE.CylinderGeometry(0.09, 0.09, 2.1, 6);
+                axle.rotateZ(Math.PI / 2);
+                axle.translate(0, 0.08, bogieZ + axleOff);
+                underParts.push(axle);
+                for (const wheelX of [-0.88, 0.88]) {
+                    const wheel = new THREE.CylinderGeometry(0.46, 0.46, 0.16, 12);
+                    wheel.rotateZ(Math.PI / 2);
+                    wheel.translate(wheelX, 0.08, bogieZ + axleOff);
+                    underParts.push(wheel);
+                }
+            }
+        }
+        // End buffers
+        for (const bz of [-6.95, 6.95]) {
+            for (const bx of [-0.9, 0.9]) {
+                const buf = new THREE.CylinderGeometry(0.18, 0.14, 0.45, 8);
+                buf.rotateX(Math.PI / 2);
+                buf.translate(bx, 0.72, bz);
+                underParts.push(buf);
+            }
+        }
+        const underMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(underParts), steelMat);
+        underMesh.castShadow = true;
+        underMesh.receiveShadow = true;
+        trainGroup.add(underMesh);
+
+        // Position train lying on its side diagonally into the tunnel mouth (-Z) so the undercarriage faces out!
+        trainGroup.position.set(1.2, 1.65, -13.2);
+        trainGroup.rotation.set(0.06, 0.42, -Math.PI * 0.48);
+        tunnelGroup.add(trainGroup);
+
+        // Collapsed rockslide boulders — trimmed slightly so the overturned train is prominent, with stones resting ON TOP of it!
         const rubbleGeos: THREE.BufferGeometry[] = [];
         const rubbleSpecs: Array<[number, number, number, number, number, number, number]> = [
-            // Core heavy mound
-            [0.0, 1.9, -11.5, 4.4, 2.7, 3.2, 0.25],
-            [-3.2, 1.5, -12.1, 2.8, 2.1, 2.6, -0.4],
-            [3.1, 1.6, -11.8, 2.9, 2.2, 2.5, 0.35],
-            [-1.3, 3.4, -10.8, 2.4, 1.9, 2.2, 0.6],
-            [1.6, 3.1, -11.0, 2.2, 1.7, 2.1, -0.5],
-            [0.2, 4.5, -10.2, 1.9, 1.4, 1.8, 0.15],
-            // Forward spilled boulders near track entrance
-            [-4.1, 0.85, -14.2, 1.6, 1.1, 1.4, 0.7],
-            [-1.6, 0.9, -14.9, 1.5, 1.15, 1.3, -0.3],
-            [1.2, 0.75, -15.2, 1.4, 0.95, 1.3, 0.9],
-            [3.7, 0.95, -14.4, 1.7, 1.2, 1.5, -0.6],
-            [-0.2, 1.25, -13.9, 1.8, 1.2, 1.6, 0.4],
-            [2.4, 2.1, -12.8, 1.5, 1.2, 1.4, -0.8],
-            [-2.6, 2.0, -13.1, 1.4, 1.1, 1.3, 0.55],
+            // Boulders wedged behind & on top of the wrecked train
+            [-3.4, 1.5, -11.8, 2.5, 1.9, 2.3, -0.4],
+            [3.2, 1.4, -10.8, 2.3, 1.7, 2.1, 0.35],
+            [-1.2, 3.2, -10.6, 2.0, 1.5, 1.9, 0.6],
+            [0.8, 3.6, -12.4, 1.45, 1.15, 1.35, 0.25],   // Resting ON TOP of overturned train!
+            [-0.4, 3.3, -14.2, 1.25, 0.95, 1.15, -0.5],  // Resting ON TOP of overturned train!
+            [2.4, 2.8, -11.8, 1.35, 1.05, 1.25, 0.7],    // Wedged on carriage hull
+            // Spilled smaller rocks near portal edges
+            [-4.4, 0.75, -14.6, 1.35, 0.9, 1.2, 0.7],
+            [4.1, 0.80, -14.1, 1.4, 0.95, 1.25, -0.6],
+            [-2.2, 0.65, -16.0, 1.05, 0.72, 0.95, -0.3]
         ];
         for (let i = 0; i < rubbleSpecs.length; i++) {
             const [rx, ry, rz, sx, sy, sz, rotY] = rubbleSpecs[i];
@@ -2178,6 +2269,36 @@ export const PoiGenerator = {
             rg.rotateY(rotY);
             rg.translate(rx, ry, rz);
             rubbleGeos.push(rg);
+        }
+
+        // Scattered spilled cargo & medical supply crates south of the overturned train (ready for Skill Station interaction!)
+        const crateWoodMat = MATERIALS.wood || new THREE.MeshStandardMaterial({ color: 0x7c5a3a, roughness: 0.88, userData: { isSharedAsset: true } });
+        const medWhiteMat = new THREE.MeshStandardMaterial({ color: 0xe6ecf2, roughness: 0.65, userData: { isSharedAsset: true } });
+        const medRedMat = new THREE.MeshStandardMaterial({ color: 0xc82323, roughness: 0.5, userData: { isSharedAsset: true } });
+        const spilledCrates: Array<[number, number, number, number, number, boolean]> = [
+            [-2.6, 0.45, -18.8, 1.15, 0.35, false],
+            [-1.1, 0.42, -19.6, 0.95, -0.55, true],
+            [0.6, 0.48, -18.4, 1.25, 0.20, false],
+            [2.1, 0.42, -19.9, 0.95, 0.85, true],
+            [3.4, 0.46, -18.2, 1.10, -0.25, false],
+            [-0.2, 1.18, -18.7, 0.82, 0.62, true]
+        ];
+        for (let c = 0; c < spilledCrates.length; c++) {
+            const [cx, cy, cz, sz, rot, isMed] = spilledCrates[c];
+            const box = new THREE.Mesh(new THREE.BoxGeometry(sz, sz * 0.82, sz * 0.95), isMed ? medWhiteMat : crateWoodMat);
+            box.position.set(cx, cy, cz);
+            box.rotation.y = rot;
+            box.castShadow = true;
+            box.receiveShadow = true;
+            if (isMed) {
+                const crossA = new THREE.Mesh(new THREE.BoxGeometry(sz * 0.48, 0.04, sz * 0.14), medRedMat);
+                crossA.position.y = sz * 0.42;
+                box.add(crossA);
+                const crossB = new THREE.Mesh(new THREE.BoxGeometry(sz * 0.14, 0.04, sz * 0.48), medRedMat);
+                crossB.position.y = sz * 0.42;
+                box.add(crossB);
+            }
+            tunnelGroup.add(box);
         }
         const rubbleMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(rubbleGeos), MATERIALS.stone);
         rubbleMesh.castShadow = true;
@@ -2479,5 +2600,427 @@ export const PoiGenerator = {
         ];
 
         return GeneratorUtils.freeze(group);
+    },
+
+    /**
+     * SECTOR 3 POI — Magnetic Scrapyard Crane ("Magnetisk Lyftkran") + Workshop Shack ("Byscha")
+     * Inspired by real blue steel lattice jib cranes & scrap mountains:
+     * - Towering blue lattice mast, elevated glazed operator cab, angled jib boom & pulley sheaves
+     * - Hanging heavy circular electromagnet swaying over a massive jagged scrap-metal mountain
+     * - Adjacent weathered "byscha" workshop cabin with glowing work lamp, weapon upgrade workbench,
+     *   tool pegboard, red tool chest & welding gas bottles
+     */
+    createScrapCrane: () => {
+        const group = new THREE.Group();
+
+        const craneBlueMat = new THREE.MeshStandardMaterial({ color: 0x26547c, roughness: 0.55, metalness: 0.58, userData: { isSharedAsset: true } });
+        const darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x22262c, roughness: 0.58, metalness: 0.72, userData: { isSharedAsset: true } });
+        const rustMetalMat = new THREE.MeshStandardMaterial({ color: 0x6b3a24, roughness: 0.82, metalness: 0.42, userData: { isSharedAsset: true } });
+        const concreteMat = MATERIALS.concrete || new THREE.MeshStandardMaterial({ color: 0x686c72, roughness: 0.92, userData: { isSharedAsset: true } });
+        const glassMat = new THREE.MeshStandardMaterial({ color: 0x8cc0d8, roughness: 0.15, metalness: 0.65, transparent: true, opacity: 0.72, userData: { isSharedAsset: true } });
+        const magnetRedMat = new THREE.MeshStandardMaterial({ color: 0xb82824, roughness: 0.48, metalness: 0.6, userData: { isSharedAsset: true } });
+        const woodMat = MATERIALS.wood || new THREE.MeshStandardMaterial({ color: 0x6e4f34, roughness: 0.88, userData: { isSharedAsset: true } });
+        const warmLampMat = new THREE.MeshBasicMaterial({ color: 0xffe4a0, userData: { isSharedAsset: true } });
+
+        // 1. Concrete crane foundation pedestal (centered at x = 6, z = 0)
+        const craneX = 6.0;
+        const pedestal = new THREE.Mesh(new THREE.BoxGeometry(5.2, 1.2, 5.2), concreteMat);
+        pedestal.position.set(craneX, 0.6, 0);
+        pedestal.castShadow = true;
+        pedestal.receiveShadow = true;
+        group.add(pedestal);
+
+        // 2. Blue steel lattice crane tower mast (height 15m)
+        const blueParts: THREE.BufferGeometry[] = [];
+        const addBeam = (x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, thick: number) => {
+            const dx = x2 - x1, dy = y2 - y1, dz = z2 - z1;
+            const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            const g = new THREE.BoxGeometry(thick, len, thick);
+            const midX = (x1 + x2) * 0.5, midY = (y1 + y2) * 0.5, midZ = (z1 + z2) * 0.5;
+            const dir = new THREE.Vector3(dx, dy, dz).normalize();
+            const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+            g.applyQuaternion(q);
+            g.translate(midX, midY, midZ);
+            blueParts.push(g);
+        };
+
+        const mastCorners = [[-1.5, -1.5], [1.5, -1.5], [1.5, 1.5], [-1.5, 1.5]];
+        const topCorners = [[-0.95, -0.95], [0.95, -0.95], [0.95, 0.95], [-0.95, 0.95]];
+        for (let i = 0; i < 4; i++) {
+            addBeam(craneX + mastCorners[i][0], 1.2, mastCorners[i][1], craneX + topCorners[i][0], 14.5, topCorners[i][1], 0.26);
+        }
+        // Horizontal rings & X-bracing up the tower
+        for (let lvl = 0; lvl < 5; lvl++) {
+            const t0 = lvl / 5, t1 = (lvl + 1) / 5;
+            const y0 = 1.2 + t0 * 13.3, y1 = 1.2 + t1 * 13.3;
+            const r0 = 1.5 - t0 * 0.55, r1 = 1.5 - t1 * 0.55;
+            const ring0 = [[-r0, -r0], [r0, -r0], [r0, r0], [-r0, r0]];
+            const ring1 = [[-r1, -r1], [r1, -r1], [r1, r1], [-r1, r1]];
+            for (let s = 0; s < 4; s++) {
+                const n = (s + 1) % 4;
+                addBeam(craneX + ring0[s][0], y0, ring0[s][1], craneX + ring0[n][0], y0, ring0[n][1], 0.14);
+                addBeam(craneX + ring0[s][0], y0, ring0[s][1], craneX + ring1[n][0], y1, ring1[n][1], 0.10);
+            }
+        }
+
+        // Slewing turntable & angled lattice jib boom reaching west (-X) over the scrap mountain!
+        const boomStartY = 10.6;
+        const boomTipX = craneX - 15.5;
+        const boomTipY = 18.8;
+        const boomW = 0.72;
+        // 4 main boom chords
+        addBeam(craneX - 0.8, boomStartY, -boomW, boomTipX, boomTipY, -0.35, 0.20);
+        addBeam(craneX - 0.8, boomStartY, boomW, boomTipX, boomTipY, 0.35, 0.20);
+        addBeam(craneX - 0.8, boomStartY + 1.4, -boomW, boomTipX, boomTipY + 0.75, -0.35, 0.18);
+        addBeam(craneX - 0.8, boomStartY + 1.4, boomW, boomTipX, boomTipY + 0.75, 0.35, 0.18);
+        // Lattice ribs along boom
+        for (let b = 0; b < 8; b++) {
+            const u0 = b / 8, u1 = (b + 1) / 8;
+            const bx0 = (craneX - 0.8) + (boomTipX - (craneX - 0.8)) * u0;
+            const by0 = boomStartY + (boomTipY - boomStartY) * u0;
+            const bx1 = (craneX - 0.8) + (boomTipX - (craneX - 0.8)) * u1;
+            const by1 = boomStartY + (boomTipY - boomStartY) * u1;
+            const bw0 = boomW + (0.35 - boomW) * u0;
+            const bh0 = 1.4 - u0 * 0.65;
+            addBeam(bx0, by0, -bw0, bx0, by0 + bh0, -bw0, 0.09);
+            addBeam(bx0, by0, bw0, bx0, by0 + bh0, bw0, 0.09);
+            addBeam(bx0, by0, -bw0, bx1, by1 + bh0, -bw0, 0.08);
+            addBeam(bx0, by0, bw0, bx1, by1 + bh0, bw0, 0.08);
+        }
+        // Top A-frame apex + tension stay cables to boom tip
+        addBeam(craneX, 14.5, -0.8, craneX, 19.2, 0, 0.22);
+        addBeam(craneX, 14.5, 0.8, craneX, 19.2, 0, 0.22);
+        addBeam(craneX, 19.2, 0, boomTipX, boomTipY + 0.75, 0, 0.07);
+        addBeam(craneX, 19.2, 0, craneX + 4.4, 11.4, 0, 0.08);
+
+        const blueLattice = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(blueParts), craneBlueMat);
+        blueLattice.castShadow = true;
+        blueLattice.receiveShadow = true;
+        group.add(blueLattice);
+
+        // Elevated glazed blue operator cab + counterweight box
+        const cabBody = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2.6, 2.2), craneBlueMat);
+        cabBody.position.set(craneX - 1.7, 10.8, 0);
+        cabBody.castShadow = true;
+        group.add(cabBody);
+        const cabWindow = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.5, 2.26), glassMat);
+        cabWindow.position.set(craneX - 2.45, 11.0, 0);
+        group.add(cabWindow);
+        const counterWeight = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.0, 2.8), concreteMat);
+        counterWeight.position.set(craneX + 3.4, 10.6, 0);
+        counterWeight.castShadow = true;
+        group.add(counterWeight);
+
+        // 3. Dangling steel cable + heavy circular Electromagnet hovering over the scrap heap!
+        const magnetPivot = new THREE.Group();
+        magnetPivot.position.set(boomTipX, boomTipY, 0);
+        const pulley = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.25, 12), darkSteelMat);
+        pulley.rotation.x = Math.PI / 2;
+        magnetPivot.add(pulley);
+
+        const cableLen = 10.2;
+        const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, cableLen, 6), darkSteelMat);
+        cable.position.y = -cableLen * 0.5;
+        magnetPivot.add(cable);
+
+        // 3-chain magnet sling + heavy red/black circular electromagnet disc
+        const magY = -cableLen - 0.85;
+        for (let c = 0; c < 3; c++) {
+            const a = (c / 3) * Math.PI * 2;
+            const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.35, 5), darkSteelMat);
+            chain.position.set(Math.cos(a) * 0.55, -cableLen - 0.35, Math.sin(a) * 0.55);
+            chain.rotation.z = Math.cos(a) * 0.45;
+            chain.rotation.x = -Math.sin(a) * 0.45;
+            magnetPivot.add(chain);
+        }
+        const magnetDisc = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.65, 0.62, 16), magnetRedMat);
+        magnetDisc.position.y = magY;
+        magnetDisc.castShadow = true;
+        magnetPivot.add(magnetDisc);
+        const magnetCoil = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.20, 0.68, 14), darkSteelMat);
+        magnetCoil.position.y = magY - 0.04;
+        magnetPivot.add(magnetCoil);
+        // Clinging crushed scrap metal stuck to the underside of the magnet!
+        const clungPanel = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.35, 1.1), rustMetalMat);
+        clungPanel.position.set(0.15, magY - 0.52, -0.1);
+        clungPanel.rotation.set(0.12, 0.4, -0.15);
+        magnetPivot.add(clungPanel);
+        group.add(magnetPivot);
+        group.userData.swayPivot = magnetPivot;
+
+        // 4. Massive jagged Scrap Metal Mountain directly beneath the magnet (x = -9.5, z = 0)
+        const scrapCenter = new THREE.Vector3(boomTipX, 0, 0);
+        const scrapColors = [0x4c525a, 0x7c3624, 0x9ca3af, 0x2c4b6e, 0x8f2424, 0x26292e];
+        const scrapMats = scrapColors.map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.72, metalness: 0.55, userData: { isSharedAsset: true } }));
+        // Core mound
+        const mound = new THREE.Mesh(new THREE.DodecahedronGeometry(4.8, 1), scrapMats[0]);
+        mound.scale.set(1.45, 0.72, 1.25);
+        mound.position.set(scrapCenter.x, 1.6, scrapCenter.z);
+        mound.castShadow = true;
+        mound.receiveShadow = true;
+        group.add(mound);
+        // Jagged protruding scrap panels, beams & crushed car hoods
+        for (let s = 0; s < 22; s++) {
+            const ang = (s / 22) * Math.PI * 2 + (s % 3) * 0.4;
+            const rad = 1.2 + (s % 5) * 1.15;
+            const h = 0.5 + (4.5 - rad * 0.55) * 0.75;
+            const piece = new THREE.Mesh(
+                s % 3 === 0 ? new THREE.BoxGeometry(1.8, 0.22, 1.15) : new THREE.DodecahedronGeometry(0.75, 0),
+                scrapMats[s % scrapMats.length]
+            );
+            piece.position.set(scrapCenter.x + Math.cos(ang) * rad, Math.max(0.35, h), scrapCenter.z + Math.sin(ang) * rad);
+            piece.rotation.set(s * 0.7, s * 1.1, s * 0.5);
+            piece.castShadow = true;
+            group.add(piece);
+        }
+
+        // 5. Adjacent "Byscha" (Workshop Cabin with Weapon Upgrade Workbench!) at x = 6.0, z = 7.2
+        const byscha = new THREE.Group();
+        byscha.position.set(craneX, 0, 7.2);
+        const byschaWallMat = new THREE.MeshStandardMaterial({ color: 0x3b444d, roughness: 0.78, metalness: 0.35, userData: { isSharedAsset: true } });
+        const toolRedMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.45, metalness: 0.5, userData: { isSharedAsset: true } });
+
+        // Floor, back wall, side walls, sloped roof (open front doorway +Z so player sees workbench & tools inside!)
+        const bFloor = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.22, 4.4), concreteMat);
+        bFloor.position.y = 0.11;
+        bFloor.receiveShadow = true;
+        byscha.add(bFloor);
+        const bBack = new THREE.Mesh(new THREE.BoxGeometry(6.4, 3.0, 0.18), byschaWallMat);
+        bBack.position.set(0, 1.6, -2.1);
+        bBack.castShadow = true;
+        byscha.add(bBack);
+        for (const sx of [-3.1, 3.1]) {
+            const bSide = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.0, 4.4), byschaWallMat);
+            bSide.position.set(sx, 1.6, 0);
+            bSide.castShadow = true;
+            byscha.add(bSide);
+        }
+        // Front facade with wide open workshop doorway
+        for (const fx of [-2.2, 2.2]) {
+            const fWall = new THREE.Mesh(new THREE.BoxGeometry(1.8, 3.0, 0.18), byschaWallMat);
+            fWall.position.set(fx, 1.6, 2.1);
+            fWall.castShadow = true;
+            byscha.add(fWall);
+        }
+        const bRoof = new THREE.Mesh(new THREE.BoxGeometry(6.9, 0.20, 4.9), darkSteelMat);
+        bRoof.position.set(0, 3.2, 0);
+        bRoof.rotation.x = 0.08;
+        bRoof.castShadow = true;
+        byscha.add(bRoof);
+
+        // Glowing overhead workshop lamp inside byscha
+        const workLamp = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.10, 0.22), warmLampMat);
+        workLamp.position.set(0, 2.95, -0.4);
+        byscha.add(workLamp);
+
+        // Heavy Weapon Upgrade Workbench + tool pegboard + red rolling tool chest + welding tanks
+        const benchTop = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.12, 0.95), woodMat);
+        benchTop.position.set(-0.6, 1.05, -1.45);
+        byscha.add(benchTop);
+        for (const lx of [-1.85, 0.65]) {
+            const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.95, 0.85), darkSteelMat);
+            leg.position.set(lx, 0.55, -1.45);
+            byscha.add(leg);
+        }
+        const pegboard = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.05, 0.08), rustMetalMat);
+        pegboard.position.set(-0.6, 1.95, -1.96);
+        byscha.add(pegboard);
+        const toolChest = new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.25, 0.72), toolRedMat);
+        toolChest.position.set(1.85, 0.82, -1.55);
+        byscha.add(toolChest);
+        // Twin welding gas cylinders (blue oxygen + dark-red acetylene)
+        const gas1 = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 1.55, 8), craneBlueMat);
+        gas1.position.set(-2.55, 0.95, -1.5);
+        byscha.add(gas1);
+        const gas2 = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 1.40, 8), magnetRedMat);
+        gas2.position.set(-2.15, 0.88, -1.55);
+        byscha.add(gas2);
+
+        group.add(byscha);
+
+        group.userData.colliders = [
+            { type: ColliderType.BOX, size: new THREE.Vector3(5.4, 15, 5.4), offset: new THREE.Vector3(craneX, 0, 0) },
+            { type: ColliderType.BOX, size: new THREE.Vector3(11.0, 5.5, 9.5), offset: new THREE.Vector3(scrapCenter.x, 0, 0) },
+            { type: ColliderType.BOX, size: new THREE.Vector3(6.6, 3.4, 4.6), offset: new THREE.Vector3(craneX, 0, 7.2) }
+        ];
+        return group;
+    },
+
+    /**
+     * SECTOR 0 POI — Train Station Corrugated Workshop Shed ("Sinusplåtskjul / Arbetsbod")
+     * Open front long side (+Z) with glowing ceiling fluorescent tubes ("lysrör"),
+     * workbench + tool pegboard, cardboard boxes, industrial shelves with crates & liquid canisters,
+     * large steel train gears ("kugghjul") & stacked spare steel train rails ("räls på hög").
+     */
+    createTrainWorkshop: () => {
+        const group = new THREE.Group();
+
+        const sheetMat = new THREE.MeshStandardMaterial({ color: 0x76808a, roughness: 0.52, metalness: 0.65, userData: { isSharedAsset: true } });
+        const darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x262a30, roughness: 0.55, metalness: 0.72, userData: { isSharedAsset: true } });
+        const concreteMat = MATERIALS.concrete || new THREE.MeshStandardMaterial({ color: 0x686c72, roughness: 0.92, userData: { isSharedAsset: true } });
+        const woodMat = MATERIALS.wood || new THREE.MeshStandardMaterial({ color: 0x7a5636, roughness: 0.88, userData: { isSharedAsset: true } });
+        const cardboardMat = new THREE.MeshStandardMaterial({ color: 0xa47d4e, roughness: 0.94, userData: { isSharedAsset: true } });
+        const fluorMat = new THREE.MeshBasicMaterial({ color: 0xe6fbff, userData: { isSharedAsset: true } });
+        const jugRedMat = new THREE.MeshStandardMaterial({ color: 0xc22828, roughness: 0.45, userData: { isSharedAsset: true } });
+        const jugBlueMat = new THREE.MeshStandardMaterial({ color: 0x1d68b8, roughness: 0.45, userData: { isSharedAsset: true } });
+        const jugYellowMat = new THREE.MeshStandardMaterial({ color: 0xd4a422, roughness: 0.45, userData: { isSharedAsset: true } });
+
+        // 1. Concrete workshop slab (9.4m wide x 5.2m deep)
+        const slab = new THREE.Mesh(new THREE.BoxGeometry(9.4, 0.24, 5.2), concreteMat);
+        slab.position.y = 0.12;
+        slab.receiveShadow = true;
+        group.add(slab);
+
+        // 2. Corrugated sheet metal walls (back -Z, left -X, right +X; FRONT LONG SIDE +Z WIDE OPEN!)
+        const sheetParts: THREE.BufferGeometry[] = [];
+        const backWall = new THREE.BoxGeometry(9.2, 3.2, 0.14);
+        backWall.translate(0, 1.84, -2.45);
+        sheetParts.push(backWall);
+        // Vertical sinusoidal ribs along back wall
+        for (let rx = -4.4; rx <= 4.4; rx += 0.36) {
+            const rib = new THREE.BoxGeometry(0.10, 3.2, 0.20);
+            rib.translate(rx, 1.84, -2.45);
+            sheetParts.push(rib);
+        }
+        for (const sx of [-4.55, 4.55]) {
+            const sideWall = new THREE.BoxGeometry(0.14, 3.2, 5.0);
+            sideWall.translate(sx, 1.84, 0);
+            sheetParts.push(sideWall);
+            for (let rz = -2.2; rz <= 2.2; rz += 0.38) {
+                const sRib = new THREE.BoxGeometry(0.20, 3.2, 0.10);
+                sRib.translate(sx, 1.84, rz);
+                sheetParts.push(sRib);
+            }
+        }
+        // Sloped corrugated roof with overhang
+        const roof = new THREE.BoxGeometry(9.8, 0.16, 5.8);
+        roof.rotateX(0.08);
+        roof.translate(0, 3.55, 0.1);
+        sheetParts.push(roof);
+
+        const shedShell = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(sheetParts), sheetMat);
+        shedShell.castShadow = true;
+        shedShell.receiveShadow = true;
+        group.add(shedShell);
+
+        // Front steel corner support posts
+        for (const px of [-4.5, 4.5]) {
+            const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.35, 0.16), darkSteelMat);
+            post.position.set(px, 1.85, 2.42);
+            post.castShadow = true;
+            group.add(post);
+        }
+
+        // 3. Overhead glowing fluorescent tube lights ("lysrör i taket")
+        for (const lx of [-2.2, 2.2]) {
+            const housing = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.10, 0.28), darkSteelMat);
+            housing.position.set(lx, 3.34, 0.2);
+            group.add(housing);
+            const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.95, 8), fluorMat);
+            tube.rotation.z = Math.PI / 2;
+            tube.position.set(lx, 3.26, 0.2);
+            group.add(tube);
+        }
+
+        // 4. Heavy Workbench + Hanging Tool Pegboard (center-left back wall)
+        const benchTop = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.12, 1.05), woodMat);
+        benchTop.position.set(-1.3, 1.12, -1.75);
+        benchTop.castShadow = true;
+        group.add(benchTop);
+        for (const bx of [-2.85, 0.25]) {
+            const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.90, 0.95), darkSteelMat);
+            leg.position.set(bx, 0.65, -1.75);
+            group.add(leg);
+        }
+        // Tool pegboard + mounted wrenches/hammers
+        const pegboard = new THREE.Mesh(new THREE.BoxGeometry(3.0, 1.15, 0.08), darkSteelMat);
+        pegboard.position.set(-1.3, 2.05, -2.32);
+        group.add(pegboard);
+        for (let t = 0; t < 7; t++) {
+            const tool = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.42 + (t % 2) * 0.16, 0.06), sheetMat);
+            tool.position.set(-2.5 + t * 0.40, 2.05, -2.24);
+            group.add(tool);
+        }
+
+        // 5. Industrial Shelving Rack with Crates & Colored Liquid Canisters ("hyllor med lådor och vätska")
+        const shelfX = 2.6;
+        for (const sx of [shelfX - 1.35, shelfX + 1.35]) {
+            for (const sz of [-2.15, -1.35]) {
+                const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.4, 0.08), darkSteelMat);
+                post.position.set(sx, 1.44, sz);
+                group.add(post);
+            }
+        }
+        for (let sy = 0.72; sy <= 2.22; sy += 0.75) {
+            const plank = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.06, 0.88), woodMat);
+            plank.position.set(shelfX, sy, -1.75);
+            group.add(plank);
+        }
+        // Liquid canisters / oil jugs on middle & top shelves
+        const jugSpecs: Array<[number, number, number, THREE.Material]> = [
+            [1.65, 1.02, -1.75, jugRedMat],
+            [2.05, 1.02, -1.70, jugBlueMat],
+            [2.45, 1.02, -1.80, jugYellowMat],
+            [3.25, 1.76, -1.72, jugBlueMat],
+            [3.60, 1.76, -1.78, jugRedMat]
+        ];
+        for (const [jx, jy, jz, jMat] of jugSpecs) {
+            const jug = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.44, 0.22), jMat);
+            jug.position.set(jx, jy, jz);
+            group.add(jug);
+        }
+        // Cardboard boxes ("wellpappkartonger") stacked on shelves & left floor corner
+        const boxSpecs: Array<[number, number, number, number, number, number, number]> = [
+            [2.0, 1.75, -1.75, 0.72, 0.48, 0.62, 0.05],
+            [3.1, 1.00, -1.75, 0.68, 0.46, 0.58, -0.08],
+            [-3.75, 0.56, -1.65, 0.78, 0.64, 0.72, 0.12],
+            [-3.70, 1.16, -1.62, 0.62, 0.52, 0.58, -0.22],
+            [-3.65, 0.52, -0.75, 0.68, 0.56, 0.64, 0.30]
+        ];
+        for (const [cx, cy, cz, w, h, d, ry] of boxSpecs) {
+            const cBox = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), cardboardMat);
+            cBox.position.set(cx, cy, cz);
+            cBox.rotation.y = ry;
+            cBox.castShadow = true;
+            group.add(cBox);
+        }
+
+        // 6. Spare Train Parts: Large Steel Gears ("kugghjul") & Stacked Spare Steel Rails ("räls på hög")
+        for (let g = 0; g < 2; g++) {
+            const gear = new THREE.Group();
+            const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.52 - g * 0.12, 0.52 - g * 0.12, 0.12, 14), darkSteelMat);
+            rim.rotation.x = Math.PI / 2;
+            gear.add(rim);
+            for (let tooth = 0; tooth < 10; tooth++) {
+                const a = (tooth / 10) * Math.PI * 2;
+                const tMesh = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.16, 0.12), darkSteelMat);
+                tMesh.position.set(Math.cos(a) * (0.54 - g * 0.12), Math.sin(a) * (0.54 - g * 0.12), 0);
+                tMesh.rotation.z = a;
+                gear.add(tMesh);
+            }
+            gear.position.set(g === 0 ? 0.65 : 1.05, g === 0 ? 0.74 : 0.62, -2.02 + g * 0.16);
+            gear.rotation.x = -0.18;
+            gear.rotation.y = g * 0.25;
+            group.add(gear);
+        }
+
+        // Stacked pile of spare steel train rails ("räls på hög") right beside the east side (+X)
+        const railGeo = new THREE.BoxGeometry(0.14, 0.18, 4.4);
+        const railOffsets: Array<[number, number]> = [
+            [5.35, 0.12], [5.58, 0.12], [5.81, 0.12], [6.04, 0.12],
+            [5.46, 0.30], [5.69, 0.30], [5.92, 0.30],
+            [5.60, 0.48], [5.82, 0.48]
+        ];
+        for (const [rx, ry] of railOffsets) {
+            const rail = new THREE.Mesh(railGeo, darkSteelMat);
+            rail.position.set(rx, ry, 0.1);
+            rail.castShadow = true;
+            group.add(rail);
+        }
+
+        group.userData.colliders = [
+            { type: ColliderType.BOX, size: new THREE.Vector3(9.4, 3.6, 5.2) }
+        ];
+        return group;
     }
 };
