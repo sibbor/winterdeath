@@ -341,16 +341,14 @@ const Camp: React.FC<CampProps> = ({ stats, currentLoadout, onSaveStats, current
 
         const raycaster = new THREE.Raycaster();
         const mouse = new THREE.Vector2(-1000, -1000);
-        let mouseMoved = false;
-        let lastRaycastTime = 0
+        let hoveredTargetObj: THREE.Object3D | null = null;
+        let lastRaycastTime = 0;
 
         const onMM = (e: MouseEvent) => {
             if (!isGameRunningRef.current) return;
 
             mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
             mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
-
-            mouseMoved = true;
         };
 
         const onCL = () => {
@@ -477,29 +475,35 @@ const Camp: React.FC<CampProps> = ({ stats, currentLoadout, onSaveStats, current
             monitor.begin('raycasting');
 
             if (isGameRunningRef.current && !activeOverlayRef.current) {
-                if (mouseMoved && (renderTime - lastRaycastTime > 100)) {
+                const width = container.clientWidth;
+                const height = container.clientHeight;
+
+                // Poll raycast at ~10Hz even when cursor is stationary so moving family members (Pixel!)
+                // highlight & show their name tooltip whenever they trot under or away from the cursor.
+                if (mouse.x > -2 && (renderTime - lastRaycastTime > 100)) {
                     lastRaycastTime = renderTime;
-                    mouseMoved = false;
 
                     raycaster.setFromCamera(mouse, camera.threeCamera);
-                    const hits = raycaster.intersectObjects(interactables);
-                    const width = container.clientWidth;
-                    const height = container.clientHeight;
+                    const hits = raycaster.intersectObjects(interactables, true);
 
-                    let newHover = null, toolTipText = '', toolTipSubText = '', tooltipX = 0, tooltipY = 0;
+                    let newHover: string | null = null, toolTipText = '', toolTipSubText = '';
+                    let newTargetObj: THREE.Object3D | null = null;
                     const curStats = statsRef.current;
                     const curLoadout = loadoutRef.current;
                     const curSector = currentSectorRef.current;
 
                     if (hits.length > 0) {
                         let target: any = hits[0].object;
-                        if (!target.userData.id && target.parent && target.parent.userData.id) target = target.parent;
-                        newHover = target.userData.id;
+                        while (target && !target.userData?.id && target.parent) target = target.parent;
+                        newHover = target?.userData?.groupId || target?.userData?.id || null;
                         if (newHover) {
                             const isMember = newHover.startsWith('family_') || newHover.startsWith('player_');
                             if (isMember) {
-                                toolTipText = t(target.userData.name);
+                                const fmMatch = familyMembers.find((fm: any) => fm.mesh?.userData?.id === newHover);
+                                newTargetObj = fmMatch ? fmMatch.mesh : target;
+                                toolTipText = t(fmMatch ? fmMatch.name : target.userData.name);
                             } else {
+                                newTargetObj = target;
                                 toolTipText = t(`stations.${target.userData.name || newHover}`);
                                 if (newHover === 'armory') {
                                     toolTipSubText = `${t(weaponName(curLoadout.primary))} • ${t(weaponName(curLoadout.secondary))} • ${t(weaponName(curLoadout.throwable))}${curLoadout.special !== 'none' ? ` • ${t(weaponName(curLoadout.special))}` : ''}`;
@@ -517,11 +521,10 @@ const Camp: React.FC<CampProps> = ({ stats, currentLoadout, onSaveStats, current
                                     toolTipSubText = `${t('camp_tooltips.vitality')}: ${StatsBridge.getMaxHP(curStats)} • ${t('camp_tooltips.adrenaline')}: ${StatsBridge.getMaxStamina(curStats)} • ${t('camp_tooltips.reflexes')}: ${StatsBridge.getSpeed(curStats).toFixed(1)} ${t('ui.speed_unit')}`;
                                 }
                             }
-                            const vec = _v1; target.getWorldPosition(vec); vec.y += 1.8; vec.project(camera.threeCamera);
-                            tooltipX = (vec.x * 0.5 + 0.5) * width;
-                            tooltipY = (-(vec.y * 0.5) + 0.5) * height;
                         }
                     }
+
+                    hoveredTargetObj = newTargetObj;
 
                     // --- DIRECT DOM MANIPULATION FOR PERFORMANCE ---
                     // Only trigger a React state change if the actual hover target changed
@@ -532,43 +535,25 @@ const Camp: React.FC<CampProps> = ({ stats, currentLoadout, onSaveStats, current
                         setTooltipData(newHover ? { text: toolTipText, subText: toolTipSubText } : null);
                     }
 
-                    // Update coordinates directly on the DOM element via ref (Bypasses React completely = Zero GC / Re-render)
-                    if (newHover && tooltipDOMRef.current) {
-                        tooltipDOMRef.current.style.left = `${tooltipX}px`;
-                        tooltipDOMRef.current.style.top = `${tooltipY}px`;
-                    }
-
                     for (let i = 0; i < outlineKeys.length; i++) {
                         outlines[outlineKeys[i]].visible = (hoveredRef.current === outlineKeys[i]);
                     }
+                }
 
-                    /*
-                    // --- MOBILE LABELS DOM MANIPULATION ---
-                    if (isMobileLabels !== showIdleTooltipsRef.current) {
-                        showIdleTooltipsRef.current = !!isMobileLabels;
-                        setShowIdleTooltips(!!isMobileLabels);
-                    }
-    
-                    if (isMobileLabels && showIdleTooltipsRef.current) {
-                        for (let i = 0; i < CAMP_SCENE.stationPositions.length; i++) {
-                            const station = CAMP_SCENE.stationPositions[i];
-                            const vec = _v1.copy(station.pos);
-                            vec.y += 2.2;
-                            vec.project(camera.threeCamera);
-    
-                            const el = idleTooltipDOMRefs.current[i];
-                            if (el) {
-                                el.style.left = `${(vec.x * 0.5 + 0.5) * width}px`;
-                                el.style.top = `${(-(vec.y * 0.5) + 0.5) * height}px`;
-                            }
-                        }
-                    }
-                    */
+                // Follow moving targets (e.g. Pixel trotting around Camp!) at 60 FPS via direct DOM ref
+                if (hoveredRef.current && hoveredTargetObj && tooltipDOMRef.current) {
+                    const vec = _v1;
+                    hoveredTargetObj.getWorldPosition(vec);
+                    vec.y += hoveredTargetObj.userData?.race === 'animal' ? 1.25 : 1.8;
+                    vec.project(camera.threeCamera);
+                    tooltipDOMRef.current.style.left = `${(vec.x * 0.5 + 0.5) * width}px`;
+                    tooltipDOMRef.current.style.top = `${(-(vec.y * 0.5) + 0.5) * height}px`;
                 }
 
             } else {
                 if (hoveredRef.current !== null) {
                     hoveredRef.current = null;
+                    hoveredTargetObj = null;
                     setHoveredStation(null);
                     setTooltipData(null);
                     for (let i = 0; i < outlineKeys.length; i++) { outlines[outlineKeys[i]].visible = false; }

@@ -73,7 +73,7 @@ function lerp(a: number, b: number, t: number): number {
  * Works identically in Camp, Gameplay, and Model Viewer.
  */
 export const PixelAnimator = {
-    update(model: THREE.Object3D | null | undefined, mode: PixelAnimMode, timeMs: number, delta: number) {
+    update(model: THREE.Object3D | null | undefined, mode: PixelAnimMode, timeMs: number, delta: number, hideBowl: boolean = false) {
         if (!model) return;
         const rig: PixelRig | undefined =
             model.userData?.pixelRig ||
@@ -314,9 +314,9 @@ export const PixelAnimator = {
             }
 
             case 'eat': {
-                // Head dipped into food bowl, rhythmic chewing jaw & happy tail wag!
-                rig.bowlGroup.visible = true;
-                rig.bowlFillFood.visible = true;
+                // Head dipped down to eat (shows bowl in Model Viewer, eats off the ground in Camp when hideBowl=true!)
+                rig.bowlGroup.visible = !hideBowl;
+                rig.bowlFillFood.visible = !hideBowl;
                 const chew = Math.abs(Math.sin(t * 9.5));
                 bodyY = 0.41;
                 bodyPitch = 0.28;

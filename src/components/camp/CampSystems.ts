@@ -83,10 +83,161 @@ export class CampFamilyAnimationSystem implements System {
             fm.animState.renderTime = renderTime;
             fm.animState.simTime = simTime;
 
-            // Pixel uses his full articulated character rig via PixelAnimator (relaxed curled-up pose by the fire, or alert sphinx/sit when food is cooking!)
+            // Pixel autonomous Camp life: roams/trots playfully among the pines (even off-screen left & right!),
+            // sniffs the snow, nibbles something on the ground, and trots back to curl up right next to husse Robert!
             if (fm.id === FamilyMemberID.PIXEL) {
-                const pixelMode = ctx.hasCampFood ? (isSpeaking ? 'bark' : 'lie_sphinx') : (isSpeaking ? 'sit' : 'curl_up');
-                PixelAnimator.update(fm.bodyMesh || fm.mesh, pixelMode, renderTime, dt);
+                if (!fm.pixelAI) {
+                    fm.pixelAI = {
+                        phase: 'ROAM' as 'ROAM' | 'SNIFF' | 'EAT' | 'TO_ROBERT' | 'CURL_ROBERT',
+                        timer: 0,
+                        targetX: -14.0,
+                        targetZ: -4.0,
+                        gait: 'trot' as 'walk' | 'trot' | 'gallop',
+                        roamStopsLeft: 2
+                    };
+                }
+                const ai = fm.pixelAI;
+                const mesh = fm.mesh as THREE.Object3D;
+                let animMode: 'walk' | 'trot' | 'gallop' | 'track' | 'eat' | 'sit' | 'curl_up' | 'bark' = 'trot';
+
+                // Find husse Robert's position around the campfire
+                let robertX = 0;
+                let robertZ = 5.0;
+                for (let r = 0; r < familyMembers.length; r++) {
+                    if (familyMembers[r]?.id === FamilyMemberID.ROBERT || familyMembers[r]?.mesh?.userData?.id?.startsWith('player_')) {
+                        robertX = familyMembers[r].mesh.position.x;
+                        robertZ = familyMembers[r].mesh.position.z;
+                        break;
+                    }
+                }
+
+                const steerTowards = (tx: number, tz: number, speed: number): boolean => {
+                    const dx = tx - mesh.position.x;
+                    const dz = tz - mesh.position.z;
+                    const dist = Math.sqrt(dx * dx + dz * dz);
+                    if (dist < 0.45) return true;
+
+                    // Steer cleanly around central campfire (0, 0) radius 3.1m
+                    let dirX = dx / dist;
+                    let dirZ = dz / dist;
+                    const nextX = mesh.position.x + dirX * speed * dt;
+                    const nextZ = mesh.position.z + dirZ * speed * dt;
+                    const fireDistSq = nextX * nextX + nextZ * nextZ;
+                    if (fireDistSq < 9.6) {
+                        const fDist = Math.max(0.1, Math.sqrt(fireDistSq));
+                        dirX += (nextX / fDist) * 1.4;
+                        dirZ += (nextZ / fDist) * 1.4;
+                        const norm = Math.sqrt(dirX * dirX + dirZ * dirZ) || 1;
+                        dirX /= norm;
+                        dirZ /= norm;
+                    }
+
+                    mesh.position.x += dirX * speed * dt;
+                    mesh.position.z += dirZ * speed * dt;
+                    const desiredYaw = Math.atan2(dirX, dirZ);
+                    let diff = desiredYaw - mesh.rotation.y;
+                    while (diff > Math.PI) diff -= Math.PI * 2;
+                    while (diff < -Math.PI) diff += Math.PI * 2;
+                    mesh.rotation.y += diff * Math.min(1, dt * 6.5);
+                    return false;
+                };
+
+                const pickNextRoamWaypoint = () => {
+                    const roll = Math.random();
+                    if (roll < 0.30) {
+                        // Trot off-camera to the LEFT among the pines!
+                        ai.targetX = -17.5 - Math.random() * 4.5;
+                        ai.targetZ = -8.0 + Math.random() * 14.0;
+                        ai.gait = Math.random() > 0.45 ? 'trot' : 'gallop';
+                    } else if (roll < 0.60) {
+                        // Trot off-camera to the RIGHT among the pines!
+                        ai.targetX = 17.5 + Math.random() * 4.5;
+                        ai.targetZ = -8.0 + Math.random() * 14.0;
+                        ai.gait = Math.random() > 0.45 ? 'trot' : 'gallop';
+                    } else {
+                        // Playful spot near the pine trees / clearing edge
+                        const side = Math.random() > 0.5 ? 1 : -1;
+                        ai.targetX = side * (6.5 + Math.random() * 8.5);
+                        ai.targetZ = -10.0 + Math.random() * 14.0;
+                        ai.gait = Math.random() > 0.4 ? 'walk' : 'trot';
+                    }
+                };
+
+                if (ai.phase === 'ROAM') {
+                    const speed = ai.gait === 'gallop' ? 5.6 : (ai.gait === 'trot' ? 3.5 : 1.9);
+                    animMode = ai.gait;
+                    const arrived = steerTowards(ai.targetX, ai.targetZ, speed);
+                    if (arrived) {
+                        if (Math.abs(mesh.position.x) > 15.5) {
+                            // Just went off-camera -> pause briefly then trot back in!
+                            ai.timer = 1.2 + Math.random() * 1.8;
+                            pickNextRoamWaypoint();
+                            // Pull back into view
+                            ai.targetX = (mesh.position.x > 0 ? 1 : -1) * (6.0 + Math.random() * 5.0);
+                            ai.targetZ = -4.0 + Math.random() * 8.0;
+                            ai.gait = 'trot';
+                        } else {
+                            ai.phase = Math.random() < 0.58 ? 'SNIFF' : 'EAT';
+                            ai.timer = ai.phase === 'SNIFF' ? (3.2 + Math.random() * 2.5) : (2.6 + Math.random() * 2.0);
+                        }
+                    }
+                } else if (ai.phase === 'SNIFF') {
+                    animMode = 'track';
+                    ai.timer -= dt;
+                    // Slowly meander forward while sniffing the ground
+                    mesh.position.x += Math.sin(mesh.rotation.y) * 0.45 * dt;
+                    mesh.position.z += Math.cos(mesh.rotation.y) * 0.45 * dt;
+                    mesh.rotation.y += Math.sin(renderTime * 0.0018) * 0.4 * dt;
+                    if (ai.timer <= 0) {
+                        ai.roamStopsLeft--;
+                        if (ai.roamStopsLeft <= 0) {
+                            ai.phase = 'TO_ROBERT';
+                        } else {
+                            ai.phase = 'ROAM';
+                            pickNextRoamWaypoint();
+                        }
+                    }
+                } else if (ai.phase === 'EAT') {
+                    animMode = 'eat';
+                    ai.timer -= dt;
+                    if (ai.timer <= 0) {
+                        ai.roamStopsLeft--;
+                        if (ai.roamStopsLeft <= 0) {
+                            ai.phase = 'TO_ROBERT';
+                        } else {
+                            ai.phase = 'ROAM';
+                            pickNextRoamWaypoint();
+                        }
+                    }
+                } else if (ai.phase === 'TO_ROBERT') {
+                    // Trot happily back to husse Robert's side!
+                    const spotX = robertX + 1.15;
+                    const spotZ = robertZ - 0.35;
+                    animMode = 'trot';
+                    const arrived = steerTowards(spotX, spotZ, 3.6);
+                    if (arrived) {
+                        ai.phase = 'CURL_ROBERT';
+                        ai.timer = 9.0 + Math.random() * 6.0;
+                    }
+                } else if (ai.phase === 'CURL_ROBERT') {
+                    // Face the campfire warmth & settle down with 'curl_up' ("lägg dig") right beside Robert!
+                    const fireYaw = Math.atan2(-mesh.position.x, -mesh.position.z);
+                    let diff = fireYaw - mesh.rotation.y;
+                    while (diff > Math.PI) diff -= Math.PI * 2;
+                    while (diff < -Math.PI) diff += Math.PI * 2;
+                    mesh.rotation.y += diff * Math.min(1, dt * 4.0);
+
+                    animMode = isSpeaking ? 'bark' : 'curl_up';
+                    ai.timer -= dt;
+                    if (ai.timer <= 0) {
+                        ai.phase = 'ROAM';
+                        ai.roamStopsLeft = 2 + Math.floor(Math.random() * 2);
+                        pickNextRoamWaypoint();
+                    }
+                }
+
+                PixelAnimator.update(fm.bodyMesh || fm.mesh, animMode, renderTime, dt, true);
+                mesh.updateMatrixWorld();
             } else if (fm.mesh?.userData?.race === 'animal' || fm.bodyMesh?.userData?.isCurledPet) {
                 // Curled-up cats (Sotis, Panter) gently breathe & twitch tail by the fire!
                 const breath = 1.0 + Math.sin(renderTime * 0.0028 + fm.phase) * 0.035;
@@ -242,10 +393,10 @@ export class CampChatterSystem implements System {
                     c.element.style.opacity = roundedOpacity.toFixed(2);
                 }
 
-                // 2. Positioning (Hardware accelerated & Zero-GC)
+                // 2. Positioning (Hardware accelerated & Zero-GC — follows moving pets like Pixel smoothly!)
                 const vec = _v1;
                 c.mesh.getWorldPosition(vec);
-                vec.y += 3.1;
+                vec.y += c.mesh.userData?.race === 'animal' ? 1.45 : 3.1;
                 vec.project(camera);
 
                 const px = Math.round((vec.x * 0.5 + 0.5) * screenWidth);

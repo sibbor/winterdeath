@@ -1717,6 +1717,7 @@ export const CharacterModels = {
 
         body.position.y = baseY;
         body.userData = {
+            ...body.userData,
             isBody: true,
             geometryHeight,
             baseY,
@@ -1737,7 +1738,9 @@ export const CharacterModels = {
             isFamilyMember: true,
             baseScale: scale,
             baseY: 0,
-            rig
+            rig,
+            pixelRig: body.userData?.pixelRig,
+            wildlifeRig: body.userData?.wildlifeRig
         };
 
         group.add(body);
