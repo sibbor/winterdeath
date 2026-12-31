@@ -396,13 +396,6 @@ export const PathGenerator = {
         _pathLayerIndex++;
     },
 
-    createBloodPath: (ctx: SectorBuildContext, points: THREE.Vector3[], spacing = 0.5, size = 0.8) => {
-        PathGenerator.createDecalPath(ctx, points, { spacing, size, material: MATERIALS.bloodStainDecal, variance: 0.4, yOffset: 0.12 });
-    },
-
-    createFootprintPath: (ctx: SectorBuildContext, points: THREE.Vector3[], spacing = 0.5, size = 0.5) => {
-        PathGenerator.createDecalPath(ctx, points, { spacing, size, material: MATERIALS.footprintDecal, variance: 0.2, randomRotation: false });
-    },
     createFence: async (ctx: SectorBuildContext, points: THREE.Vector3[], color: 'white' | 'wood' | 'black' | 'mesh' = 'wood', height: number = 1.2, strict: boolean = false) => {
         if (points.length < 2) return;
 

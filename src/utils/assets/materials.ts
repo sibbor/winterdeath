@@ -291,36 +291,6 @@ export const getSharedShieldAlphaTexture = (): THREE.CanvasTexture => {
 };
 
 export const MATERIALS = {
-    // ---- WEATHER PARTICLES (not patched - the CPU handle these) ----
-    particle_snow: new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0.8,
-        depthWrite: false,
-        side: THREE.DoubleSide
-    }),
-    particle_rain: new THREE.MeshBasicMaterial({
-        color: 0xaaaaff,
-        transparent: true,
-        opacity: 0.6,
-        depthWrite: false,
-        side: THREE.DoubleSide
-    }),
-    particle_ash: new THREE.MeshBasicMaterial({
-        color: 0x333333,
-        transparent: true,
-        opacity: 0.8,
-        depthWrite: false,
-        side: THREE.DoubleSide
-    }),
-    particle_ember: new THREE.MeshBasicMaterial({
-        color: 0xff4400,
-        transparent: true,
-        opacity: 1.0,
-        depthWrite: false,
-        side: THREE.DoubleSide
-    }),
-
     // ---- ENVIRONMENTAL (VEGETATION & TREES - ALL PATCHED) ----
     grass: patchGrassWindMaterial(new THREE.MeshStandardMaterial({
         color: 0x4a6e4a,
@@ -459,12 +429,6 @@ export const MATERIALS = {
         color: 0x222222,
         roughness: 0.9
     }),
-    fog: new THREE.MeshBasicMaterial({
-        color: 0x111116,
-        transparent: true,
-        opacity: 0.1,
-        depthWrite: false
-    }),
     hay: new THREE.MeshStandardMaterial({ color: 0xedc05d, roughness: 1.0, bumpMap: DIFFUSE.gravel, bumpScale: 0.2 }),
     logEnd: new THREE.MeshStandardMaterial({ color: 0xbc8f8f, roughness: 0.8, bumpMap: DIFFUSE.stone, bumpScale: 0.1 }),
     windowLit: new THREE.MeshStandardMaterial({ color: 0xffd98a, emissive: 0xffb347, emissiveIntensity: 2.2 }),
@@ -479,9 +443,6 @@ export const MATERIALS = {
 
     // ---- WEAPONS & COMBAT ----
     bullet: new THREE.MeshBasicMaterial({ color: 0xffffff }),
-    grenade: new THREE.MeshStandardMaterial({ color: 0x3f663f, roughness: 0.6 }),
-    molotov: new THREE.MeshStandardMaterial({ color: 0x331100, roughness: 0.3, emissive: 0x331100, emissiveIntensity: 0.2 }),
-    flashbang: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, emissive: 0xffffff, emissiveIntensity: 0.2 }),
     flamethrower_flame: new THREE.MeshBasicMaterial({
         color: 0xffffff,
         map: getSharedFireTexture(),
@@ -559,7 +520,6 @@ export const MATERIALS = {
     camp_stone: new THREE.MeshStandardMaterial({ color: 0x888888, roughness: 0.9, userData: { isSharedAsset: true } }),
     camp_log: new THREE.MeshStandardMaterial({ color: 0x5e3723, userData: { isSharedAsset: true } }),
     camp_paper: new THREE.MeshStandardMaterial({ color: 0xffffee, roughness: 0.9, userData: { isSharedAsset: true } }),
-    camp_bookCover: new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.8, userData: { isSharedAsset: true } }),
     camp_cross: new THREE.MeshBasicMaterial({ color: 0xffffff, userData: { isSharedAsset: true } }),
     camp_interactable: new THREE.MeshStandardMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false, userData: { isSharedAsset: true } }),
 
@@ -574,16 +534,6 @@ export const MATERIALS = {
     familyRingBorder: new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false }),
     enemyRingFill: new THREE.MeshBasicMaterial({ color: 0xff0000, transparent: true, opacity: 0.15, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
     enemyRingBorder: new THREE.MeshBasicMaterial({ color: 0xff0000, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
-
-    // ---- ZOMBIES ----
-    zombie: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 }),
-    zombieRingMaterial: new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0.3,
-        side: THREE.DoubleSide,
-        depthWrite: false
-    }),
 
     // ---- LOOT ----
     scrap: new THREE.MeshStandardMaterial({
@@ -627,10 +577,7 @@ export const MATERIALS = {
         depthWrite: false
     }),
 
-    gun: new THREE.MeshStandardMaterial({ color: 0x222222 }),
-
     aimReticle: new THREE.MeshBasicMaterial({ color: 0x10b981, side: THREE.DoubleSide, transparent: true, opacity: 0.8 }),
-    landingMarker: new THREE.MeshBasicMaterial({ color: 0xff0000, transparent: true, opacity: 0.8, side: THREE.DoubleSide }),
     fire: new THREE.MeshBasicMaterial({
         color: 0xffffff,
         map: getSharedFireTexture(),
@@ -640,7 +587,6 @@ export const MATERIALS = {
         depthWrite: false,
         side: THREE.DoubleSide
     }),
-    fireZone: new THREE.MeshBasicMaterial({ color: 0xff3300, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false }),
 
     smoke: (() => {
         const m = new THREE.MeshBasicMaterial({
@@ -681,16 +627,6 @@ export const MATERIALS = {
     }), splash: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.8, depthWrite: false, vertexColors: true }),
     bloodSplatter: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.9, depthWrite: false, vertexColors: true }),
     impactSplat: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.9, depthWrite: false, vertexColors: true, side: THREE.DoubleSide }),
-    enemy_effect_flame: new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        map: getSharedFireTexture(),
-        transparent: true,
-        opacity: 0.9,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide
-    }),
-    enemy_effect_spark: new THREE.MeshBasicMaterial({ color: 0xc7c7c7 }),
     enemy_effect_stun: new THREE.MeshBasicMaterial({ color: 0xc7c7c7 }),
     reflexShield: new THREE.MeshBasicMaterial({
         color: 0x00ffff,
@@ -698,14 +634,6 @@ export const MATERIALS = {
         opacity: 0.15,
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide
-    }),
-    buff_shield_bubble: new THREE.MeshBasicMaterial({
-        color: 0x4488ff,
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-        depthWrite: false
     }),
     perkShield: new THREE.MeshBasicMaterial({
         color: 0xffff00,
@@ -790,11 +718,9 @@ export const MATERIALS = {
         bumpScale: 0.14,
         side: THREE.DoubleSide
     }),
-    pipe: new THREE.MeshStandardMaterial({ color: 0x8b4513, roughness: 0.6, metalness: 0.4 }),
     mast: new THREE.MeshStandardMaterial({ color: 0x8899aa, roughness: 0.4, metalness: 0.8, wireframe: true }),
     barrel: new THREE.MeshStandardMaterial({ color: 0x404040, roughness: 0.7 }),
     barrelExplosive: new THREE.MeshStandardMaterial({ color: 0xcc2222, roughness: 0.5 }),
-    train: new THREE.MeshStandardMaterial({ color: 0xffaa00, roughness: 0.6, metalness: 0.3 }),
     vehicleBody: new THREE.MeshStandardMaterial({
         color: 0x888888,
         roughness: 0.34,
@@ -902,23 +828,11 @@ export const MATERIALS = {
 
     // ---- BUILDING MATERIALS ----
     steel: new THREE.MeshStandardMaterial({ color: 0x555555, roughness: 0.4, metalness: 0.8 }),
-    redWood: new THREE.MeshStandardMaterial({ color: 0x8a2be2, roughness: 0.9 }),
-    brick: new THREE.MeshStandardMaterial({
-        roughness: 0.95,
-        bumpMap: TEXTURES.brick_bump,
-        bumpScale: 0.06
-    }),
     whiteBrick: new THREE.MeshStandardMaterial({
         color: 0xffffff,
         roughness: 0.9,
         bumpMap: TEXTURES.brick_bump,
         bumpScale: 0.05
-    }),
-    yellowBrick: new THREE.MeshStandardMaterial({
-        color: 0xd4c685,
-        roughness: 0.95,
-        bumpMap: TEXTURES.brick_bump,
-        bumpScale: 0.06
     }),
     brownBrick: new THREE.MeshStandardMaterial({
         color: 0x5c4033,
@@ -927,9 +841,6 @@ export const MATERIALS = {
         bumpScale: 0.06
     }),
     glass: new THREE.MeshStandardMaterial({ color: 0x88ccff, roughness: 0.1, metalness: 0.9, transparent: true, opacity: 0.6 }),
-    glassBroken: new THREE.MeshStandardMaterial({ color: 0x223344, roughness: 0.4, metalness: 0.5 }),
-    metalPanel: new THREE.MeshStandardMaterial({ color: 0x778899, roughness: 0.3, metalness: 0.7 }),
-    neonSign: new THREE.MeshBasicMaterial({ color: 0xffffff }),
     plaster: new THREE.MeshStandardMaterial({
         color: 0x888888,
         roughness: 0.9,
@@ -942,13 +853,6 @@ export const MATERIALS = {
         roughness: 0.88,
         bumpMap: DIFFUSE.containerMetal,
         bumpScale: 0.12
-    }),
-    redPlanks: new THREE.MeshStandardMaterial({
-        color: 0x7c2e2e,
-        map: DIFFUSE.planks,
-        bumpMap: DIFFUSE.planks_bump,
-        bumpScale: 0.15,
-        roughness: 0.9
     }),
     wooden_fasade: new THREE.MeshStandardMaterial({
         color: 0x5c4c3e,
@@ -963,14 +867,7 @@ export const MATERIALS = {
         bumpScale: 0.15,
         roughness: 0.8
     }), { threshold: 0.32, softness: 0.22, strength: 0.94 }),
-    sheet_metal: new THREE.MeshStandardMaterial({
-        color: 0x666666,
-        map: DIFFUSE.containerMetal,
-        roughness: 0.4,
-        metalness: 0.6
-    }),
     blackMetal: new THREE.MeshStandardMaterial({ color: 0x050505, metalness: 0.6, roughness: 0.4 }),
-    crossEmissive: new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 5.0 }),
     busBlue: new THREE.MeshStandardMaterial({
         color: 0x009ddb,
         roughness: 0.9,
@@ -1028,10 +925,6 @@ export const MATERIALS = {
     }),
 
     // ---- DEBUGGING ----
-    debugRed: new THREE.LineBasicMaterial({ color: 0xff0000, userData: { isSharedAsset: true } }),
-    debugGreen: new THREE.LineBasicMaterial({ color: 0x00ff00, userData: { isSharedAsset: true } }),
-    debugBlue: new THREE.LineBasicMaterial({ color: 0x0000ff, userData: { isSharedAsset: true } }),
-    debugYellow: new THREE.LineBasicMaterial({ color: 0xffff00, userData: { isSharedAsset: true } }),
     debugBeam: new THREE.MeshBasicMaterial({
         color: 0x00ffff,
         transparent: true,
@@ -1076,31 +969,6 @@ export const MATERIALS = {
         side: THREE.DoubleSide,
         roughness: 0.3,
         metalness: 0.8
-    }),
-    vehicleBodyRed: new THREE.MeshStandardMaterial({
-        color: 0xcc2222,
-        roughness: 0.5,
-        metalness: 0.3
-    }),
-    vehicleBodyBlue: new THREE.MeshStandardMaterial({
-        color: 0x0055aa,
-        roughness: 0.5,
-        metalness: 0.3
-    }),
-    vehicleGlass: new THREE.MeshStandardMaterial({
-        color: 0x222222,
-        roughness: 0.1,
-        metalness: 0.9,
-        transparent: true,
-        opacity: 0.8
-    }),
-    treeLeaves: new THREE.MeshStandardMaterial({
-        color: 0x224422,
-        map: DIFFUSE.treeLeaves,
-        transparent: true,
-        alphaTest: 0.5,
-        side: THREE.DoubleSide,
-        roughness: 0.9
     }),
     treeBark: new THREE.MeshStandardMaterial({
         color: 0x443322,

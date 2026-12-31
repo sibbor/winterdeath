@@ -230,13 +230,13 @@ for (const key in SectorEventID) {
 // --- SPEAKER MAPPING (Zero-GC) ---
 const SPEAKER_TO_ID: Record<string, FamilyMemberID> = {
   'robert': FamilyMemberID.ROBERT,
-  'player': FamilyMemberID.ROBERT,
   'loke': FamilyMemberID.LOKE,
   'jordan': FamilyMemberID.JORDAN,
   'esmeralda': FamilyMemberID.ESMERALDA,
   'nathalie': FamilyMemberID.NATHALIE,
   'sotis': FamilyMemberID.SOTIS,
   'panter': FamilyMemberID.PANTER,
+  'pixel': FamilyMemberID.PIXEL,
   'unknown': FamilyMemberID.UNKNOWN,
   'radio': FamilyMemberID.RADIO
 };

@@ -254,7 +254,6 @@ const createCloudTexture = () => {
 };
 
 // Lazy-initialization cache for materials to prevent blocking main-thread parse/load
-let _skyMaterial: THREE.MeshBasicMaterial | null = null;
 let _starMaterial: THREE.ShaderMaterial | null = null;
 let _moonHaloMaterial: THREE.SpriteMaterial | null = null;
 let _moonMaterial: THREE.MeshBasicMaterial | null = null;
@@ -338,19 +337,6 @@ export const SUN_RAYS_UNIFORMS: SunRaysUniforms = {
 };
 
 export const MATERIALS_SKY = {
-    // Primary Sky dome background
-    get sky(): THREE.MeshBasicMaterial {
-        if (!_skyMaterial) {
-            _skyMaterial = new THREE.MeshBasicMaterial({
-                color: 0xffffeb,
-                fog: false,
-                side: THREE.BackSide
-            });
-            _skyMaterial.userData = { isSharedAsset: true };
-        }
-        return _skyMaterial;
-    },
-
     // High-performance branchless Star Shader with smooth fading support
     get star(): THREE.ShaderMaterial {
         if (!_starMaterial) {

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { WinterEngine } from '../core/engine/WinterEngine';
-import { GEOMETRY, MATERIALS, ModelFactory, createProceduralDiffuse, createProceduralTextures, TREE_DEPTH_MATS } from '../utils/assets';
+import { GEOMETRY, MATERIALS, ModelFactory, createProceduralDiffuse, createProceduralTextures } from '../utils/assets';
 import { MATERIALS_SKY } from '../utils/assets/materials_sky';
 import { TEXTURES, AssetLoader } from '../utils/assets/AssetLoader';
 import { createWaterMaterial, WaterGeometryPool } from '../utils/assets/materials_water';
@@ -728,10 +728,6 @@ export const AssetPreloader = {
         add(new THREE.Mesh(GEOMETRY.celestialBody, MATERIALS_SKY.moon), false);
         add(new THREE.Mesh(GEOMETRY.celestialBody, MATERIALS_SKY.sun), false);
 
-        add(new THREE.Mesh(GEOMETRY.box, MATERIALS.zombie), false);
-        add(new THREE.Mesh(GEOMETRY.sphere, MATERIALS.zombie), false);
-        add(new THREE.Mesh(GEOMETRY.barrel, MATERIALS.zombie), false);
-
         // Core UI/Material testers
         for (const key of ['snow', 'dirt', 'asphalt', 'stone', 'concrete', 'gravel']) {
             const mat = (MATERIALS as any)[key];
@@ -841,10 +837,6 @@ export const AssetPreloader = {
         add(new THREE.Mesh(GEOMETRY.chestBigGlow, MATERIALS.chestBigGlow), false, false);
         add(new THREE.Mesh(GEOMETRY.fakeBrakeGlow, MATERIALS.brakeGlow), false, false);
         add(new THREE.Mesh(GEOMETRY.shard, MATERIALS.glassShard), true, false);
-        add(new THREE.Mesh(GEOMETRY.grenade, MATERIALS.grenade), false, true);
-        add(new THREE.Mesh(GEOMETRY.molotov, MATERIALS.molotov), false, true);
-        add(new THREE.Mesh(GEOMETRY.flashbang, MATERIALS.flashbang), false, true);
-        add(new THREE.Mesh(GEOMETRY.zombieRing, MATERIALS.zombieRingMaterial), false, false);
 
         // --- DECAL MATERIALS WARMUP (Instanced + Non-Instanced permutations = ZERO combat shader recompiles!) ---
         add(new THREE.Mesh(GEOMETRY.decal, MATERIALS.bloodDecal), false, false);

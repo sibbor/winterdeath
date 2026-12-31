@@ -34,10 +34,7 @@ const SHARED_GEO = {
     ring: new THREE.RingGeometry(0.8, 1.0, 32).rotateX(-Math.PI / 2),
     fencePost: new THREE.BoxGeometry(0.2, 1.2, 0.2),
     fenceRail: new THREE.BoxGeometry(0.1, 0.15, 1),
-    meshFencePost: new THREE.BoxGeometry(0.12, 1, 0.12),
-    meshFenceRail: new THREE.CylinderGeometry(0.04, 0.04, 1).rotateX(Math.PI / 2),
     log: new THREE.CylinderGeometry(0.3, 0.3, 6, 8).rotateX(Math.PI / 2),
-    stalk: new THREE.PlaneGeometry(0.1, 1).translate(0, 0.5, 0),
     rock: new THREE.DodecahedronGeometry(1, 0),
     terminalBeam: new THREE.CylinderGeometry(0.6, 0.6, 8, 16, 1, true)
 };
@@ -56,7 +53,6 @@ let streetLampConeGeo: THREE.ConeGeometry | null = null;
 let streetLampConeMat: THREE.MeshBasicMaterial | null = null;
 let _streetLampMetalGeo: THREE.BufferGeometry | null = null;
 const _fenceGeoCache: Record<string, THREE.BufferGeometry> = {};
-const _meshFenceFrameCache: Record<string, THREE.BufferGeometry> = {};
 
 
 const neonHeartCache: Record<number, THREE.MeshBasicMaterial> = {};
@@ -331,39 +327,6 @@ export const ObjectGenerator = {
         return GeneratorUtils.freeze(group);
     },
 
-    createMeshFence: (length: number = 3.0, height: number = 2.5) => {
-        const group = new THREE.Group();
-        const postMat = MATERIALS.steel;
-        const meshMat = MATERIALS.fenceMesh;
-
-        // Cached merged steel frame (2 posts + top rail: 3 draw calls -> 1!)
-        const key = `${length.toFixed(2)}_${height.toFixed(2)}`;
-        let frameGeo = _meshFenceFrameCache[key];
-        if (!frameGeo) {
-            const p1 = SHARED_GEO.meshFencePost.clone().scale(1, height, 1).translate(0, height / 2, -length / 2);
-            const p2 = SHARED_GEO.meshFencePost.clone().scale(1, height, 1).translate(0, height / 2, length / 2);
-            const rail = SHARED_GEO.meshFenceRail.clone().scale(1, 1, length).translate(0, height * 0.95, 0);
-            frameGeo = BufferGeometryUtils.mergeGeometries([p1, p2, rail], false)!;
-            p1.dispose(); p2.dispose(); rail.dispose();
-            frameGeo.userData.isSharedAsset = true;
-            _meshFenceFrameCache[key] = frameGeo;
-        }
-        const frameMesh = new THREE.Mesh(frameGeo, postMat);
-        frameMesh.castShadow = true;
-        group.add(frameMesh);
-
-        const mesh = new THREE.Mesh(SHARED_GEO.plane, meshMat);
-        mesh.scale.set(length, height * 0.9, 1);
-        mesh.rotation.y = Math.PI / 2;
-        mesh.position.set(0, height * 0.48, 0);
-        group.add(mesh);
-
-        group.userData.material = MaterialType.METAL;
-        return GeneratorUtils.freeze(group);
-    },
-
-
-
     createBarrel: (explosive: boolean = false) => {
         const group = new THREE.Group();
         const mat = explosive ? MATERIALS.barrelExplosive : MATERIALS.barrel;
@@ -494,27 +457,6 @@ export const ObjectGenerator = {
         return GeneratorUtils.freeze(group);
     },
 
-    createFire: (ctx: SectorBuildContext, x: number, z: number, y: number = 0, scale: number = 1.0) => {
-        const group = new THREE.Group();
-        group.position.set(x, y, z);
-        group.scale.setScalar(scale);
-
-        group.userData.isFire = true;
-        group.userData.effects = [
-            { type: SubEffectType.LIGHT, color: 0xff7722, intensity: 30 * scale, distance: 40 * scale, offset: _FIRE_LIGHT_OFFSET, flicker: true },
-            { type: SubEffectType.EMITTER, particle: FXParticleType.FLAME, interval: 60, count: 1, offset: _FIRE_FLAME_OFFSET, spread: 0.5, color: 0xffaa00 },
-            { type: SubEffectType.EMITTER, particle: FXParticleType.SPARK, interval: 100, count: 1, offset: _FIRE_SPARK_OFFSET, spread: 0.8, color: 0xffdd00 },
-            { type: SubEffectType.EMITTER, particle: FXParticleType.SMOKE, interval: 200, count: 1, offset: _FIRE_SMOKE_OFFSET, spread: 0.4 }
-        ];
-
-        ctx.scene.add(GeneratorUtils.freeze(group));
-        ctx.engine?.systems.worldStreamer?.registerObstacle({
-            mesh: group,
-            position: group.position,
-            radius: 0.8 * scale
-        });
-    },
-
     createHaybale: (scale: number = 1.0) => {
         const group = new THREE.Group();
         const mesh = new THREE.Mesh(SHARED_GEO.cylinder, MATERIALS.hay);
@@ -556,25 +498,6 @@ export const ObjectGenerator = {
         group.add(inst);
         group.scale.setScalar(scale);
         group.userData.material = MaterialType.WOOD;
-        return GeneratorUtils.freeze(group);
-    },
-
-    createWheatStalk: (scale: number = 1.0) => {
-        const group = new THREE.Group();
-        const height = 1.2 + Math.random() * 0.4;
-
-        const p1 = new THREE.Mesh(SHARED_GEO.stalk, MATERIALS.wheat);
-        p1.scale.y = height;
-        p1.rotation.set((Math.random() - 0.5) * 0.2, Math.random() * Math.PI, 0);
-        group.add(p1);
-
-        const p2 = new THREE.Mesh(SHARED_GEO.stalk, MATERIALS.wheat);
-        p2.scale.y = height;
-        p2.rotation.copy(p1.rotation);
-        p2.rotation.y += Math.PI / 2;
-        group.add(p2);
-
-        group.scale.setScalar(scale);
         return GeneratorUtils.freeze(group);
     },
 
@@ -1043,29 +966,6 @@ export const ObjectGenerator = {
 
         group.scale.setScalar(scale);
         return GeneratorUtils.freeze(group);
-    },
-
-    // Note: Grass should be fully handled by VegetationGenerator, but keeping this optimized just in case.
-    createGrassField: (ctx: SectorBuildContext, x: number, z: number, width: number, depth: number, count: number) => {
-        const mesh = new THREE.InstancedMesh(SHARED_GEO.cone, MATERIALS.grass, count);
-        mesh.frustumCulled = false;
-        mesh.castShadow = false;
-        mesh.receiveShadow = true;
-        GeneratorUtils.freeze(mesh);
-
-        for (let i = 0; i < count; i++) {
-            _position.set(x + (Math.random() - 0.5) * width, 0, z + (Math.random() - 0.5) * depth);
-            const scaleBase = 0.8 + Math.random() * 0.4;
-            _scale.set(scaleBase * 0.05, scaleBase * 0.4 * (0.8 + Math.random() * 0.5), scaleBase * 0.05);
-            _rotation.set(0, Math.random() * Math.PI, 0);
-            _quat.setFromEuler(_rotation);
-
-            _matrix.compose(_position, _quat, _scale);
-            mesh.setMatrixAt(i, _matrix);
-        }
-
-        mesh.instanceMatrix.needsUpdate = true;
-        ctx.scene.add(mesh);
     },
 
     createTerminal: (type: TerminalType, scale: number = 1.0) => {

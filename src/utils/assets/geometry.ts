@@ -131,9 +131,6 @@ const createFlameVolumetricGeo = () => {
 
 export const GEOMETRY = {
     bullet: new THREE.SphereGeometry(0.15, 8, 8),
-    grenade: new THREE.DodecahedronGeometry(0.3),
-    molotov: new THREE.CylinderGeometry(0.1, 0.15, 0.5, 8),
-    flashbang: new THREE.CylinderGeometry(0.1, 0.15, 0.5, 8),
     particle: new THREE.BoxGeometry(0.15, 0.15, 0.15),
     gore: new THREE.DodecahedronGeometry(0.22, 0),
     box: new THREE.BoxGeometry(1, 1, 1),
@@ -141,9 +138,6 @@ export const GEOMETRY = {
     celestialBody: new THREE.SphereGeometry(1, 16, 16),
     scrap: new THREE.OctahedronGeometry(0.3),
     stone: new THREE.DodecahedronGeometry(1),
-    treeTrunk: new THREE.CylinderGeometry(0.3, 0.5, 3.5, 7),
-    treeFirNeedles: new THREE.ConeGeometry(3, 18, 7),
-    foliageCluster: new THREE.DodecahedronGeometry(1.0, 0),
     familyRingFill: new THREE.CircleGeometry(5.0, 32),
     familyRingBorder: new THREE.RingGeometry(4.8, 5.0, 32),
     enemyRingFill: new THREE.CircleGeometry(1.0, 32),
@@ -160,32 +154,23 @@ export const GEOMETRY = {
     chestBigGlow: new THREE.PlaneGeometry(5.0, 5.0),
 
     // Combat
-    fireZone: new THREE.CircleGeometry(3.5, 16),
     blastRadius: new THREE.RingGeometry(0.05, 1, 32),
     decal: new THREE.CircleGeometry(1, 12),
     splatterDecal: createSplatterGeo(),
     scorchDecal: new THREE.CircleGeometry(1, 12),
     weatherParticle: new THREE.PlaneGeometry(0.1, 0.1),
     barrel: new THREE.CylinderGeometry(0.8, 0.8, 2.5, 10),
-    road: new THREE.PlaneGeometry(16, 300),
-    rail: new THREE.BoxGeometry(0.2, 0.2, 100),
-    sleeper: new THREE.BoxGeometry(3, 0.2, 0.5),
     plane: new THREE.PlaneGeometry(1, 1),
     aimRing: new THREE.RingGeometry(0.2, 0.25, 32),
-    landingMarker: new THREE.RingGeometry(0.95, 1.0, 64),
     ashPile: new THREE.ConeGeometry(0.6, 0.4, 8),
     shard: new THREE.TetrahedronGeometry(0.1, 0),
     shockwave: new THREE.RingGeometry(0.5, 1.5, 32),
     flame: createFlameVolumetricGeo(),
     reflexShield: new THREE.SphereGeometry(1.2, 32, 32),
-    showInPreloader: true, // Marker for preloader
     impactSplat: createImpactSplatGeo(),
     splash: createSplashGeo(),
     bloodSplatter: createBloodSplatterGeo(),
     perkShield: new THREE.CylinderGeometry(0.46, 0.86, 1.85, 24, 1, true, -Math.PI / 3, Math.PI * 0.66),
-
-    // Zombie:
-    zombieRing: new THREE.RingGeometry(0.05, 1, 32),
 
     // ---- SPECIAL EVENTS & DISCOVERY ----
     fakeBrakeGlow: (() => {

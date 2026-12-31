@@ -252,23 +252,6 @@ export const PLAYER_CHARACTER = {
 };
 
 /**
- * Maps speaker strings (from scripts/legacy systems) to SMI Enums.
- */
-export const SPEAKER_NAME_MAP: Record<string, FamilyMemberID> = {
-    'Robert': FamilyMemberID.ROBERT,
-    'Player': FamilyMemberID.ROBERT,
-    'Loke': FamilyMemberID.LOKE,
-    'Jordan': FamilyMemberID.JORDAN,
-    'Esmeralda': FamilyMemberID.ESMERALDA,
-    'Nathalie': FamilyMemberID.NATHALIE,
-    'Sotis': FamilyMemberID.SOTIS,
-    'Panter': FamilyMemberID.PANTER,
-    'Pixel': FamilyMemberID.PIXEL,
-    'Unknown': FamilyMemberID.UNKNOWN,
-    'Radio': FamilyMemberID.RADIO
-};
-
-/**
  * Maps SMI Enums to lowercase locale keys used in i18n files.
  */
 export const SPEAKER_ID_TO_KEY: Record<FamilyMemberID, string> = {

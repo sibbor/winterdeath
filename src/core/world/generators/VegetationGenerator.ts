@@ -270,11 +270,7 @@ const SHARED_GEO = {
     wheatCluster: _createWheatClusterGeo(),
     sunflowerStem: _createSunflowerStemGeo(),
     sunflowerHead: _createSunflowerPetalsGeo(),
-    sunflowerCenter: _createSunflowerCenterGeo(),
-    lilyPad: new THREE.CylinderGeometry(0.5, 0.5, 0.05, 8).scale(1, 1, 0.8),
-    lilyStem: new THREE.CylinderGeometry(0.03, 0.03, 1.5, 4).translate(0, -0.75, 0),
-    lilyFlower: new THREE.ConeGeometry(0.15, 0.2, 5),
-    seaweed: new THREE.PlaneGeometry(0.3, 3.0, 2, 4).translate(0, 1.5, 0)
+    sunflowerCenter: _createSunflowerCenterGeo()
 };
 for (const geo of Object.values(SHARED_GEO)) {
     geo.userData.isSharedAsset = true;
@@ -950,56 +946,6 @@ const _placeSunflowers = async (ctx: SectorBuildContext, region: Region, density
 
 export const VegetationGenerator = {
 
-    createWaterLily: (scale: number = 1.0) => {
-        const group = new THREE.Group();
-
-        const pad = new THREE.Mesh(SHARED_GEO.lilyPad, MATERIALS.waterLily);
-        group.add(pad);
-
-        const stem = new THREE.Mesh(SHARED_GEO.lilyStem, MATERIALS.seaweed);
-        group.add(stem);
-
-        if (Math.random() > 0.6) {
-            const flower = new THREE.Mesh(SHARED_GEO.lilyFlower, MATERIALS.waterLilyFlower);
-            flower.position.set(0.1, 0.1, 0.1);
-            flower.rotation.set(0.1, 0.1, 0.1);
-            group.add(flower);
-        }
-
-        group.scale.setScalar(scale);
-        group.userData.material = MaterialType.WOOD;
-        group.userData.mass = 0.5;
-        group.userData.floatOffset = 0.06;
-
-        GeneratorUtils.freeze(group);
-        return group;
-    },
-
-    createSeaweed: (width: number = 1.0, height: number = 2.0) => {
-        const group = new THREE.Group();
-        const mat = MATERIALS.seaweed;
-
-        const strands = 3 + Math.floor(Math.random() * 3);
-        const rand = () => Math.random();
-        for (let i = 0; i < strands; i++) {
-            const mesh = new THREE.Mesh(SHARED_GEO.seaweed, mat);
-            mesh.scale.set(width, height * 0.5, width);
-            mesh.rotation.y = rand() * Math.PI;
-            mesh.position.set((rand() - 0.5) * 0.4, 0, (rand() - 0.5) * 0.4);
-
-            mesh.userData.windPhaseX = rand() * Math.PI * 2;
-            mesh.userData.windPhaseZ = rand() * Math.PI * 2;
-            group.add(mesh);
-        }
-
-        group.userData.material = MaterialType.WOOD;
-        _v1.set(width * 0.8, height * 1.5, width * 0.8);
-        group.userData.size = _v1.clone();
-
-        GeneratorUtils.freeze(group);
-        return group;
-    },
-
     initNaturePrototypes: async (yieldToMain?: () => Promise<void>) => {
         const VARIANTS = 3;
         // SSoT Mapping: Ensure prototypes are keyed via the authoritative VTYPE_NAME array
@@ -1069,10 +1015,6 @@ export const VegetationGenerator = {
                 }
             }
         }
-    },
-
-    initPrototypes: async (yieldToMain?: () => Promise<void>) => {
-        return VegetationGenerator.initNaturePrototypes(yieldToMain);
     },
 
     createHedge: (length: number = 2.0, height: number = 1.2, thickness: number = 0.8) => {
