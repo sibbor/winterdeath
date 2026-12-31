@@ -550,7 +550,7 @@ export const VehicleGenerator = {
         return VehicleGenerator._finalize(root);
     },
 
-    createBus: (colorOverride?: number, addSnow: boolean = true) => {
+    createBus: (colorOverride?: number, addSnow: boolean = true, destructible: boolean = false) => {
         const root = new THREE.Group();
         const chassis = new THREE.Group();
         root.add(chassis);
@@ -572,22 +572,101 @@ export const VehicleGenerator = {
         const chassisY = groundClearance + (cH / 2);
         const bottomY = groundClearance;
         const topY = groundClearance + cH;
-
-        // 1. Main lower & upper Västtrafik blue body + slightly chamfered roof crown
-        VehicleGenerator._addPart(chassis, cW, cH * 0.94, cD, 0, chassisY - cH * 0.03, 0, mat);
-        VehicleGenerator._addPart(chassis, cW - 0.16 * S, 0.20 * S, cD - 0.16 * S, 0, topY - 0.04 * S, 0, mat);
-
-        // Streamlined blue roof HVAC / AC pod along middle-rear roof (matches reference photo!)
-        VehicleGenerator._addPart(chassis, 1.85 * S, 0.30 * S, 3.8 * S, 0, topY + 0.18 * S, -0.8 * S, mat);
-        VehicleGenerator._addPart(chassis, 1.65 * S, 0.14 * S, 4.2 * S, 0, topY + 0.08 * S, -0.8 * S, mat);
-
-        // 2. Continuous wraparound dark-tinted glass band (front windshield, side windows, rear window)
-        // Front upper black destination display bezel + full-height windshield
         const frontZ = cD / 2;
-        VehicleGenerator._addPart(chassis, cW - 0.18 * S, 0.48 * S, 0.06 * S, 0, topY - 0.36 * S, frontZ + 0.01, blackTrimMat);
-        VehicleGenerator._addWindow(chassis, cW - 0.22 * S, 1.24 * S, 0.06 * S, 0, chassisY + 0.10 * S, frontZ + 0.01);
+        const curbX = -(cW / 2) - 0.015 * S;
+        const winY = chassisY + 0.34 * S;
+        const winH = 1.28 * S;
 
-        // Glowing amber dot-matrix LED destination display ("Västtrafik") on front
+        // Optional destructible component grouping (for Sector 0 bus explosion: actual bus parts fly apart!)
+        const destructibleParts: THREE.Group[] = [];
+        const partMap: Record<string, { group: THREE.Group; ox: number; oy: number; oz: number }> = {};
+
+        const definePart = (key: string, ox: number, oy: number, oz: number, weight = 60, bouncy = 0.22, isTire = false) => {
+            if (!destructible) return;
+            const g = new THREE.Group();
+            g.name = `bus_part_${key}`;
+            g.position.set(ox, oy, oz);
+            g.userData.origPos = new THREE.Vector3(ox, oy, oz);
+            g.userData.origQuat = new THREE.Quaternion();
+            g.userData.weight = weight;
+            g.userData.bouncy = bouncy;
+            g.userData.isTire = isTire;
+            chassis.add(g);
+            destructibleParts.push(g);
+            partMap[key] = { group: g, ox, oy, oz };
+        };
+
+        if (destructible) {
+            definePart('chassis_floor', 0, bottomY + 0.16 * S, 0, 88, 0.14);
+            definePart('roof_panel', 0, topY - 0.08 * S, 0, 58, 0.22);
+            definePart('roof_hvac', 0, topY + 0.16 * S, -0.8 * S, 48, 0.26);
+            definePart('front_fascia', 0, chassisY, frontZ - 0.15 * S, 64, 0.20);
+            definePart('rear_wall', 0, chassisY, -frontZ + 0.15 * S, 64, 0.20);
+            definePart('curb_front', -cW * 0.46, chassisY, 4.4 * S, 52, 0.25);
+            definePart('curb_mid', -cW * 0.46, chassisY, 0.8 * S, 52, 0.25);
+            definePart('curb_rear', -cW * 0.46, chassisY, -3.5 * S, 58, 0.22);
+            definePart('driver_front', cW * 0.46, chassisY, 2.8 * S, 58, 0.22);
+            definePart('driver_rear', cW * 0.46, chassisY, -3.0 * S, 58, 0.22);
+            definePart('mirror_right', -(cW / 2 + 0.18 * S), topY - 0.48 * S, frontZ + 0.24 * S, 28, 0.36);
+            definePart('mirror_left', (cW / 2 + 0.18 * S), topY - 0.48 * S, frontZ + 0.24 * S, 28, 0.36);
+        }
+
+        const addBoxTo = (key: string, w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material) => {
+            const p = partMap[key];
+            if (p) {
+                return VehicleGenerator._addPart(p.group, w, h, d, x - p.ox, y - p.oy, z - p.oz, m);
+            }
+            return VehicleGenerator._addPart(chassis, w, h, d, x, y, z, m);
+        };
+        const addWinTo = (key: string, w: number, h: number, d: number, x: number, y: number, z: number) => {
+            const p = partMap[key];
+            if (p) {
+                return VehicleGenerator._addWindow(p.group, w, h, d, x - p.ox, y - p.oy, z - p.oz);
+            }
+            return VehicleGenerator._addWindow(chassis, w, h, d, x, y, z);
+        };
+        const addMeshTo = (key: string, mesh: THREE.Object3D, x: number, y: number, z: number) => {
+            const p = partMap[key];
+            if (p) {
+                mesh.position.set(x - p.ox, y - p.oy, z - p.oz);
+                p.group.add(mesh);
+            } else {
+                mesh.position.set(x, y, z);
+                chassis.add(mesh);
+            }
+            return mesh;
+        };
+
+        // 1. Main Västtrafik blue shell: modular walls/floor/roof when destructible, solid block when static
+        if (destructible) {
+            // Heavy floor slab
+            addBoxTo('chassis_floor', cW - 0.1 * S, 0.28 * S, cD - 0.1 * S, 0, bottomY + 0.14 * S, 0, blackTrimMat);
+            // Roof slab + roof crown
+            addBoxTo('roof_panel', cW, 0.24 * S, cD, 0, topY - 0.16 * S, 0, mat);
+            addBoxTo('roof_panel', cW - 0.16 * S, 0.18 * S, cD - 0.16 * S, 0, topY - 0.03 * S, 0, mat);
+            // Front & rear bulkheads
+            addBoxTo('front_fascia', cW, cH * 0.94, 0.35 * S, 0, chassisY - cH * 0.03, frontZ - 0.18 * S, mat);
+            addBoxTo('rear_wall', cW, cH * 0.94, 0.35 * S, 0, chassisY - cH * 0.03, -frontZ + 0.18 * S, mat);
+            // Curb side (-X) split into 3 recognizable sections (front door, mid doors, rear flank)
+            addBoxTo('curb_front', 0.26 * S, cH * 0.92, 3.0 * S, -cW / 2 + 0.13 * S, chassisY - cH * 0.03, 4.3 * S, mat);
+            addBoxTo('curb_mid', 0.26 * S, cH * 0.92, 4.2 * S, -cW / 2 + 0.13 * S, chassisY - cH * 0.03, 0.7 * S, mat);
+            addBoxTo('curb_rear', 0.26 * S, cH * 0.92, 4.4 * S, -cW / 2 + 0.13 * S, chassisY - cH * 0.03, -3.6 * S, mat);
+            // Driver side (+X) split into front & rear flanks
+            addBoxTo('driver_front', 0.26 * S, cH * 0.92, 5.8 * S, cW / 2 - 0.13 * S, chassisY - cH * 0.03, 2.8 * S, mat);
+            addBoxTo('driver_rear', 0.26 * S, cH * 0.92, 5.8 * S, cW / 2 - 0.13 * S, chassisY - cH * 0.03, -3.0 * S, mat);
+        } else {
+            VehicleGenerator._addPart(chassis, cW, cH * 0.94, cD, 0, chassisY - cH * 0.03, 0, mat);
+            VehicleGenerator._addPart(chassis, cW - 0.16 * S, 0.20 * S, cD - 0.16 * S, 0, topY - 0.04 * S, 0, mat);
+        }
+
+        // Streamlined blue roof HVAC / AC pod along middle-rear roof
+        addBoxTo('roof_hvac', 1.85 * S, 0.30 * S, 3.8 * S, 0, topY + 0.18 * S, -0.8 * S, mat);
+        addBoxTo('roof_hvac', 1.65 * S, 0.14 * S, 4.2 * S, 0, topY + 0.08 * S, -0.8 * S, mat);
+
+        // 2. Front face (+Z): black LED bezel, windshield, glowing "Västtrafik" LED, Volvo grille, wipers, headlights & plate
+        addBoxTo('front_fascia', cW - 0.18 * S, 0.48 * S, 0.06 * S, 0, topY - 0.36 * S, frontZ + 0.01, blackTrimMat);
+        addWinTo('front_fascia', cW - 0.22 * S, 1.24 * S, 0.06 * S, 0, chassisY + 0.10 * S, frontZ + 0.01);
+
         if (vtTex) {
             const ledMat = new THREE.MeshStandardMaterial({
                 map: vtTex.frontLed,
@@ -597,44 +676,38 @@ export const VehicleGenerator = {
                 roughness: 0.25
             });
             const frontLed = new THREE.Mesh(new THREE.PlaneGeometry(2.75 * S, 0.38 * S), ledMat);
-            frontLed.position.set(0, topY - 0.36 * S, frontZ + 0.055 * S);
-            chassis.add(frontLed);
+            addMeshTo('front_fascia', frontLed, 0, topY - 0.36 * S, frontZ + 0.055 * S);
         } else {
             const frontSign = createSignMesh("Västtrafik", 2.4 * S, 0.42 * S, '#ffaa00', '#000000');
-            frontSign.position.set(0, topY - 0.36 * S, frontZ + 0.04 * S);
-            chassis.add(frontSign);
+            addMeshTo('front_fascia', frontSign, 0, topY - 0.36 * S, frontZ + 0.04 * S);
         }
 
         // Front Volvo grille panel: iconic diagonal chrome slash + silver Volvo emblem
         const grilleY = bottomY + 0.56 * S;
         const slash = new THREE.Mesh(new THREE.BoxGeometry(0.95 * S, 0.06 * S, 0.05 * S), chromeMat);
         slash.rotation.z = 0.62;
-        slash.position.set(0, grilleY, frontZ + 0.03 * S);
-        chassis.add(slash);
-        VehicleGenerator._addPart(chassis, 0.22 * S, 0.22 * S, 0.06 * S, 0, grilleY, frontZ + 0.035 * S, chromeMat);
-        // Subtle horizontal front service-hatch seam lines
-        VehicleGenerator._addPart(chassis, 2.0 * S, 0.03 * S, 0.03 * S, 0, bottomY + 0.84 * S, frontZ + 0.02 * S, blackTrimMat);
-        VehicleGenerator._addPart(chassis, 2.0 * S, 0.03 * S, 0.03 * S, 0, bottomY + 0.36 * S, frontZ + 0.02 * S, blackTrimMat);
+        addMeshTo('front_fascia', slash, 0, grilleY, frontZ + 0.03 * S);
+        addBoxTo('front_fascia', 0.22 * S, 0.22 * S, 0.06 * S, 0, grilleY, frontZ + 0.035 * S, chromeMat);
+        addBoxTo('front_fascia', 2.0 * S, 0.03 * S, 0.03 * S, 0, bottomY + 0.84 * S, frontZ + 0.02 * S, blackTrimMat);
+        addBoxTo('front_fascia', 2.0 * S, 0.03 * S, 0.03 * S, 0, bottomY + 0.36 * S, frontZ + 0.02 * S, blackTrimMat);
 
         // Dual long black diagonal windshield wipers resting in V-shape
         for (const wx of [-0.55 * S, 0.55 * S]) {
             const wiper = new THREE.Mesh(new THREE.BoxGeometry(0.055 * S, 1.05 * S, 0.05 * S), blackTrimMat);
             wiper.rotation.z = wx < 0 ? -0.34 : 0.34;
-            wiper.position.set(wx * 0.72, chassisY - 0.06 * S, frontZ + 0.05 * S);
-            chassis.add(wiper);
+            addMeshTo('front_fascia', wiper, wx * 0.72, chassisY - 0.06 * S, frontZ + 0.05 * S);
         }
 
-        // Front recessed dark headlight housings + low bumper headlights (registered for VehicleSystem!)
+        // Front recessed dark headlight housings + low bumper headlights
         const hlY = bottomY + 0.56 * S;
         const hlMeshes: THREE.Mesh[] = [];
         for (const side of [-1, 1]) {
             const hx = side * (cW / 2 - 0.42 * S);
-            VehicleGenerator._addPart(chassis, 0.62 * S, 0.22 * S, 0.05 * S, hx, hlY, frontZ + 0.015 * S, blackTrimMat);
+            addBoxTo('front_fascia', 0.62 * S, 0.22 * S, 0.05 * S, hx, hlY, frontZ + 0.015 * S, blackTrimMat);
             const hl = new THREE.Mesh(SHARED_GEOMETRIES.box, MATERIALS.vehicleHeadlight);
             hl.scale.set(0.38 * S, 0.14 * S, 0.06 * S);
-            hl.position.set(hx - side * 0.06 * S, hlY, frontZ + 0.03 * S);
             hl.name = 'headlights';
-            chassis.add(hl);
+            addMeshTo('front_fascia', hl, hx - side * 0.06 * S, hlY, frontZ + 0.03 * S);
             hlMeshes.push(hl);
         }
         if (!root.userData.lights) root.userData.lights = {};
@@ -644,56 +717,56 @@ export const VehicleGenerator = {
         if (vtTex) {
             const plateMat = new THREE.MeshStandardMaterial({ map: vtTex.licensePlate, roughness: 0.45, metalness: 0.1 });
             const frontPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.85 * S, 0.21 * S), plateMat);
-            frontPlate.position.set(0, bottomY + 0.18 * S, frontZ + 0.03 * S);
-            chassis.add(frontPlate);
+            addMeshTo('front_fascia', frontPlate, 0, bottomY + 0.18 * S, frontZ + 0.03 * S);
             const rearPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.85 * S, 0.21 * S), plateMat);
             rearPlate.rotation.y = Math.PI;
-            rearPlate.position.set(0, bottomY + 0.30 * S, -frontZ - 0.03 * S);
-            chassis.add(rearPlate);
+            addMeshTo('rear_wall', rearPlate, 0, bottomY + 0.30 * S, -frontZ - 0.03 * S);
         }
 
         // Tall black bus side mirrors extending forward from top front corners
         for (const side of [-1, 1]) {
+            const mKey = side === -1 ? 'mirror_right' : 'mirror_left';
             const mx = side * (cW / 2 + 0.22 * S);
-            // Upper arm
-            VehicleGenerator._addPart(chassis, 0.32 * S, 0.06 * S, 0.38 * S, side * (cW / 2 + 0.08 * S), topY - 0.32 * S, frontZ + 0.16 * S, blackTrimMat);
-            // Vertical mirror housing
-            VehicleGenerator._addPart(chassis, 0.16 * S, 0.52 * S, 0.14 * S, mx, topY - 0.56 * S, frontZ + 0.30 * S, blackTrimMat);
-            // Subtle yellow "L" / curb-side marker on right (-X) mirror back
+            addBoxTo(mKey, 0.32 * S, 0.06 * S, 0.38 * S, side * (cW / 2 + 0.08 * S), topY - 0.32 * S, frontZ + 0.16 * S, blackTrimMat);
+            addBoxTo(mKey, 0.16 * S, 0.52 * S, 0.14 * S, mx, topY - 0.56 * S, frontZ + 0.30 * S, blackTrimMat);
             if (side === -1) {
-                VehicleGenerator._addPart(chassis, 0.10 * S, 0.26 * S, 0.03 * S, mx, topY - 0.56 * S, frontZ + 0.37 * S, yellowAccentMat);
+                addBoxTo(mKey, 0.10 * S, 0.26 * S, 0.03 * S, mx, topY - 0.56 * S, frontZ + 0.37 * S, yellowAccentMat);
             }
         }
 
         // 3. Continuous flush dark-tinted side window bands + slim black mullions
-        const winY = chassisY + 0.34 * S;
-        const winH = 1.28 * S;
-        // Driver side (+X): full continuous glass strip
-        VehicleGenerator._addWindow(chassis, 0.05 * S, winH, cD - 0.7 * S, (cW / 2) + 0.005 * S, winY, -0.05 * S);
-        // Curb side (-X): continuous glass strip with glazed front door & double middle doors
-        VehicleGenerator._addWindow(chassis, 0.05 * S, winH, cD - 0.7 * S, -(cW / 2) - 0.005 * S, winY, -0.05 * S);
+        if (destructible) {
+            addWinTo('driver_front', 0.05 * S, winH, 5.5 * S, (cW / 2) + 0.005 * S, winY, 2.8 * S);
+            addWinTo('driver_rear', 0.05 * S, winH, 5.5 * S, (cW / 2) + 0.005 * S, winY, -3.0 * S);
+            addWinTo('curb_front', 0.05 * S, winH, 2.8 * S, -(cW / 2) - 0.005 * S, winY, 4.3 * S);
+            addWinTo('curb_mid', 0.05 * S, winH, 4.1 * S, -(cW / 2) - 0.005 * S, winY, 0.7 * S);
+            addWinTo('curb_rear', 0.05 * S, winH, 4.3 * S, -(cW / 2) - 0.005 * S, winY, -3.6 * S);
+        } else {
+            VehicleGenerator._addWindow(chassis, 0.05 * S, winH, cD - 0.7 * S, (cW / 2) + 0.005 * S, winY, -0.05 * S);
+            VehicleGenerator._addWindow(chassis, 0.05 * S, winH, cD - 0.7 * S, -(cW / 2) - 0.005 * S, winY, -0.05 * S);
+        }
 
         // Slim vertical black mullions dividing the side glass panes
         for (const mz of [4.2, 2.3, -0.6, -2.5, -4.3]) {
-            VehicleGenerator._addPart(chassis, 0.07 * S, winH + 0.04 * S, 0.07 * S, (cW / 2) + 0.01 * S, winY, mz * S, blackTrimMat);
-            VehicleGenerator._addPart(chassis, 0.07 * S, winH + 0.04 * S, 0.07 * S, -(cW / 2) - 0.01 * S, winY, mz * S, blackTrimMat);
+            const dKey = mz >= 0 ? 'driver_front' : 'driver_rear';
+            const cKey = mz > 2.8 ? 'curb_front' : (mz > -1.4 ? 'curb_mid' : 'curb_rear');
+            addBoxTo(dKey, 0.07 * S, winH + 0.04 * S, 0.07 * S, (cW / 2) + 0.01 * S, winY, mz * S, blackTrimMat);
+            addBoxTo(cKey, 0.07 * S, winH + 0.04 * S, 0.07 * S, -(cW / 2) - 0.01 * S, winY, mz * S, blackTrimMat);
         }
 
         // Curb side (-X): Full-height glazed front boarding door (z = +4.95*S) + yellow step edge
-        const curbX = -(cW / 2) - 0.015 * S;
-        VehicleGenerator._addPart(chassis, 0.06 * S, cH * 0.86, 1.15 * S, curbX, chassisY - 0.05 * S, 4.95 * S, blackTrimMat);
-        VehicleGenerator._addWindow(chassis, 0.08 * S, cH * 0.78, 0.96 * S, curbX - 0.005 * S, chassisY - 0.04 * S, 4.95 * S);
-        VehicleGenerator._addPart(chassis, 0.08 * S, 0.06 * S, 1.05 * S, curbX - 0.005 * S, bottomY + 0.04 * S, 4.95 * S, yellowAccentMat);
+        addBoxTo('curb_front', 0.06 * S, cH * 0.86, 1.15 * S, curbX, chassisY - 0.05 * S, 4.95 * S, blackTrimMat);
+        addWinTo('curb_front', 0.08 * S, cH * 0.78, 0.96 * S, curbX - 0.005 * S, chassisY - 0.04 * S, 4.95 * S);
+        addBoxTo('curb_front', 0.08 * S, 0.06 * S, 1.05 * S, curbX - 0.005 * S, bottomY + 0.04 * S, 4.95 * S, yellowAccentMat);
 
         // Curb side (-X): Tall double middle exit doors (z = +0.55*S) with iconic orange vertical trim!
         const midDoorZ = 0.55 * S;
-        VehicleGenerator._addPart(chassis, 0.06 * S, cH * 0.86, 1.55 * S, curbX, chassisY - 0.05 * S, midDoorZ, blackTrimMat);
-        VehicleGenerator._addWindow(chassis, 0.08 * S, cH * 0.78, 1.38 * S, curbX - 0.005 * S, chassisY - 0.04 * S, midDoorZ);
-        // Orange vertical door leaf edges & top header (matches reference photo!)
-        VehicleGenerator._addPart(chassis, 0.09 * S, cH * 0.78, 0.06 * S, curbX - 0.01 * S, chassisY - 0.04 * S, midDoorZ, orangeDoorMat);
-        VehicleGenerator._addPart(chassis, 0.09 * S, 0.06 * S, 1.44 * S, curbX - 0.01 * S, chassisY + cH * 0.35, midDoorZ, orangeDoorMat);
+        addBoxTo('curb_mid', 0.06 * S, cH * 0.86, 1.55 * S, curbX, chassisY - 0.05 * S, midDoorZ, blackTrimMat);
+        addWinTo('curb_mid', 0.08 * S, cH * 0.78, 1.38 * S, curbX - 0.005 * S, chassisY - 0.04 * S, midDoorZ);
+        addBoxTo('curb_mid', 0.09 * S, cH * 0.78, 0.06 * S, curbX - 0.01 * S, chassisY - 0.04 * S, midDoorZ, orangeDoorMat);
+        addBoxTo('curb_mid', 0.09 * S, 0.06 * S, 1.44 * S, curbX - 0.01 * S, chassisY + cH * 0.35, midDoorZ, orangeDoorMat);
 
-        // Side amber LED destination sign ("Västtrafik") inside upper curb-side window ahead of middle doors
+        // Side amber LED destination sign ("Västtrafik") + side livery decals
         if (vtTex) {
             const sideLedMat = new THREE.MeshStandardMaterial({
                 map: vtTex.sideLed,
@@ -704,25 +777,21 @@ export const VehicleGenerator = {
             });
             const sideLed = new THREE.Mesh(new THREE.PlaneGeometry(1.15 * S, 0.26 * S), sideLedMat);
             sideLed.rotation.y = -Math.PI / 2;
-            sideLed.position.set(curbX - 0.03 * S, topY - 0.42 * S, 2.95 * S);
-            chassis.add(sideLed);
+            addMeshTo('curb_mid', sideLed, curbX - 0.03 * S, topY - 0.42 * S, 2.35 * S);
 
-            // Signature Västtrafik geometric diagonal light-blue side livery decals on both lower flanks
             const livMatR = new THREE.MeshStandardMaterial({ map: vtTex.sideLiveryRight, transparent: true, roughness: 0.45, depthWrite: false });
             const livRight = new THREE.Mesh(new THREE.PlaneGeometry(cD * 0.86, cH * 0.38), livMatR);
             livRight.rotation.y = -Math.PI / 2;
-            livRight.position.set(-(cW / 2) - 0.012 * S, bottomY + cH * 0.21, -0.45 * S);
-            chassis.add(livRight);
+            addMeshTo('curb_rear', livRight, -(cW / 2) - 0.012 * S, bottomY + cH * 0.21, -0.45 * S);
 
             const livMatL = new THREE.MeshStandardMaterial({ map: vtTex.sideLiveryLeft, transparent: true, roughness: 0.45, depthWrite: false });
             const livLeft = new THREE.Mesh(new THREE.PlaneGeometry(cD * 0.86, cH * 0.38), livMatL);
             livLeft.rotation.y = Math.PI / 2;
-            livLeft.position.set((cW / 2) + 0.012 * S, bottomY + cH * 0.21, -0.45 * S);
-            chassis.add(livLeft);
+            addMeshTo('driver_rear', livLeft, (cW / 2) + 0.012 * S, bottomY + cH * 0.21, -0.45 * S);
         }
 
         // 4. Rear face (-Z): tinted rear window, glowing "159" amber LED display, and low red taillights
-        VehicleGenerator._addWindow(chassis, cW - 0.35 * S, 0.92 * S, 0.06 * S, 0, chassisY + 0.38 * S, -frontZ - 0.005 * S);
+        addWinTo('rear_wall', cW - 0.35 * S, 0.92 * S, 0.06 * S, 0, chassisY + 0.38 * S, -frontZ - 0.005 * S);
         if (vtTex) {
             const backLedMat = new THREE.MeshStandardMaterial({
                 map: vtTex.backLed,
@@ -733,17 +802,14 @@ export const VehicleGenerator = {
             });
             const backLed = new THREE.Mesh(new THREE.PlaneGeometry(0.95 * S, 0.38 * S), backLedMat);
             backLed.rotation.y = Math.PI;
-            backLed.position.set(0, topY - 0.34 * S, -frontZ - 0.04 * S);
-            chassis.add(backLed);
+            addMeshTo('rear_wall', backLed, 0, topY - 0.34 * S, -frontZ - 0.04 * S);
         }
-        // Low vertical rear brake lights (registered for VehicleSystem!)
         const blMeshes: THREE.Mesh[] = [];
         for (const side of [-1, 1]) {
             const bl = new THREE.Mesh(SHARED_GEOMETRIES.box, MATERIALS.vehicleBrakeLight);
             bl.scale.set(0.18 * S, 0.52 * S, 0.05 * S);
-            bl.position.set(side * (cW / 2 - 0.24 * S), bottomY + 0.62 * S, -frontZ - 0.02 * S);
             bl.name = side < 0 ? 'brake_light_left' : 'brake_light_right';
-            chassis.add(bl);
+            addMeshTo('rear_wall', bl, side * (cW / 2 - 0.24 * S), bottomY + 0.62 * S, -frontZ - 0.02 * S);
             blMeshes.push(bl);
         }
         root.userData.lights.brake = { material: MATERIALS.vehicleBrakeLight, meshes: blMeshes };
@@ -754,12 +820,43 @@ export const VehicleGenerator = {
         const wheelX = 1.54 * S;
         const frontWheelZ = 3.55 * S;
         const rearWheelZ = -3.35 * S;
+
+        if (destructible) {
+            const wheelDefs: Array<[string, number, number]> = [
+                ['wheel_fr', -wheelX, frontWheelZ],
+                ['wheel_fl', wheelX, frontWheelZ],
+                ['wheel_rr', -wheelX, rearWheelZ],
+                ['wheel_rl', wheelX, rearWheelZ]
+            ];
+            for (const [wKey, wx, wz] of wheelDefs) {
+                const side = wx < 0 ? -1 : 1;
+                definePart(wKey, wx, wheelR, wz, 34, 0.52, true);
+                const wGroup = partMap[wKey].group;
+                const tire = new THREE.Mesh(SHARED_GEOMETRIES.tire16, MATERIALS.vehicleTire);
+                tire.rotation.z = Math.PI / 2;
+                tire.scale.set(wheelR, wheelW, wheelR);
+                tire.castShadow = true;
+                wGroup.add(tire);
+
+                const hub = new THREE.Mesh(SHARED_GEOMETRIES.tire12, chromeMat);
+                hub.rotation.z = Math.PI / 2;
+                hub.scale.set(wheelR * 0.56, 0.08 * S, wheelR * 0.56);
+                hub.position.set(side * (wheelW * 0.48), 0, 0);
+                wGroup.add(hub);
+
+                // Dark wheel arch housing attached to nearest flank
+                const archKey = side < 0 ? (wz > 0 ? 'curb_front' : 'curb_rear') : (wz > 0 ? 'driver_front' : 'driver_rear');
+                addBoxTo(archKey, 0.14 * S, 1.05 * S, 1.55 * S, side * (cW / 2 - 0.04 * S), wheelR + 0.08 * S, wz, blackTrimMat);
+            }
+            root.userData.destructibleParts = destructibleParts;
+            root.userData.material = MaterialType.METAL;
+            return root;
+        }
+
         VehicleGenerator._addTires(root, 4, wheelR, wheelW, wheelX, frontWheelZ, rearWheelZ);
         for (const wz of [frontWheelZ, rearWheelZ]) {
             for (const side of [-1, 1]) {
-                // Dark wheel arch housing
                 VehicleGenerator._addPart(chassis, 0.14 * S, 1.05 * S, 1.55 * S, side * (cW / 2 - 0.04 * S), wheelR + 0.08 * S, wz, blackTrimMat);
-                // Bright silver Volvo wheel rim / hubcap
                 const hub = new THREE.Mesh(SHARED_GEOMETRIES.tire12, chromeMat);
                 hub.rotation.z = Math.PI / 2;
                 hub.scale.set(wheelR * 0.56, 0.08 * S, wheelR * 0.56);

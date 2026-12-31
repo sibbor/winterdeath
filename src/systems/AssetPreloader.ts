@@ -639,6 +639,20 @@ export const AssetPreloader = {
 
         // Fast shader-program deduplication while populating shared pool
         const add = (obj: THREE.Object3D, createInstanced: boolean = false, forceShadow: boolean = false) => {
+            // Strip any embedded PointLights from warmup prototypes so _dummyScene's NUM_POINT_LIGHTS
+            // always matches live gameplay 1:1 (MAX_VISIBLE_LIGHTS + 1)!
+            const embeddedLights: THREE.Object3D[] = [];
+            _traverseStack.length = 0;
+            _traverseStack.push(obj);
+            while (_traverseStack.length > 0) {
+                const curr = _traverseStack.pop() as any;
+                if (curr.isPointLight) embeddedLights.push(curr);
+                for (let c = 0; c < curr.children.length; c++) _traverseStack.push(curr.children[c]);
+            }
+            for (let l = 0; l < embeddedLights.length; l++) {
+                embeddedLights[l].parent?.remove(embeddedLights[l]);
+            }
+
             let hasUniqueMat = false;
             _traverseStack.length = 0;
             _traverseStack.push(obj);
@@ -772,8 +786,10 @@ export const AssetPreloader = {
         add(ObjectGenerator.createStreetLamp(), true, true);
         add(ObjectGenerator.createFence(), true, true);
 
-        // POI - Representative complex building & campfire
+        // POI - Representative complex buildings (brick/bump, emissive signs, transparent glass stairwell) & campfire
         add(PoiGenerator.createChurch(), false, true);
+        add(PoiGenerator.createGroceryStore(), false, true);
+        add(PoiGenerator.createGym(), false, true);
         add(PoiGenerator.createCampfire(), false, true);
 
         // Zombie & articulated civilian corpse material warmup
@@ -791,8 +807,9 @@ export const AssetPreloader = {
         add(createWildlifeModel(WildlifeSpecies.CHICKEN, 0), false, true);
         add(createWildlifeModel(WildlifeSpecies.FISH, 0), false, false);
 
-        // Representative vehicle shaders (standard car + boat)
+        // Representative vehicle shaders (standard car, Västtrafik bus with LED/livery, boat)
         add(VehicleGenerator.createVehicle(VehicleID.STATION_WAGON as any), false, true);
+        add(VehicleGenerator.createBus(0x26a0de, false), false, true);
         add(VehicleGenerator.createBoat(), false, true);
 
         // Player (includes all 12 weapons + laserSight + standard flat-shaded materials)

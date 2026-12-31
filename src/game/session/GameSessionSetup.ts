@@ -302,6 +302,39 @@ export class GameSessionSetup {
             FXSystem.preload(scene);
             await yielder();
 
+            // Convert any raw static PointLights embedded in POIs/buildings into pooled LightSystem LogicalLights
+            // so WebGL NUM_POINT_LIGHTS stays 100% constant (prevents runtime shader recompilation stutters!).
+            scene.updateMatrixWorld(true);
+            const rawStaticLights: THREE.PointLight[] = [];
+            scene.traverse((obj) => {
+                if (
+                    obj instanceof THREE.PointLight &&
+                    !obj.userData?.isProxy &&
+                    !obj.userData?.keepRawLight &&
+                    obj.name !== 'PLAYER_RIM_LIGHT' &&
+                    obj.parent &&
+                    obj.parent !== scene &&
+                    obj.parent !== playerGroup
+                ) {
+                    rawStaticLights.push(obj);
+                }
+            });
+            for (let i = 0; i < rawStaticLights.length; i++) {
+                const pl = rawStaticLights[i];
+                const worldPos = new THREE.Vector3();
+                pl.getWorldPosition(worldPos);
+                sectorBuildContext.dynamicLights.push({
+                    isLogicalLight: true,
+                    position: worldPos,
+                    color: pl.color.getHex(),
+                    intensity: pl.intensity,
+                    distance: pl.distance || 16,
+                    decay: pl.decay ?? 1.5,
+                    castShadow: false
+                } as any);
+                pl.parent?.remove(pl);
+            }
+
             // VINTERDÖD FIX: Ensure static light buckets are optimized post-build
             engine.systems.light?.rebuildBuckets(sectorBuildContext.dynamicLights);
             state.world.lights.push(...sectorBuildContext.dynamicLights);

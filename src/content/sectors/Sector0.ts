@@ -133,7 +133,8 @@ const SPOTS_ARRAY = [
 async function createExplodingBus(ctx: any) {
     const { scene } = ctx;
 
-    const bus = VehicleGenerator.createBus(0x009ddb, false);
+    // Build destructible Västtrafik bus so its actual 3D components (roof, HVAC, nose/grille, doors, livery flanks, mirrors & 4 wheels) blast apart!
+    const bus = VehicleGenerator.createBus(0x26a0de, false, true);
     bus.position.set(LOCATIONS.TRIGGERS.BUS.x, LOCATIONS.TRIGGERS.BUS.y, LOCATIONS.TRIGGERS.BUS.z);
     bus.rotation.set(Math.PI / 2, Math.PI / 2, 0);
 
@@ -163,39 +164,21 @@ async function createExplodingBus(ctx: any) {
     });
     bus.userData.isInteractable = false;
 
-    // Store references
+    // Store references & Zero-GC physics state for the actual destructible bus components
+    const parts: THREE.Group[] = bus.userData.destructibleParts || [];
+    const partCount = parts.length;
     (ctx as any).busObject = bus;
     (ctx as any).busColMesh = colMesh;
     (ctx as any).busCenter = busCenter.clone();
     (ctx as any).busSize = busSize.clone();
     (ctx as any).busObstacle = obstacle_bus;
-
-    // Rubble
-    const rubble = await SectorBuilder.spawnRubble(ctx, EXPLODING_BUS_POS.x, EXPLODING_BUS_POS.z, 20, MATERIALS.busBlue, Math.PI);
-    rubble.position.set(0, 0, 0);
-    rubble.visible = false; // [VINTERDÖD FIX] Keep hidden until explosion
-    rubble.frustumCulled = false;
-    rubble.userData.active = false;
-    rubble.userData.hasLanded = new Uint8Array(rubble.count);
-    rubble.userData.positions = new Float32Array(rubble.count * 3);
-    rubble.userData.velocities = new Float32Array(rubble.count * 3);
-    (ctx as any).busRubble = rubble;
-
-    // Tires (4 bouncing tires)
-    const tireGeo = new THREE.DodecahedronGeometry(0.8, 1);
-    const tireMat = MATERIALS.vehicleTire;
-    const tires = new THREE.InstancedMesh(tireGeo, tireMat, 4);
-    tires.position.set(0, 0, 0);
-    tires.visible = false;
-    tires.userData.active = false;
-    tires.userData.hasLanded = new Uint8Array(4);
-    tires.userData.positions = new Float32Array(4 * 3);
-    tires.userData.velocities = new Float32Array(4 * 3);
-    tires.userData.rotations = new Float32Array(4 * 3);
-    tires.userData.spin = new Float32Array(4 * 3);
-    tires.userData.scales = new Float32Array(4).fill(1.0);
-    scene.add(tires);
-    (ctx as any).busTires = tires;
+    (ctx as any).busDebrisParts = {
+        parts,
+        active: false,
+        hasLanded: new Uint8Array(partCount),
+        velocities: new Float32Array(partCount * 3),
+        spin: new Float32Array(partCount * 3)
+    };
 
     // Zero-GC Pre-allocation: Bus Explosion Ring
     const busExplosionRing = new THREE.Mesh(GEOMETRY.busExplosionRing, MATERIALS.busExplosionRing);
@@ -242,12 +225,62 @@ function explodeBus(delta: number, simTime: number, renderTime: number, gameStat
             events.makeNoise(_busOriginalPos, NoiseType.OTHER, 100);
         }
 
-        // (Re)move the bus object
+        // Detach the actual Västtrafik bus components into world space & blast them outward!
         const _busObj = (ctx as any).busObject as THREE.Object3D | null;
+        const debris = (ctx as any).busDebrisParts as {
+            parts: THREE.Group[];
+            active: boolean;
+            hasLanded: Uint8Array;
+            velocities: Float32Array;
+            spin: Float32Array;
+        } | undefined;
+
         if (_busObj) {
-            _busObj.traverse((child) => {
-                child.matrixAutoUpdate = true;
-            });
+            _busObj.updateMatrixWorld(true);
+        }
+
+        if (debris && debris.parts.length > 0 && ctx.scene) {
+            debris.active = true;
+            debris.hasLanded.fill(0);
+
+            for (let i = 0; i < debris.parts.length; i++) {
+                const part = debris.parts[i];
+                const ix = i * 3;
+                part.traverse((child) => { child.matrixAutoUpdate = true; });
+                // Preserve exact world position & orientation on the tipped-over bus at the instant of detonation
+                ctx.scene.attach(part);
+                part.visible = true;
+
+                const isTire = !!part.userData.isTire;
+                const isFloor = part.name === 'bus_part_chassis_floor';
+
+                // Blast vector radiates naturally outward from the bus center + strong upward lift
+                _v1.copy(part.position).sub(_busOriginalPos);
+                if (_v1.lengthSq() < 0.04) {
+                    const ang = (i / debris.parts.length) * Math.PI * 2;
+                    _v1.set(Math.cos(ang), 0.5, Math.sin(ang));
+                }
+                _v1.x += (Math.random() - 0.5) * 3.5;
+                _v1.z += (Math.random() - 0.5) * 3.5;
+                _v1.y = isTire ? (3.5 + Math.random() * 2.5) : (isFloor ? 1.8 : (2.6 + Math.random() * 2.6));
+                _v1.normalize();
+
+                const speed = isTire
+                    ? (22 + Math.random() * 14)
+                    : (isFloor ? (8 + Math.random() * 5) : (16 + Math.random() * 18));
+                debris.velocities[ix] = _v1.x * speed;
+                debris.velocities[ix + 1] = _v1.y * speed;
+                debris.velocities[ix + 2] = _v1.z * speed;
+
+                const spinScale = isTire ? 14 : (isFloor ? 3 : 8);
+                debris.spin[ix] = (Math.random() - 0.5) * spinScale;
+                debris.spin[ix + 1] = (Math.random() - 0.5) * spinScale;
+                debris.spin[ix + 2] = (Math.random() - 0.5) * spinScale;
+            }
+        }
+
+        // Move the now-empty parent bus anchor away (clears bus fire/interactable anchor)
+        if (_busObj) {
             _busObj.position.set(0, -1000, 0);
             _busObj.updateMatrixWorld(true);
         }
@@ -266,70 +299,6 @@ function explodeBus(delta: number, simTime: number, renderTime: number, gameStat
                     _obsArray[i] = _obsArray[_obsArray.length - 1];
                     _obsArray.pop();
                     break;
-                }
-            }
-        }
-
-        // Bus rubble (actual explosion)
-        const rMesh = (ctx as any).busRubble;
-        if (rMesh) {
-            rMesh.position.set(0, 0, 0);
-            rMesh.visible = true;
-            rMesh.userData.active = true;
-            if (rMesh.userData.hasLanded) rMesh.userData.hasLanded.fill(0);
-
-            const debrisData = rMesh.userData;
-
-            for (let i = 0; i < rMesh.count; i++) {
-                const ix = i * 3;
-                const arcAngle = Math.random() * Math.PI * 2;
-                const power = 1.5 + Math.random();
-                const dirX = Math.cos(arcAngle) * power;
-                const dirZ = Math.sin(arcAngle) * power;
-                const dirY = 3.0 + Math.random() * 4.0; // More vertical burst
-                const speed = 15 + Math.random() * 25;
-
-                _v1.set(dirX, dirY, dirZ).normalize().multiplyScalar(speed);
-                debrisData.velocities[ix] = _v1.x;
-                debrisData.velocities[ix + 1] = _v1.y;
-                debrisData.velocities[ix + 2] = _v1.z;
-
-                debrisData.positions[ix] = EXPLODING_BUS_POS.x + (Math.random() - 0.5) * 8;
-                debrisData.positions[ix + 1] = EXPLODING_BUS_POS.y + 1 + Math.random() * 2;
-                debrisData.positions[ix + 2] = EXPLODING_BUS_POS.z + (Math.random() - 0.5) * 8;
-
-                if (!debrisData.spin) debrisData.spin = new Float32Array(rMesh.count * 3);
-                if (!debrisData.rotations) debrisData.rotations = new Float32Array(rMesh.count * 3);
-
-                debrisData.spin[ix] = (Math.random() - 0.5) * 20;
-                debrisData.spin[ix + 1] = (Math.random() - 0.5) * 20;
-                debrisData.spin[ix + 2] = (Math.random() - 0.5) * 20;
-            }
-
-            // Tires:
-            const tires = (ctx as any).busTires;
-            if (tires) {
-                tires.position.set(0, 0, 0);
-                tires.visible = true;
-                tires.userData.active = true;
-                const tData = tires.userData;
-                tData.hasLanded.fill(0);
-
-                for (let i = 0; i < 4; i++) {
-                    const ix = i * 3;
-                    tData.positions[ix] = EXPLODING_BUS_POS.x + (Math.random() - 0.5) * 4;
-                    tData.positions[ix + 1] = EXPLODING_BUS_POS.y + 2;
-                    tData.positions[ix + 2] = EXPLODING_BUS_POS.z + (Math.random() - 0.5) * 4;
-
-                    const angle = Math.random() * Math.PI * 2;
-                    const tSpeed = 20 + Math.random() * 15;
-                    tData.velocities[ix] = Math.cos(angle) * tSpeed * 0.5;
-                    tData.velocities[ix + 1] = 18 + Math.random() * 12;
-                    tData.velocities[ix + 2] = Math.sin(angle) * tSpeed * 0.5;
-
-                    tData.spin[ix] = (Math.random() - 0.5) * 30;
-                    tData.spin[ix + 1] = (Math.random() - 0.5) * 30;
-                    tData.spin[ix + 2] = (Math.random() - 0.5) * 30;
                 }
             }
         }
@@ -505,7 +474,7 @@ const busExplosionEvent: SectorEvent = {
 
             explodeBus(delta, simTime, renderTime, gameState, eventState, ctx.ctx, ctx);
 
-            if (elapsed > 10000 || (elapsed > 1000 && (!(ctx.ctx as any).busRubble?.userData.active))) {
+            if (elapsed > 10000 || (elapsed > 1000 && (!(ctx.ctx as any).busDebrisParts?.active))) {
                 eventState[KEYS.busEventState] = 9;
                 eventState[KEYS.busEventTimer] = simTime;
 
@@ -577,23 +546,23 @@ const busExplosionEvent: SectorEvent = {
         eventState[KEYS.busExplosionTime] = 0;
 
         const bus = (ctx as any).busObject;
+        const debris = (ctx as any).busDebrisParts;
         if (bus) {
             bus.position.set(LOCATIONS.TRIGGERS.BUS.x, LOCATIONS.TRIGGERS.BUS.y, LOCATIONS.TRIGGERS.BUS.z);
+            bus.rotation.set(Math.PI / 2, Math.PI / 2, 0);
             bus.userData.isInteractable = false;
-        }
-
-        const rubble = (ctx as any).busRubble;
-        if (rubble) {
-            rubble.visible = false;
-            rubble.position.y = -1000;
-            if (rubble.userData) rubble.userData.active = false;
-        }
-
-        const tires = (ctx as any).busTires;
-        if (tires) {
-            tires.visible = false;
-            tires.position.y = -1000;
-            if (tires.userData) tires.userData.active = false;
+            const chassis = bus.userData.chassis as THREE.Group | undefined;
+            if (debris && chassis) {
+                debris.active = false;
+                for (let i = 0; i < debris.parts.length; i++) {
+                    const part = debris.parts[i];
+                    chassis.add(part);
+                    if (part.userData.origPos) part.position.copy(part.userData.origPos);
+                    if (part.userData.origQuat) part.quaternion.copy(part.userData.origQuat);
+                    part.visible = true;
+                }
+            }
+            bus.updateMatrixWorld(true);
         }
 
         const busRing = (ctx as any).busRing;
@@ -1502,105 +1471,74 @@ export const Sector0: SectorDef = {
             }
         }
 
-        // Rubble / Tire physics update
+        // Real Västtrafik bus component explosion physics update (Zero-GC)
         const eventState = sectorState.eventStates?.[0];
-        if (eventState) {
-            _activeMeshCount = 0;
-            const busRubble = (ctx as any).busRubble;
-            const busTires = (ctx as any).busTires;
+        const debris = (ctx as any).busDebrisParts as {
+            parts: THREE.Group[];
+            active: boolean;
+            hasLanded: Uint8Array;
+            velocities: Float32Array;
+            spin: Float32Array;
+        } | undefined;
 
-            if (busRubble && busRubble.userData.active) _activeMeshesScratch[_activeMeshCount++] = busRubble;
-            if (busTires && busTires.userData.active) _activeMeshesScratch[_activeMeshCount++] = busTires;
-
+        if (eventState && debris && debris.active) {
             const explosionTime = eventState[KEYS.busExplosionTime] || 0;
             const elapsed = renderTime - explosionTime;
+            const safeDelta = Math.min(delta, 0.05);
+            const streamer = engine?.systems.worldStreamer;
+            let stillMoving = false;
 
-            for (let mIdx = 0; mIdx < _activeMeshCount; mIdx++) {
-                const rubble = _activeMeshesScratch[mIdx];
-                const isTire = rubble === busTires;
-                const rubbleWeight = isTire ? 35.0 : 75.0;
-                const bouncy = isTire ? 0.5 : 0.2;
-                const data = rubble.userData;
-                let stillMoving = false;
+            for (let i = 0; i < debris.parts.length; i++) {
+                const part = debris.parts[i];
+                const ix = i * 3;
+                const isTire = !!part.userData.isTire;
+                const weight = part.userData.weight ?? 60;
+                const bouncy = part.userData.bouncy ?? 0.22;
 
-                for (let i = 0; i < rubble.count; i++) {
-                    const ix = i * 3;
+                const groundY = (streamer && streamer.getGroundHeight)
+                    ? streamer.getGroundHeight(part.position.x, part.position.z)
+                    : 0.1;
+                const minHeight = groundY + (isTire ? 0.72 : 0.35);
 
-                    const streamer = engine?.systems.worldStreamer;
-                    const groundY = (streamer && streamer.getGroundHeight)
-                        ? streamer.getGroundHeight(data.positions[ix], data.positions[ix + 2])
-                        : 0.1;
-                    const minHeight = groundY + (isTire ? 0.8 : 0.2);
+                const vx = debris.velocities[ix];
+                const vy = debris.velocities[ix + 1];
+                const vz = debris.velocities[ix + 2];
+                const isAboveGround = part.position.y > minHeight;
 
-                    const isAboveGround = data.positions[ix + 1] > minHeight;
-                    const hasVelY = Math.abs(data.velocities[ix + 1]) > 0.1;
-                    const hasVelX = Math.abs(data.velocities[ix]) > 0.1;
-                    const hasVelZ = Math.abs(data.velocities[ix + 2]) > 0.1;
+                if (isAboveGround || Math.abs(vy) > 0.12 || Math.abs(vx) > 0.12 || Math.abs(vz) > 0.12) {
+                    stillMoving = true;
 
-                    if (isAboveGround || hasVelY || hasVelX || hasVelZ) {
-                        stillMoving = true;
-                        const safeDelta = Math.min(delta, 0.05);
+                    debris.velocities[ix + 1] -= weight * safeDelta;
+                    part.position.x += debris.velocities[ix] * safeDelta;
+                    part.position.y += debris.velocities[ix + 1] * safeDelta;
+                    part.position.z += debris.velocities[ix + 2] * safeDelta;
 
-                        data.velocities[ix + 1] -= rubbleWeight * safeDelta;
-                        data.positions[ix] += data.velocities[ix] * safeDelta;
-                        data.positions[ix + 1] += data.velocities[ix + 1] * safeDelta;
-                        data.positions[ix + 2] += data.velocities[ix + 2] * safeDelta;
+                    if (part.position.y <= minHeight) {
+                        part.position.y = minHeight;
+                        debris.velocities[ix] *= isTire ? 0.72 : 0.56;
+                        debris.velocities[ix + 2] *= isTire ? 0.72 : 0.56;
+                        debris.velocities[ix + 1] *= -bouncy;
 
-                        if (data.positions[ix + 1] <= minHeight) {
-                            data.positions[ix + 1] = minHeight;
-                            data.velocities[ix] *= 0.6;
-                            data.velocities[ix + 2] *= 0.6;
-                            data.velocities[ix + 1] *= -bouncy;
+                        debris.spin[ix] *= 0.58;
+                        debris.spin[ix + 1] *= 0.58;
+                        debris.spin[ix + 2] *= 0.58;
 
-                            if (data.spin) {
-                                data.spin[ix] *= 0.6;
-                                data.spin[ix + 1] *= 0.6;
-                                data.spin[ix + 2] *= 0.6;
+                        if (!debris.hasLanded[i] && events.playSound && explosionTime && (simTime - explosionTime < 10000)) {
+                            if (!isTire || Math.abs(debris.velocities[ix + 1]) > 2) {
+                                events.playSound(isTire ? SoundID.BODY_FALL_SNOW : SoundID.IMPACT_METAL);
                             }
-
-                            if (data.hasLanded && !data.hasLanded[i] && events.playSound && explosionTime) {
-                                if (simTime - explosionTime < 10000) {
-                                    if (!isTire || Math.abs(data.velocities[ix + 1]) > 2) {
-                                        events.playSound(isTire ? SoundID.BODY_FALL_SNOW : SoundID.IMPACT_METAL);
-                                    }
-                                }
-                                if (Math.abs(data.velocities[ix + 1]) < 2) data.hasLanded[i] = 1;
-                            }
+                            if (Math.abs(debris.velocities[ix + 1]) < 2.2) debris.hasLanded[i] = 1;
                         }
-
-                        if (data.rotations && data.spin) {
-                            data.rotations[ix] += data.spin[ix] * safeDelta;
-                            data.rotations[ix + 1] += data.spin[ix + 1] * safeDelta;
-                            data.rotations[ix + 2] += data.spin[ix + 2] * safeDelta;
-                        }
-
-                        _position.set(data.positions[ix], data.positions[ix + 1], data.positions[ix + 2]);
-                        if (data.rotations) {
-                            _rotation.set(data.rotations[ix], data.rotations[ix + 1], data.rotations[ix + 2]);
-                            _quat.setFromEuler(_rotation);
-                        } else {
-                            _quat.set(0, 0, 0, 1);
-                        }
-
-                        if (isTire) {
-                            _scale.set(1, 1, 1);
-                        } else {
-                            const s = data.scales ? data.scales[i] : 1.0;
-                            const type = i % 3;
-                            if (type === 0) _scale.set(4.0 * s, 0.4 * s, 6.0 * s);
-                            else if (type === 1) _scale.set(1.5 * s, 0.5 * s, 10.0 * s);
-                            else _scale.set(1.5 * s, 1.5 * s, 1.5 * s);
-                        }
-
-                        _matrix.compose(_position, _quat, _scale);
-                        rubble.setMatrixAt(i, _matrix);
                     }
+
+                    part.rotation.x += debris.spin[ix] * safeDelta;
+                    part.rotation.y += debris.spin[ix + 1] * safeDelta;
+                    part.rotation.z += debris.spin[ix + 2] * safeDelta;
                 }
-                rubble.instanceMatrix.needsUpdate = true;
-                if (!stillMoving || elapsed > 15000) {
-                    data.active = false;
-                }
-                _activeMeshesScratch[mIdx] = null as any;
+            }
+
+            if (!stillMoving || elapsed > 15000) {
+                debris.active = false;
             }
         }
     },
