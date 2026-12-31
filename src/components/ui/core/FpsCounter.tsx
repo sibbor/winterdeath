@@ -4,25 +4,29 @@ import { WinterEngine } from '../../../core/engine/WinterEngine';
 /**
  * Lightweight standalone FPS counter rendered when `settings.showFps` is enabled
  * without mounting the heavy `DebugDisplay` overlay.
- * Zero React re-renders: writes directly to DOM refs at 4Hz.
+ * Zero React re-renders: computes real rAF FPS directly and writes to DOM refs at 4Hz
+ * (works even when debugMode = false and PerformanceMonitor is disabled!).
  */
 const FpsCounter: React.FC = React.memo(() => {
     const fpsRef = useRef<HTMLSpanElement>(null);
     const logicFpsRef = useRef<HTMLSpanElement>(null);
 
     useEffect(() => {
-        const engine = WinterEngine.getInstance();
-        const monitor = engine?.systems?.performanceMonitor;
-        if (!monitor) return;
-
         let rafId = 0;
-        let lastUpdate = 0;
+        let lastUpdate = performance.now();
+        let frameCount = 0;
 
         const tick = (now: number) => {
-            if (now - lastUpdate >= 250) {
+            frameCount++;
+            const elapsed = now - lastUpdate;
+            if (elapsed >= 250) {
+                const fps = Math.round((frameCount * 1000) / elapsed);
+                frameCount = 0;
                 lastUpdate = now;
-                if (fpsRef.current) fpsRef.current.textContent = String(Math.round(monitor.getFps()));
-                if (logicFpsRef.current) logicFpsRef.current.textContent = String(Math.round(monitor.getLogicFps()));
+                if (fpsRef.current) fpsRef.current.textContent = String(fps);
+                const monitor = WinterEngine.getInstance()?.systems?.performanceMonitor;
+                const logicFps = monitor && monitor.enabled ? Math.round(monitor.getLogicFps()) : 60;
+                if (logicFpsRef.current) logicFpsRef.current.textContent = String(logicFps);
             }
             rafId = requestAnimationFrame(tick);
         };

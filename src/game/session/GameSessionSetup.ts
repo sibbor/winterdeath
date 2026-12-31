@@ -342,7 +342,16 @@ export class GameSessionSetup {
             // If we are building LIVE (not warmup), activate systems immediately.
             if (!props.isWarmup) {
                 await this.activateSector(sectorBuildContext, currentSector);
-                // Pre-compile scene shaders (including all hidden combat/FX/occlusion/footprint pipelines) & prime POI FBO while loading screen is up
+                // Pre-compile scene shaders & upload ALL VBOs/textures (including hidden combat/FX/weapons/buffs) while loading screen is up
+                const hiddenWeaponObjs: THREE.Object3D[] = [];
+                if (playerGroup) {
+                    playerGroup.traverse((obj: any) => {
+                        if (!obj.visible && (obj.isMesh || obj.name?.startsWith('weapon') || obj.parent?.name === 'weaponMount')) {
+                            obj.visible = true;
+                            hiddenWeaponObjs.push(obj);
+                        }
+                    });
+                }
                 PerkFX.setPrecompileVisible(true);
                 WeaponFX.setPrecompileVisible(scene, true);
                 FXSystem.setPrecompileVisible(scene, true);
@@ -351,6 +360,7 @@ export class GameSessionSetup {
                 session.systems.footprint?.setPrecompileVisible?.(true);
                 session.systems.damageNumber?.setPrecompileVisible?.(true);
                 engine.precompileSceneForCutscenes();
+                for (let w = 0; w < hiddenWeaponObjs.length; w++) hiddenWeaponObjs[w].visible = false;
                 PerkFX.setPrecompileVisible(false);
                 WeaponFX.setPrecompileVisible(scene, false);
                 FXSystem.setPrecompileVisible(scene, false);

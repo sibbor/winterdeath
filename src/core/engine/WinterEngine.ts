@@ -450,7 +450,51 @@ export class WinterEngine {
      */
     public precompileSceneForCutscenes() {
         try {
+            this.scene.updateMatrixWorld(true);
             this.renderer.compile(this.scene, this.camera.threeCamera);
+
+            // Pre-upload ALL scene VBOs & textures to GPU VRAM during the loading screen
+            // so first-time frustum entry (POIs, chests, clues, buffs, weapons) causes 0 ms bufferData/texSubImage2D stalls!
+            const savedCullObjs: THREE.Object3D[] = [];
+            const savedCullFlags: boolean[] = [];
+            const uploadedTextures = new Set<THREE.Texture>();
+            const uploadMatTextures = (mat: any) => {
+                if (!mat) return;
+                const maps = [mat.map, mat.bumpMap, mat.normalMap, mat.emissiveMap, mat.alphaMap, mat.roughnessMap, mat.metalnessMap];
+                for (let i = 0; i < maps.length; i++) {
+                    const tex = maps[i];
+                    if (tex && tex.isTexture && !uploadedTextures.has(tex)) {
+                        uploadedTextures.add(tex);
+                        this.renderer.initTexture(tex);
+                    }
+                }
+            };
+
+            this.scene.traverse((obj: any) => {
+                if (obj.isMesh || obj.isSkinnedMesh || obj.isInstancedMesh || obj.isPoints || obj.isLine) {
+                    if (obj.visible) {
+                        savedCullObjs.push(obj);
+                        savedCullFlags.push(obj.frustumCulled);
+                        obj.frustumCulled = false;
+                    }
+                    if (Array.isArray(obj.material)) {
+                        for (let m = 0; m < obj.material.length; m++) uploadMatTextures(obj.material[m]);
+                    } else {
+                        uploadMatTextures(obj.material);
+                    }
+                }
+            });
+
+            // 1x1 pixel off-impact render forces WebGL to upload all VBOs AND compile shadow-depth shaders (e.g., first rifle shot/muzzle/shell!)
+            const prevVp = new THREE.Vector4();
+            this.renderer.getViewport(prevVp);
+            this.renderer.setViewport(0, 0, 1, 1);
+            this.renderer.render(this.scene, this.camera.threeCamera);
+            this.renderer.setViewport(prevVp);
+
+            for (let i = 0; i < savedCullObjs.length; i++) {
+                savedCullObjs[i].frustumCulled = savedCullFlags[i];
+            }
         } catch (e) {
             // Non-fatal
         }

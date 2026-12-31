@@ -518,7 +518,7 @@ export class PerformanceMonitor {
         localStorage.setItem('vinterdod_debug_console_logging', String(value));
     }
 
-    public get aiLoggingEnabled(): boolean { return this._aiLoggingEnabled; }
+    public get aiLoggingEnabled(): boolean { return this.enabled && this._aiLoggingEnabled; }
     public set aiLoggingEnabled(value: boolean) {
         this._aiLoggingEnabled = value;
         localStorage.setItem('vinterdod_debug_ai_logging', String(value));

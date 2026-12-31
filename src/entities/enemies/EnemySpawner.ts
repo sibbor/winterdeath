@@ -262,7 +262,7 @@ export const EnemySpawner = {
         g.add(enemyIndicatorRing);
         enemy.indicatorRing = enemyIndicatorRing as any;
 
-        if (!isWarmup && (WinterEngine.getInstance().systems.performanceMonitor?.aiLoggingEnabled ?? true)) {
+        if (!isWarmup && (WinterEngine.getInstance().systems.performanceMonitor?.aiLoggingEnabled ?? false)) {
             console.log(`[EnemySpawner] Spawns ${EnemyType[typeKey]}_${enemy.id} at (${x.toFixed(1)}, ${z.toFixed(1)})`);
         }
 
@@ -397,7 +397,7 @@ export const EnemySpawner = {
         boss.add(bossIndicatorRing);
         enemy.indicatorRing = bossIndicatorRing as any;
 
-        if (WinterEngine.getInstance().systems.performanceMonitor?.aiLoggingEnabled ?? true) {
+        if (WinterEngine.getInstance().systems.performanceMonitor?.aiLoggingEnabled ?? false) {
             console.log(`[Spawner] Spawns BOSS at (${pos.x.toFixed(1)}, ${pos.z.toFixed(1)})`);
         }
         return enemy;

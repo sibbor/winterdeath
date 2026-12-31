@@ -459,7 +459,7 @@ export const EnemyAttackHandler = {
             return false;
         }
 
-        if (engine.systems.performanceMonitor?.aiLoggingEnabled ?? true) {
+        if (engine.systems.performanceMonitor?.aiLoggingEnabled ?? false) {
             const attackName = DataResolver.getAttackName(att.type, true);
             const enemyName = DataResolver.getEnemyName(e.type, e.bossId, true);
             console.log(`[EnemyAttackHandler] ${enemyName} ${e.id} attacking with ${attackName} (${att.damage} dmg)`);

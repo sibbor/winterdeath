@@ -563,6 +563,59 @@ export const ObjectGenerator = {
             group.add(corpse);
         }
 
+        // Merge static corpse child meshes by material (15+ draw calls/corpse -> ~2-3!) and disable castShadow on flat ground bodies
+        group.updateMatrixWorld(true);
+        const byMat = new Map<THREE.Material, THREE.BufferGeometry[]>();
+        const toRemove: THREE.Object3D[] = [];
+        const invGroupMat = group.matrixWorld.clone().invert();
+        const relMat = new THREE.Matrix4();
+        group.traverse((child: any) => {
+            if (child.isMesh && child.geometry && !Array.isArray(child.material) && !child.isSkinnedMesh) {
+                const rawGeo = child.geometry.index ? child.geometry.toNonIndexed() : child.geometry.clone();
+                // Strip morph/skin attributes if present so mergeGeometries never fails
+                if (rawGeo.attributes.skinIndex) rawGeo.deleteAttribute('skinIndex');
+                if (rawGeo.attributes.skinWeight) rawGeo.deleteAttribute('skinWeight');
+                if (!rawGeo.attributes.normal) rawGeo.computeVertexNormals();
+                // Normalize UV presence (add dummy UV if missing so mixed meshes merge cleanly)
+                if (!rawGeo.attributes.uv) {
+                    const count = rawGeo.attributes.position.count;
+                    rawGeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+                }
+                relMat.multiplyMatrices(invGroupMat, child.matrixWorld);
+                rawGeo.applyMatrix4(relMat);
+                let list = byMat.get(child.material);
+                if (!list) {
+                    list = [];
+                    byMat.set(child.material, list);
+                }
+                list.push(rawGeo);
+                toRemove.push(child);
+            }
+        });
+
+        if (toRemove.length > 2) {
+            for (let i = 0; i < toRemove.length; i++) {
+                toRemove[i].parent?.remove(toRemove[i]);
+            }
+            byMat.forEach((geos, mat) => {
+                const merged = BufferGeometryUtils.mergeGeometries(geos, false);
+                for (let g = 0; g < geos.length; g++) geos[g].dispose();
+                if (merged) {
+                    const m = new THREE.Mesh(merged, mat);
+                    m.castShadow = false;
+                    m.receiveShadow = true;
+                    group.add(m);
+                }
+            });
+        } else {
+            byMat.forEach((geos) => {
+                for (let g = 0; g < geos.length; g++) geos[g].dispose();
+            });
+            group.traverse((child: any) => {
+                if (child.isMesh) child.castShadow = false;
+            });
+        }
+
         group.userData.material = MaterialType.FLESH;
         return GeneratorUtils.freeze(group);
     },

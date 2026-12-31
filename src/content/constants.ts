@@ -163,7 +163,7 @@ export const SKY_SYSTEM = {
 // LightSystem (Calibrated for 60 FPS PBR: 6 active local lights synced with MAX_PROXIES + 1 lazy shadow PointLight)
 export const LIGHT_SYSTEM = {
     MAX_VISIBLE_LIGHTS: 6,
-    MAX_SHADOW_CASTING_LIGHTS: 1,
+    MAX_SHADOW_CASTING_LIGHTS: 0, // SKY_LIGHT + FLASHLIGHT provide all dynamic shadows; avoids 6-face PointLight cubemap shadow passes every frame!
     DEFAULT_DISTANCE: 10,
     DEFAULT_COLOR: 0x000000
 };
