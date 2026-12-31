@@ -48,10 +48,12 @@ export interface PerkStats {
  */
 export const PERKS: PerkStats[] = [];
 
+const PERK_ICON_BASE = `${import.meta.env.BASE_URL}assets/icons/perks/`;
+
 // --- PASSIVES ---
 PERKS[StatusEffectID.TRICKSTERS_HASTE] = {
     id: StatusEffectID.TRICKSTERS_HASTE,
-    icon: '🔁',
+    icon: `${PERK_ICON_BASE}perk_tricksters_haste.svg`,
     displayName: 'perks.TRICKSTERS_HASTE.title',
     description: 'perks.TRICKSTERS_HASTE.description',
     prerequisite: 'perks.TRICKSTERS_HASTE.prerequisite',
@@ -60,7 +62,7 @@ PERKS[StatusEffectID.TRICKSTERS_HASTE] = {
 };
 PERKS[StatusEffectID.EAGLES_SIGHT] = {
     id: StatusEffectID.EAGLES_SIGHT,
-    icon: '🎯',
+    icon: `${PERK_ICON_BASE}perk_eagles_sight.svg`,
     displayName: 'perks.EAGLES_SIGHT.title',
     description: 'perks.EAGLES_SIGHT.description',
     prerequisite: 'perks.EAGLES_SIGHT.prerequisite',
@@ -69,7 +71,7 @@ PERKS[StatusEffectID.EAGLES_SIGHT] = {
 };
 PERKS[StatusEffectID.LEAD_FEVER] = {
     id: StatusEffectID.LEAD_FEVER,
-    icon: '🔫',
+    icon: `${PERK_ICON_BASE}perk_lead_fever.svg`,
     displayName: 'perks.LEAD_FEVER.title',
     description: 'perks.LEAD_FEVER.description',
     prerequisite: 'perks.LEAD_FEVER.prerequisite',
@@ -78,7 +80,7 @@ PERKS[StatusEffectID.LEAD_FEVER] = {
 };
 PERKS[StatusEffectID.WINTERS_BONE] = {
     id: StatusEffectID.WINTERS_BONE,
-    icon: '🛡️',
+    icon: `${PERK_ICON_BASE}perk_winters_bone.svg`,
     displayName: 'perks.WINTERS_BONE.title',
     description: 'perks.WINTERS_BONE.description',
     prerequisite: 'perks.WINTERS_BONE.prerequisite',
@@ -87,7 +89,7 @@ PERKS[StatusEffectID.WINTERS_BONE] = {
 };
 PERKS[StatusEffectID.WELL_FED] = {
     id: StatusEffectID.WELL_FED,
-    icon: '🍲',
+    icon: `${PERK_ICON_BASE}perk_well_fed.svg`,
     displayName: 'perks.WELL_FED.title',
     description: 'perks.WELL_FED.description',
     prerequisite: 'perks.WELL_FED.prerequisite',
@@ -97,7 +99,7 @@ PERKS[StatusEffectID.WELL_FED] = {
 // --- BUFFS ---
 PERKS[StatusEffectID.REFLEX_SHIELD] = {
     id: StatusEffectID.REFLEX_SHIELD,
-    icon: '🛡️',
+    icon: `${PERK_ICON_BASE}perk_reflex_shield.svg`,
     displayName: 'perks.REFLEX_SHIELD.title',
     description: 'perks.REFLEX_SHIELD.description',
     prerequisite: 'perks.REFLEX_SHIELD.prerequisite',
@@ -108,7 +110,7 @@ PERKS[StatusEffectID.REFLEX_SHIELD] = {
 };
 PERKS[StatusEffectID.ADRENALINE_PATCH] = {
     id: StatusEffectID.ADRENALINE_PATCH,
-    icon: '💉',
+    icon: `${PERK_ICON_BASE}perk_adrenaline_patch.svg`,
     displayName: 'perks.ADRENALINE_PATCH.title',
     description: 'perks.ADRENALINE_PATCH.description',
     prerequisite: 'perks.ADRENALINE_PATCH.prerequisite',
@@ -120,7 +122,7 @@ PERKS[StatusEffectID.ADRENALINE_PATCH] = {
 };
 PERKS[StatusEffectID.GIB_MASTER] = {
     id: StatusEffectID.GIB_MASTER,
-    icon: '🎯',
+    icon: `${PERK_ICON_BASE}perk_gib_master.svg`,
     displayName: 'perks.GIB_MASTER.title',
     description: 'perks.GIB_MASTER.description',
     prerequisite: 'perks.GIB_MASTER.prerequisite',
@@ -130,7 +132,7 @@ PERKS[StatusEffectID.GIB_MASTER] = {
 };
 PERKS[StatusEffectID.QUICK_FINGER] = {
     id: StatusEffectID.QUICK_FINGER,
-    icon: '⏱️',
+    icon: `${PERK_ICON_BASE}perk_quick_finger.svg`,
     displayName: 'perks.QUICK_FINGER.title',
     description: 'perks.QUICK_FINGER.description',
     prerequisite: 'perks.QUICK_FINGER.prerequisite',
@@ -143,7 +145,7 @@ PERKS[StatusEffectID.QUICK_FINGER] = {
 // --- DEBUFFS ---
 PERKS[StatusEffectID.BLEEDING] = {
     id: StatusEffectID.BLEEDING,
-    icon: '🩸',
+    icon: `${PERK_ICON_BASE}perk_bleeding.svg`,
     displayName: 'perks.BLEEDING.title',
     description: 'perks.BLEEDING.description',
     prerequisite: 'perks.BLEEDING.prerequisite',
@@ -153,7 +155,7 @@ PERKS[StatusEffectID.BLEEDING] = {
 };
 PERKS[StatusEffectID.BURNING] = {
     id: StatusEffectID.BURNING,
-    icon: '🔥',
+    icon: `${PERK_ICON_BASE}perk_burning.svg`,
     displayName: 'perks.BURNING.title',
     description: 'perks.BURNING.description',
     prerequisite: 'perks.BURNING.prerequisite',
@@ -163,7 +165,7 @@ PERKS[StatusEffectID.BURNING] = {
 };
 PERKS[StatusEffectID.STUNNED] = {
     id: StatusEffectID.STUNNED,
-    icon: '😵',
+    icon: `${PERK_ICON_BASE}perk_stunned.svg`,
     displayName: 'perks.STUNNED.title',
     description: 'perks.STUNNED.description',
     prerequisite: 'perks.STUNNED.prerequisite',
@@ -172,7 +174,7 @@ PERKS[StatusEffectID.STUNNED] = {
 };
 PERKS[StatusEffectID.DISORIENTED] = {
     id: StatusEffectID.DISORIENTED,
-    icon: '😵‍💫',
+    icon: `${PERK_ICON_BASE}perk_disoriented.svg`,
     displayName: 'perks.DISORIENTED.title',
     description: 'perks.DISORIENTED.description',
     prerequisite: 'perks.DISORIENTED.prerequisite',
@@ -182,7 +184,7 @@ PERKS[StatusEffectID.DISORIENTED] = {
 };
 PERKS[StatusEffectID.SLOWED] = {
     id: StatusEffectID.SLOWED,
-    icon: '🐌',
+    icon: `${PERK_ICON_BASE}perk_slowed.svg`,
     displayName: 'perks.SLOWED.title',
     description: 'perks.SLOWED.description',
     prerequisite: 'perks.SLOWED.prerequisite',
@@ -192,7 +194,7 @@ PERKS[StatusEffectID.SLOWED] = {
 };
 PERKS[StatusEffectID.FREEZING] = {
     id: StatusEffectID.FREEZING,
-    icon: '❄️',
+    icon: `${PERK_ICON_BASE}perk_freezing.svg`,
     displayName: 'perks.FREEZING.title',
     description: 'perks.FREEZING.description',
     prerequisite: 'perks.FREEZING.prerequisite',
@@ -203,7 +205,7 @@ PERKS[StatusEffectID.FREEZING] = {
 };
 PERKS[StatusEffectID.ELECTRIFIED] = {
     id: StatusEffectID.ELECTRIFIED,
-    icon: '⚡',
+    icon: `${PERK_ICON_BASE}perk_electrified.svg`,
     displayName: 'perks.ELECTRIFIED.title',
     description: 'perks.ELECTRIFIED.description',
     prerequisite: 'perks.ELECTRIFIED.prerequisite',
@@ -214,7 +216,7 @@ PERKS[StatusEffectID.ELECTRIFIED] = {
 };
 PERKS[StatusEffectID.DROWNING] = {
     id: StatusEffectID.DROWNING,
-    icon: '🫧',
+    icon: `${PERK_ICON_BASE}perk_drowning.svg`,
     displayName: 'perks.DROWNING.title',
     description: 'perks.DROWNING.description',
     prerequisite: 'perks.DROWNING.prerequisite',

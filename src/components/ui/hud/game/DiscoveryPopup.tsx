@@ -27,7 +27,7 @@ const DiscoveryPopup: React.FC<DiscoveryPopupProps> = React.memo(({ onOpenAdvent
 
   // DOM Element References to bypass React reconciliation completely
   const containerRef = useRef<HTMLDivElement>(null);
-  const iconRef = useRef<HTMLSpanElement>(null);
+  const iconRef = useRef<HTMLImageElement>(null);
   const titleRef = useRef<HTMLSpanElement>(null);
   const subtitleRef = useRef<HTMLSpanElement>(null);
   const counterRef = useRef<HTMLSpanElement>(null);
@@ -93,38 +93,39 @@ const DiscoveryPopup: React.FC<DiscoveryPopupProps> = React.memo(({ onOpenAdvent
     activeTypeRef.current = dType;
     activeDedupKeyRef.current = dedupKey;
 
-    let icon = '✨';
+    const uiBase = `${import.meta.env.BASE_URL}assets/icons/ui/`;
+    let icon = `${uiBase}popup_perk.svg`;
     let titleStr = t('ui.discovered_perk');
     switch (dType) {
       case DiscoveryType.CLUE:
-        icon = '🔍';
+        icon = `${uiBase}popup_clue.svg`;
         titleStr = t('ui.discovered_clue');
         break;
       case DiscoveryType.POI:
-        icon = '📍';
+        icon = `${uiBase}popup_poi.svg`;
         titleStr = t('ui.discovered_poi');
         break;
       case DiscoveryType.COLLECTIBLE:
-        icon = '📦';
+        icon = `${uiBase}popup_collectible.svg`;
         titleStr = t('ui.discovered_collectible');
         break;
       case DiscoveryType.ZOMBIE:
-        icon = '🧟';
+        icon = `${uiBase}popup_zombie.svg`;
         titleStr = t('ui.discovered_enemy');
         break;
       case DiscoveryType.BOSS:
-        icon = '💀';
+        icon = `${uiBase}popup_boss.svg`;
         titleStr = t('ui.discovered_boss');
         break;
       case DiscoveryType.PERK:
-        icon = DataResolver.getPerks()[numericId]?.icon || '✨';
+        icon = DataResolver.getPerks()[numericId]?.icon || `${uiBase}popup_perk.svg`;
         break;
       default:
-        icon = DataResolver.getPerks()[numericId]?.icon || '✨';
+        icon = DataResolver.getPerks()[numericId]?.icon || `${uiBase}popup_perk.svg`;
     }
 
     // Format strings directly into the DOM nodes
-    if (iconRef.current) iconRef.current.innerText = icon;
+    if (iconRef.current && iconRef.current.src !== icon) iconRef.current.src = icon;
     if (titleRef.current) titleRef.current.innerText = titleStr;
 
     if (subtitleRef.current) {
@@ -265,7 +266,7 @@ const DiscoveryPopup: React.FC<DiscoveryPopupProps> = React.memo(({ onOpenAdvent
         {/* CONTENT BLOCKS */}
         <div className="relative flex flex-col items-center z-10 w-full">
           <div className="flex items-center gap-3 mb-2">
-            <span ref={iconRef} className="text-xl drop-shadow-[0_0_8px_rgba(255,255,255,0.3)] grayscale">✨</span>
+            <img ref={iconRef} src={`${import.meta.env.BASE_URL}assets/icons/ui/popup_perk.svg`} alt="" className="w-5 h-5 object-contain drop-shadow-[0_0_8px_rgba(255,255,255,0.35)]" />
             <span ref={titleRef} className="text-[13px] font-mono font-bold text-[#bfa979] tracking-[0.3em] uppercase leading-none drop-shadow-md">
               -
             </span>

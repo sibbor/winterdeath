@@ -144,7 +144,7 @@ const ScreenPause: React.FC<ScreenPauseProps> = ({ onResume, onAbort, onOpenMap,
                                             className="px-3 py-1.5 bg-zinc-900 border border-zinc-800 flex items-center gap-2 rounded shadow-inner group relative overflow-hidden cursor-help"
                                         >
                                             <div className="absolute inset-0 opacity-5" style={HORIZONTAL_HATCHING_STYLE} />
-                                            <span className="text-lg relative z-10">{perk.icon}</span>
+                                            <img src={perk.icon} alt="" className="w-4 h-4 object-contain relative z-10" />
                                             <span className="text-[10px] font-bold text-zinc-200 uppercase tracking-tight relative z-10">{t(perk.displayName)}</span>
                                             <div className="w-1.5 h-1.5 rounded-full relative z-10" style={{ backgroundColor: colorPair.str, boxShadow: `0 0 5px ${colorPair.str}` }} />
                                         </div>

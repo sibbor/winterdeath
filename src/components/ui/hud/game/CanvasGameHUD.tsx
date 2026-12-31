@@ -81,6 +81,35 @@ function getWeaponIconImage(weaponId: number): HTMLCanvasElement | HTMLImageElem
     return null;
 }
 
+const _perkIconCache = new Map<string, HTMLCanvasElement | HTMLImageElement>();
+const _perkIconLoading = new Set<string>();
+
+function getPerkIconImage(src: string): HTMLCanvasElement | HTMLImageElement | null {
+    const cached = _perkIconCache.get(src);
+    if (cached) return cached;
+    if (_perkIconLoading.has(src)) return null;
+
+    _perkIconLoading.add(src);
+    const img = new Image();
+    img.onload = () => {
+        const size = 48;
+        const off = document.createElement('canvas');
+        off.width = size;
+        off.height = size;
+        const octx = off.getContext('2d');
+        if (octx) {
+            octx.drawImage(img, 0, 0, size, size);
+            _perkIconCache.set(src, off);
+        } else {
+            _perkIconCache.set(src, img);
+        }
+        _perkIconLoading.delete(src);
+    };
+    img.onerror = () => { _perkIconLoading.delete(src); };
+    img.src = src;
+    return null;
+}
+
 // ============================================================================
 // INTERACTION PROMPT LOOKUP (SMI -> Color & Locale Key, Zero-GC)
 // ============================================================================
@@ -576,7 +605,7 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                     const key = `perk_${id}_${isPassive ? 'p' : 'a'}`;
                     const isHov = hoveredId === key;
                     const perksMap = DataResolver.getPerks();
-                    const icon = perksMap[id]?.icon || '⚡';
+                    const iconSrc = perksMap[id]?.icon || `${import.meta.env.BASE_URL}assets/icons/ui/popup_perk.svg`;
                     let tip = perkTipCache.get(id);
                     if (tip === undefined) {
                         const nameKey = DataResolver.getPerkName(id);
@@ -604,11 +633,12 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                         ctx.fillStyle = color;
                         ctx.fillRect(perkX, perkY + perkSize + 2, perkSize * Math.max(0, Math.min(1, progress)), 3);
                     }
-                    ctx.font = `${mobile ? 13 : 16}px sans-serif`;
-                    ctx.textAlign = 'center';
-                    ctx.textBaseline = 'middle';
-                    ctx.fillStyle = '#ffffff';
-                    ctx.fillText(icon, perkX + perkSize * 0.5, perkY + perkSize * 0.5 + 1);
+                    const iconImg = getPerkIconImage(iconSrc);
+                    if (iconImg) {
+                        const pad = mobile ? 6 : 8;
+                        const drawSz = perkSize - pad * 2;
+                        ctx.drawImage(iconImg, perkX + pad, perkY + pad, drawSz, drawSz);
+                    }
                     ctx.restore();
 
                     pushHitRect(key, 'perk', perkX, perkY, perkSize, perkSize, undefined, tip);

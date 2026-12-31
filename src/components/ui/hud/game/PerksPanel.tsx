@@ -18,12 +18,14 @@ const getCachedArray = (length: number): number[] => {
     return _arrayCache[length];
 };
 
+const DEFAULT_PERK_ICON = `${import.meta.env.BASE_URL}assets/icons/ui/popup_perk.svg`;
+
 const getPerkIcon = (type: StatusEffectID | string) => {
-    if (typeof type === 'number') return DataResolver.getPerks()[type]?.icon || '❓';
+    if (typeof type === 'number') return DataResolver.getPerks()[type]?.icon || DEFAULT_PERK_ICON;
     const n = type.toUpperCase();
     const perks = DataResolver.getPerks() as any;
-    if (perks[n]) return perks[n].icon;
-    return '❓';
+    if (perks[n]?.icon) return perks[n].icon;
+    return DEFAULT_PERK_ICON;
 };
 
 interface PooledPerkBubbleProps {
@@ -36,7 +38,7 @@ interface PooledPerkBubbleProps {
 
 const PooledPerkBubble = forwardRef(({ isPassive, isMobileDevice, isLandscapeMode, showTooltip, clearTooltip }: PooledPerkBubbleProps, ref) => {
     const containerRef = useRef<HTMLDivElement>(null);
-    const iconRef = useRef<HTMLSpanElement>(null);
+    const iconRef = useRef<HTMLImageElement>(null);
     const barRef = useRef<HTMLDivElement>(null);
     const prevType = useRef<StatusEffectID | null>(null);
     const prevColor = useRef<string>('');
@@ -78,7 +80,7 @@ const PooledPerkBubble = forwardRef(({ isPassive, isMobileDevice, isLandscapeMod
             if (prevType.current !== type) {
                 prevType.current = type;
                 const icon = getPerkIcon(type);
-                if (iconRef.current.innerText !== icon) iconRef.current.innerText = icon;
+                if (iconRef.current.src !== icon) iconRef.current.src = icon;
                 const name = DataResolver.getPerkName(type);
                 const desc = DataResolver.getPerkDescription(type);
                 containerRef.current.dataset.tooltip = name ? `${t(name)}: ${t(desc)}` : type.toString();
@@ -155,7 +157,7 @@ const PooledPerkBubble = forwardRef(({ isPassive, isMobileDevice, isLandscapeMod
             {/* Linear Shimmer Overlay Element */}
             <div className="hud-perk-shimmer-overlay" />
 
-            <span ref={iconRef} className="relative z-10">❓</span>
+            <img ref={iconRef} src={DEFAULT_PERK_ICON} alt="" className="relative z-10 w-5 h-5 object-contain pointer-events-none" />
             {!isPassive && (
                 <div className="absolute -bottom-2 left-0 w-full h-0.5 bg-black/40 z-10">
                     <div ref={barRef} className="w-full h-full origin-left will-change-transform" style={{ transform: 'scaleX(1)' }} />

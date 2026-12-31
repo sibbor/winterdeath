@@ -31,6 +31,7 @@ import { COLLECTIBLES } from '../content/collectibles';
 import { WildlifeSpecies } from '../types/WildlifeTypes';
 import { createWildlifeModel, createPixelModel, createSotisModel, createPanterModel } from '../utils/assets/models/WildlifeModels';
 import { WEAPONS } from '../content/weapons';
+import { PERKS } from '../content/perks';
 import { FXParticleType } from '../types/FXTypes';
 import { checkIsMobileDevice } from '../utils/device';
 import { SystemID } from './System';
@@ -223,10 +224,23 @@ export const AssetPreloader = {
                     `${import.meta.env.BASE_URL}assets/icons/ui/icon_dodge.png`,
                     `${import.meta.env.BASE_URL}assets/icons/ui/icon_reload.png`,
                     `${import.meta.env.BASE_URL}assets/icons/ui/icon_flashlight.png`,
+                    `${import.meta.env.BASE_URL}assets/icons/ui/icon_flashlight_off.png`,
+                    `${import.meta.env.BASE_URL}assets/icons/ui/icon_vehicle.svg`,
                     `${import.meta.env.BASE_URL}assets/icons/ui/skill_vitality.png`,
                     `${import.meta.env.BASE_URL}assets/icons/ui/skill_adrenaline.png`,
-                    `${import.meta.env.BASE_URL}assets/icons/ui/skill_reflex.png`
+                    `${import.meta.env.BASE_URL}assets/icons/ui/skill_reflex.png`,
+                    `${import.meta.env.BASE_URL}assets/icons/ui/popup_clue.svg`,
+                    `${import.meta.env.BASE_URL}assets/icons/ui/popup_poi.svg`,
+                    `${import.meta.env.BASE_URL}assets/icons/ui/popup_collectible.svg`,
+                    `${import.meta.env.BASE_URL}assets/icons/ui/popup_zombie.svg`,
+                    `${import.meta.env.BASE_URL}assets/icons/ui/popup_boss.svg`,
+                    `${import.meta.env.BASE_URL}assets/icons/ui/popup_perk.svg`
                 ]);
+
+                for (let i = 0; i < PERKS.length; i++) {
+                    const p = PERKS[i];
+                    if (p && p.icon && p.icon.endsWith('.svg')) uiAssetsSet.add(p.icon);
+                }
 
                 for (const key in WEAPONS) {
                     const w = (WEAPONS as any)[key];
