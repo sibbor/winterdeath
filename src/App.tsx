@@ -145,17 +145,38 @@ const _FALLBACK_SESSION_STATS: SectorStats = {
     challengeStartValues: new Float64Array(1)
 };
 
+const _nativeConsoleLog = console.log.bind(console);
+const _nativeConsoleInfo = console.info.bind(console);
+const _nativeConsoleDebug = console.debug.bind(console);
+const _noopLog = () => { };
+
+function syncDebugConsoleGate(debugEnabled: boolean) {
+    if (debugEnabled) {
+        console.log = _nativeConsoleLog;
+        console.info = _nativeConsoleInfo;
+        console.debug = _nativeConsoleDebug;
+    } else {
+        console.log = _noopLog;
+        console.info = _noopLog;
+        console.debug = _noopLog;
+    }
+}
+
 const App: React.FC = () => {
     const [gameState, setGameState] = useState<GameState>(loadGameState());
 
-    // Sync debugMode to HudStore immediately on boot/initialization
-    // so that subcomponents that read HudStore.getState().debugMode (like DebugDisplay)
-    // are correctly aligned from the very first frame.
+    // Sync debugMode to HudStore & global console gate immediately on boot/initialization
+    // so zero console.log/info/debug spam runs when debugMode is OFF (console.warn/error stay active!).
     const isInitializedRef = useRef(false);
     if (!isInitializedRef.current) {
         HudStore.patch({ debugMode: gameState.settings.debugMode });
+        syncDebugConsoleGate(!!gameState.settings.debugMode);
         isInitializedRef.current = true;
     }
+
+    useEffect(() => {
+        syncDebugConsoleGate(!!gameState.settings.debugMode);
+    }, [gameState.settings.debugMode]);
 
     // Efficient Engine Reference: Prevent instantiation evaluation on every render frame
     const engineRef = useRef<WinterEngine | null>(null);

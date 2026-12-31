@@ -1131,6 +1131,43 @@ export const VegetationGenerator = {
     createStoneWallPath: async (ctx: SectorBuildContext, points: THREE.Vector3[], height: number = 1.5, thickness: number = 0.8) => {
         if (points.length < 2) return;
 
+        // First calculate total stone count across all segments so the entire rustic Swedish dry-stone wall ("kallmur")
+        // renders in ONE single InstancedMesh draw call!
+        const courses = Math.max(2, Math.round(height / 0.52));
+        const stoneSpacing = 0.88;
+        const rowsAcross = thickness >= 1.2 ? 2 : 1;
+        let totalStones = 0;
+
+        for (let i = 0; i < points.length - 1; i++) {
+            const dist = points[i].distanceTo(points[i + 1]);
+            const along = Math.max(1, Math.ceil(dist / stoneSpacing));
+            totalStones += along * courses * rowsAcross;
+        }
+
+        // Single faceted granite boulder geometry + instanced stone material (vertex/instance colors)
+        const stoneGeo = new THREE.DodecahedronGeometry(0.56, 0).toNonIndexed();
+        stoneGeo.computeVertexNormals();
+        const stoneMat = new THREE.MeshStandardMaterial({
+            color: 0xffffff,
+            roughness: 0.94,
+            metalness: 0.04,
+            flatShading: true
+        });
+        const inst = new THREE.InstancedMesh(stoneGeo, stoneMat, totalStones);
+        inst.castShadow = true;
+        inst.receiveShadow = true;
+
+        const stonePalette = [0x7c8085, 0x676b70, 0x8e9296, 0x5c6166, 0x72786e, 0x84827d];
+        const tmpColor = new THREE.Color();
+        const dir = new THREE.Vector3();
+        const right = new THREE.Vector3();
+        const up = new THREE.Vector3(0, 1, 0);
+        const stoneEuler = new THREE.Euler();
+        const qStone = new THREE.Quaternion();
+        let seed = 9187;
+        const rng = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+
+        let idx = 0;
         let startTime = performance.now();
 
         for (let i = 0; i < points.length - 1; i++) {
@@ -1143,22 +1180,54 @@ export const VegetationGenerator = {
             const p2 = points[i + 1];
             const dist = p1.distanceTo(p2);
 
+            dir.subVectors(p2, p1).normalize();
+            right.crossVectors(up, dir).normalize();
             _v1.lerpVectors(p1, p2, 0.5);
-            _v2.subVectors(p2, p1).normalize();
-            _quat.setFromUnitVectors(_axisX, _v2);
+            _quat.setFromUnitVectors(_axisX, dir);
 
-            const wall = new THREE.Mesh(SHARED_GEO.box, MATERIALS.stone);
-            wall.position.copy(_v1);
-            wall.position.y += height / 2;
-            wall.quaternion.copy(_quat);
-            wall.scale.set(dist, height, thickness);
-            wall.castShadow = true;
-            GeneratorUtils.freeze(wall);
-            ctx.scene.add(wall);
+            const along = Math.max(1, Math.ceil(dist / stoneSpacing));
+            const stepLen = dist / along;
+            const courseH = height / courses;
+
+            for (let c = 0; c < courses; c++) {
+                // Slightly narrower top course like a real tapered Swedish dry-stone wall
+                const taper = 1.0 - (c / Math.max(1, courses - 1)) * 0.16;
+                const stagger = (c % 2) * 0.5;
+                for (let r = 0; r < rowsAcross; r++) {
+                    const rowOff = rowsAcross === 1 ? 0 : (r === 0 ? -thickness * 0.23 : thickness * 0.23) * taper;
+                    for (let s = 0; s < along; s++) {
+                        if (idx >= totalStones) break;
+                        const alongDist = Math.min(dist, Math.max(0, (s + 0.5 + (stagger - 0.25) * 0.5) * stepLen));
+                        const jitterAlong = (rng() - 0.5) * 0.16;
+                        const jitterSide = (rng() - 0.5) * 0.12;
+                        const jitterY = (rng() - 0.5) * 0.08;
+
+                        _pos.copy(p1)
+                            .addScaledVector(dir, alongDist + jitterAlong)
+                            .addScaledVector(right, rowOff + jitterSide);
+                        _pos.y = p1.y + (c + 0.45) * courseH + jitterY;
+
+                        const sx = (0.78 + rng() * 0.42) * (stepLen / 0.9);
+                        const sy = (0.58 + rng() * 0.28) * (courseH / 0.55);
+                        const sz = (0.68 + rng() * 0.34) * (thickness / (rowsAcross * 0.85)) * taper;
+                        _scale.set(sx, sy, sz);
+
+                        stoneEuler.set((rng() - 0.5) * 0.35, Math.atan2(dir.x, dir.z) + (rng() - 0.5) * 0.5, (rng() - 0.5) * 0.28);
+                        qStone.setFromEuler(stoneEuler);
+                        _matrix.compose(_pos, qStone, _scale);
+                        inst.setMatrixAt(idx, _matrix);
+
+                        tmpColor.setHex(stonePalette[Math.floor(rng() * stonePalette.length)]);
+                        // Slightly brighter top stones for subtle snow/frost dusting feel
+                        if (c === courses - 1) tmpColor.offsetHSL(0, 0, 0.06);
+                        inst.setColorAt(idx, tmpColor);
+                        idx++;
+                    }
+                }
+            }
 
             _pos.copy(_v1).setY(_v1.y + height / 2);
             _scale.set(dist, height, thickness);
-
             SectorBuilder.addObstacle(ctx, {
                 position: _pos.clone(),
                 quaternion: _quat.clone(),
@@ -1167,6 +1236,12 @@ export const VegetationGenerator = {
                 materialId: MaterialType.STONE
             });
         }
+
+        inst.count = idx;
+        inst.instanceMatrix.needsUpdate = true;
+        if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+        GeneratorUtils.freeze(inst);
+        ctx.scene.add(inst);
     },
 
     createTree: (type: VEGETATION_TYPE = VEGETATION_TYPE.PINE, scale: number = 1.0, variant: number = 0): THREE.Group => {

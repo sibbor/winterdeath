@@ -920,17 +920,25 @@ export const Sector0: SectorDef = {
         await SectorBuilder.spawnContainer(ctx, LOCATIONS.POIS.SMU.x - 35, LOCATIONS.POIS.SMU.z + 5, 0, 0x0044cc);
         await yieldIfBudgetExceeded();
 
-        const carColors = [0x3355ff, 0xcccccc, 0xcc2222];
-        const carType = [VehicleID.SEDAN, VehicleID.STATION_WAGON, VehicleID.SEDAN] as const;
-        for (let i = 0; i < 3; i++) {
-            const rotation = (i === 0 ? 0.45 : i === 1 ? -0.35 : 1.15);
-            const carPos = { x: LOCATIONS.POIS.SMU.x + 22, z: LOCATIONS.POIS.SMU.z + (i * 12) - 12 };
-            const car = await SectorBuilder.spawnVehicle(ctx, carPos.x, carPos.z, rotation, carType[i], carColors[i]);
-            await SectorBuilder.setOnFire(ctx, car, { smoke: true, intensity: 80, distance: 25, onRoof: true });
-            await yieldIfBudgetExceeded();
-        }
+        // SMU courtyard vehicles: 1 extinguished abandoned car + 2 crashed burning cars collided nose-to-nose!
+        const smuAbandonedCar = await SectorBuilder.spawnVehicle(ctx, LOCATIONS.POIS.SMU.x + 22, LOCATIONS.POIS.SMU.z - 12, 0.45, VehicleID.SEDAN, 0x3355ff);
+        void smuAbandonedCar;
+        await yieldIfBudgetExceeded();
 
-        // 5 parked cars lined up along the SMU stone wall with alternating front/trunk orientation & spacing
+        // Two cars collided head-on / angled into each other and burning in front of SMU-gården
+        const smuCrashA = await SectorBuilder.spawnVehicle(ctx, LOCATIONS.POIS.SMU.x + 21.5, LOCATIONS.POIS.SMU.z + 1.5, 0.52, VehicleID.STATION_WAGON, 0xcccccc, false);
+        if (smuCrashA) {
+            await SectorBuilder.setOnFire(ctx, smuCrashA, { smoke: true, intensity: 80, distance: 25, onRoof: true });
+        }
+        await yieldIfBudgetExceeded();
+
+        const smuCrashB = await SectorBuilder.spawnVehicle(ctx, LOCATIONS.POIS.SMU.x + 24.4, LOCATIONS.POIS.SMU.z + 7.2, Math.PI - 0.32, VehicleID.SEDAN, 0xcc2222, false);
+        if (smuCrashB) {
+            await SectorBuilder.setOnFire(ctx, smuCrashB, { smoke: true, intensity: 80, distance: 25, onRoof: true });
+        }
+        await yieldIfBudgetExceeded();
+
+        // 5 parked cars lined up along the SMU stone wall (3rd from north is on fire!)
         const smuParkedCars: Array<{ x: number; z: number; rot: number; type: VehicleID; color: number }> = [
             { x: 197.5, z: 84,  rot:  Math.PI * 0.5 + 0.04, type: VehicleID.SEDAN,         color: 0x2c3e50 },
             { x: 197.5, z: 96,  rot: -Math.PI * 0.5 - 0.05, type: VehicleID.STATION_WAGON, color: 0x8b2e2e },
@@ -940,7 +948,10 @@ export const Sector0: SectorDef = {
         ];
         for (let i = 0; i < smuParkedCars.length; i++) {
             const p = smuParkedCars[i];
-            await SectorBuilder.spawnVehicle(ctx, p.x, p.z, p.rot, p.type, p.color, false);
+            const parkedCar = await SectorBuilder.spawnVehicle(ctx, p.x, p.z, p.rot, p.type, p.color, false);
+            if (i === 2 && parkedCar) {
+                await SectorBuilder.setOnFire(ctx, parkedCar, { smoke: true, intensity: 75, distance: 24, onRoof: true });
+            }
             await yieldIfBudgetExceeded();
         }
 
@@ -1316,11 +1327,12 @@ export const Sector0: SectorDef = {
 
         SectorBuilder.spawnDeadBody(ctx, 37, 44, EnemyType.WALKER, 0, true);
 
-        // Dead civilian bodies with blood pools: 2 at SMU + scattered around town center
+        // Dead civilian bodies with blood pools: 3 clearly visible around SMU crash & burning parked car + scattered around town center
         const civilianCorpses: Array<[number, number, number]> = [
-            // SMU
-            [164, 104, 0.6],
-            [170, 118, 2.3],
+            // SMU (clearly visible in open snow around the collided cars & burning parked car)
+            [166.5, 108.5, 0.8],
+            [178.5, 114.5, 2.4],
+            [190.5, 109.5, 4.1],
             // Town center (Church, Café, Pizzeria, Gym, ICA, main street)
             [154, 246, 1.1],
             [122, 256, 3.8],
