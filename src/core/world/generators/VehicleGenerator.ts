@@ -1128,6 +1128,44 @@ export const VehicleGenerator = {
             });
         }
 
+        // Merge static tires & hubcaps on root by material (4-6 tires -> 1 draw call, castShadow=false since chassis casts full vehicle shadow!)
+        const rootByMat = new Map<THREE.Material, THREE.Mesh[]>();
+        for (let i = 0; i < root.children.length; i++) {
+            const child = root.children[i];
+            if (child instanceof THREE.Mesh && !child.name && !Array.isArray(child.material)) {
+                let list = rootByMat.get(child.material);
+                if (!list) {
+                    list = [];
+                    rootByMat.set(child.material, list);
+                }
+                list.push(child);
+            }
+        }
+        rootByMat.forEach((meshes, mat) => {
+            if (meshes.length < 2) return;
+            const geos: THREE.BufferGeometry[] = [];
+            for (let i = 0; i < meshes.length; i++) {
+                const m = meshes[i];
+                m.updateMatrix();
+                const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+                if (!g.attributes.normal) g.computeVertexNormals();
+                if (!g.attributes.uv) {
+                    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+                }
+                g.applyMatrix4(m.matrix);
+                geos.push(g);
+                root.remove(m);
+            }
+            const merged = BufferGeometryUtils.mergeGeometries(geos, false);
+            for (let i = 0; i < geos.length; i++) geos[i].dispose();
+            if (merged) {
+                const mergedMesh = new THREE.Mesh(merged, mat);
+                mergedMesh.castShadow = false;
+                mergedMesh.receiveShadow = true;
+                root.add(mergedMesh);
+            }
+        });
+
         root.userData.material = MaterialType.METAL;
         return root;
     }
