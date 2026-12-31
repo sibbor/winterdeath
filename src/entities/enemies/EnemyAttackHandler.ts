@@ -551,10 +551,28 @@ export const EnemyAttackHandler = {
                 break;
             }
 
-            case EnemyAttackType.JUMP:
-                // Damage and Grapple state transition is deferred to EnemyAI at the end of the ATTACKING phase (when attackTimer <= 0).
+            case EnemyAttackType.JUMP: {
+                // Lock ballistic takeoff -> landing coordinates (clamped to max attack range; NO mid-air homing!)
+                const maxJumpRange = att.range || 6.0;
+                const jdx = playerPos.x - pos.x;
+                const jdz = playerPos.z - pos.z;
+                const jDist = Math.hypot(jdx, jdz);
+                if (jDist > maxJumpRange + 0.75) {
+                    return false; // Player already escaped max jump takeoff distance
+                }
+                const travelDist = Math.min(jDist, maxJumpRange);
+                const nx = jDist > 0.001 ? jdx / jDist : Math.sin(e.mesh.rotation.y);
+                const nz = jDist > 0.001 ? jdz / jDist : Math.cos(e.mesh.rotation.y);
+                (e as any)._jumpTargetX = pos.x + nx * travelDist;
+                (e as any)._jumpTargetZ = pos.z + nz * travelDist;
+                (e as any)._jumpTravelDist = travelDist;
+                (e as any)._jumpActive = true;
+                e.mesh.rotation.y = Math.atan2(nx, nz);
+
+                // Damage and Grapple state transition is verified strictly by actual landing contact in EnemyAI.
                 callbacks.playSound(SoundID.ZOMBIE_ATTACK_SMASH);
-                break;
+                return true;
+            }
 
             case EnemyAttackType.EXPLODE:
                 if (inRange) callbacks.handlePlayerHit(att.damage, e, DamageType.EXPLOSION, DamageID.EXPLOSION, false, att.effect, att.effectDuration, att.effectDamage, att.type);

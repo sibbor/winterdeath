@@ -1008,7 +1008,22 @@ export const EnemyAI = {
                     const att = enemy.attacks[enemy.currentAttackIndex!];
 
                     if (!isTier4 && !isKnockedBackH) {
-                        moveEntity(enemy, playerPos, delta, enemy.speed * 0.15, streamer, ground, session, _v4, simTime, renderTime, true, isTier1, isTier2, frameOffset);
+                        if (att && att.type === EnemyAttackType.JUMP && (enemy as any)._jumpActive) {
+                            // Ballistic leap toward the LOCKED landing point (NO mid-air homing — player can dodge/sidestep!)
+                            const tx = (enemy as any)._jumpTargetX ?? enemy.mesh.position.x;
+                            const tz = (enemy as any)._jumpTargetZ ?? enemy.mesh.position.z;
+                            const remDx = tx - enemy.mesh.position.x;
+                            const remDz = tz - enemy.mesh.position.z;
+                            const remDist = Math.hypot(remDx, remDz);
+                            if (remDist > 0.12) {
+                                const totalActiveSec = Math.max(0.15, (att.activeTime || 800) * 0.001);
+                                const leapSpeed = Math.max(enemy.speed * 1.15, ((enemy as any)._jumpTravelDist || 5.0) / totalActiveSec);
+                                _v3.set(tx, enemy.mesh.position.y, tz);
+                                moveEntity(enemy, _v3, delta, leapSpeed, streamer, ground, session, _v4, simTime, renderTime, true, isTier1, isTier2, frameOffset);
+                            }
+                        } else {
+                            moveEntity(enemy, playerPos, delta, enemy.speed * 0.15, streamer, ground, session, _v4, simTime, renderTime, true, isTier1, isTier2, frameOffset);
+                        }
 
                         const dx = enemy.mesh.position.x - playerPos.x;
                         const dz = enemy.mesh.position.z - playerPos.z;
@@ -1021,7 +1036,13 @@ export const EnemyAI = {
 
                     if (enemy.attackTimer <= 0) {
                         if (att && att.type === EnemyAttackType.JUMP) {
-                            if (distSq < (att.range || 6) * (att.range || 6)) {
+                            (enemy as any)._jumpActive = false;
+                            enemy.attackCooldowns[att.type] = att.cooldown;
+
+                            // Strict body-to-body landing contact radius (1.75m) — NOT takeoff range (6m)!
+                            // If the player moved away from the locked landing spot, the Runner cleanly misses.
+                            const LAND_HIT_RADIUS_SQ = 1.75 * 1.75;
+                            if (distSq <= LAND_HIT_RADIUS_SQ) {
                                 const hitLanded = callbacks.handlePlayerHit(att.damage, enemy, DamageType.PHYSICAL, DamageID.PHYSICAL, false, att.effect, att.effectDuration, att.effectDamage, att.type);
                                 if (hitLanded && enemy.type === EnemyType.RUNNER) {
                                     logStateChange(simTime, enemy, AIState.GRAPPLE, 'JUMP_LANDED');
@@ -1029,12 +1050,14 @@ export const EnemyAI = {
                                     enemy.statusFlags |= EnemyFlags.GRAPPLING;
                                     enemy.grappleDuration = 1.5 + Math.random() * 0.5;
                                     enemy.attackTimer = -1;
-                                    enemy.attackCooldowns[att.type] = att.cooldown;
                                     break;
                                 } else if (!hitLanded && callbacks.spawnParticle) {
                                     // Runner pounce was dodged/parried — recoil past player
                                     callbacks.spawnParticle(playerPos.x, playerPos.y + 1.1, playerPos.z, FXParticleType.SPARK, 6, undefined, undefined, 0xa8e6ff, 0.85);
                                 }
+                            } else if (callbacks.spawnParticle) {
+                                // Runner missed the leap — snow puff where it actually landed!
+                                callbacks.spawnParticle(enemy.mesh.position.x, enemy.mesh.position.y + 0.15, enemy.mesh.position.z, FXParticleType.SNOW_PUFF, 5, undefined, undefined, 0xd8e6f2, 0.9);
                             }
                         }
 
