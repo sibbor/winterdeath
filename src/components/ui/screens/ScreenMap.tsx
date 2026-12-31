@@ -5,6 +5,8 @@ import { UISounds } from '../../../utils/audio/AudioLib';
 import ModalLayout, { TacticalCard } from './ModalLayout';
 import { useHudStore } from '../../../hooks/useHudStore';
 import { HudStore } from '../../../store/HudStore';
+import { NpcSystem } from '../../../systems/NpcSystem';
+import { ActiveWaypoint } from '../../../types/NpcTypes';
 import { ToolID } from '../../../entities/player/CombatTypes';
 import { colorToHex } from '../../../utils/ui/ColorUtils';
 
@@ -633,6 +635,7 @@ export const ScreenMap: React.FC<ScreenMapProps> = ({ onClose, onSelectCoords, i
                     {/* Absolutely positioned live entities mapped over the canvas */}
                     <div className="absolute inset-0 pointer-events-none z-20">
                         <LiveMapEntities bounds={bounds} />
+                        <LiveMapWaypoints bounds={bounds} />
                     </div>
                 </div>
             </div>
@@ -642,3 +645,35 @@ export const ScreenMap: React.FC<ScreenMapProps> = ({ onClose, onSelectCoords, i
 };
 
 export default ScreenMap;
+
+const LiveMapWaypoints: React.FC<{ bounds: any }> = React.memo(({ bounds }) => {
+    const [waypoints, setWaypoints] = useState<ActiveWaypoint[]>([]);
+    useEffect(() => NpcSystem.subscribeWaypoints(setWaypoints), []);
+    const width = bounds.maxX - bounds.minX;
+    const height = bounds.maxZ - bounds.minZ;
+    if (!waypoints.length || width === 0 || height === 0) return null;
+
+    return (
+        <>
+            {waypoints.map(wp => {
+                const px = ((wp.x - bounds.minX) / width) * 100;
+                const py = ((wp.z - bounds.minZ) / height) * 100;
+                const isPurple = wp.color === 'purple';
+                return (
+                    <div
+                        key={wp.id}
+                        className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center z-30`}
+                        style={{ left: `${px}%`, top: `${py}%` }}
+                    >
+                        <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center font-mono font-black text-sm shadow-lg animate-pulse ${isPurple ? 'bg-purple-950/90 border-purple-400 text-purple-300' : 'bg-yellow-950/90 border-yellow-400 text-yellow-300'}`}>
+                            !
+                        </div>
+                        <span className={`mt-0.5 px-1.5 py-0.5 text-[9px] font-mono font-bold uppercase whitespace-nowrap bg-black/85 border ${isPurple ? 'border-purple-500/60 text-purple-300' : 'border-yellow-500/60 text-yellow-300'}`}>
+                            {wp.label}
+                        </span>
+                    </div>
+                );
+            })}
+        </>
+    );
+});

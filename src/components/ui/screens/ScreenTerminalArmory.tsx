@@ -24,9 +24,10 @@ interface ArmoryTerminalProps {
     ) => void;
     onClose: () => void;
     isMobileDevice?: boolean;
+    isPlayground?: boolean;
 }
 
-const ScreenTerminalArmory: React.FC<ArmoryTerminalProps> = ({ stats, sectorState, currentLoadout, weaponLevels, onSave, onClose, isMobileDevice }) => {
+const ScreenTerminalArmory: React.FC<ArmoryTerminalProps> = ({ stats, sectorState, currentLoadout, weaponLevels, onSave, onClose, isMobileDevice, isPlayground = false }) => {
     const [activeTab, setActiveTab] = useState<WeaponCategory>(WeaponCategory.PRIMARY);
     const [tempStats, setTempStats] = useState(() => StatsBridge.deepCloneStats(stats));
     const [tempLoadout, setTempLoadout] = useState(() => ({ ...currentLoadout }));
@@ -107,7 +108,8 @@ const ScreenTerminalArmory: React.FC<ArmoryTerminalProps> = ({ stats, sectorStat
             tabOrientation="horizontal"
         >
             <div className="flex flex-col h-full overflow-hidden gap-4 md:gap-8">
-                {/* Debug Modifiers */}
+                {/* Debug Modifiers (Playground only) */}
+                {isPlayground && (
                 <div className="flex justify-center gap-4 md:gap-8 px-3 py-4 border-y border-yellow-900/30 bg-yellow-900/5 shrink-0">
                     <label className="flex items-center gap-3 cursor-pointer group">
                         <div
@@ -133,6 +135,7 @@ const ScreenTerminalArmory: React.FC<ArmoryTerminalProps> = ({ stats, sectorStat
                         </span>
                     </label>
                 </div>
+                )}
 
                 {/* Tabs bar */}
                 <div className="relative shrink-0">
@@ -147,10 +150,12 @@ const ScreenTerminalArmory: React.FC<ArmoryTerminalProps> = ({ stats, sectorStat
                 {/* Main Content Area */}
                 <TerminalWeaponList
                     activeTab={activeTab}
+                    tempStats={tempStats}
                     tempWeaponLevels={tempWeaponLevels}
                     tempLoadout={tempLoadout}
                     scrapAmount={StatsBridge.getScrap(tempStats)}
                     isMobileDevice={isMobileDevice}
+                    isPlayground={isPlayground}
                     onEquip={handleEquip}
                     onUpgrade={handleUpgradeWeapon}
                 />
@@ -163,15 +168,17 @@ const ScreenTerminalArmory: React.FC<ArmoryTerminalProps> = ({ stats, sectorStat
 
 interface TerminalWeaponListProps {
     activeTab: WeaponCategory;
+    tempStats: CareerStats;
     tempWeaponLevels: Record<number, number>;
     tempLoadout: { primary: WeaponID; secondary: WeaponID; throwable: WeaponID; special: WeaponID; };
     scrapAmount: number;
     isMobileDevice?: boolean;
+    isPlayground?: boolean;
     onEquip: (weapon: WeaponID, category: WeaponCategory) => void;
     onUpgrade: (e: React.MouseEvent, weapon: WeaponID) => void;
 }
 
-const TerminalWeaponList: React.FC<TerminalWeaponListProps> = React.memo(({ activeTab, tempWeaponLevels, tempLoadout, scrapAmount, isMobileDevice, onEquip, onUpgrade }) => {
+const TerminalWeaponList: React.FC<TerminalWeaponListProps> = React.memo(({ activeTab, tempStats, tempWeaponLevels, tempLoadout, scrapAmount, isMobileDevice, isPlayground = false, onEquip, onUpgrade }) => {
     // Zero-GC: Filtered list only recomputes when tab changes, not on scrap changes
     const filteredWeapons = useMemo(() => {
         const all = DataResolver.getWeapons();
@@ -187,15 +194,18 @@ const TerminalWeaponList: React.FC<TerminalWeaponListProps> = React.memo(({ acti
             {filteredWeapons.map(weapon => {
                 const level = tempWeaponLevels[weapon.id] || 1;
                 const cost = SCRAP_COST_BASE * level;
-                const isEquipped = tempLoadout.primary === weapon.id || tempLoadout.secondary === weapon.id || tempLoadout.throwable === weapon.id || tempLoadout.special === weapon.id;
-                const categoryColor = WeaponCategoryColors[weapon.category as keyof typeof WeaponCategoryColors];
+                const isSpecial = weapon.category === WeaponCategory.SPECIAL;
+                const isUnlocked = !isSpecial || StatsBridge.isSpecialWeaponUnlocked(tempStats, weapon.id, isPlayground);
+                const isEquipped = isUnlocked && (tempLoadout.primary === weapon.id || tempLoadout.secondary === weapon.id || tempLoadout.throwable === weapon.id || tempLoadout.special === weapon.id);
+                const categoryColorObj = WeaponCategoryColors[weapon.category as number] as any;
+                const categoryColor = categoryColorObj?.str || '#eab308';
                 const canAfford = scrapAmount >= cost;
 
                 return (
                     <div
                         key={weapon.id}
-                        onClick={() => !isEquipped && onEquip(weapon.id, weapon.category)}
-                        className={`relative border-2 transition-all group overflow-hidden flex flex-col ${isEquipped ? 'cursor-default' : 'hover:bg-gray-800/60 cursor-pointer'}`}
+                        onClick={() => !isEquipped && isUnlocked && onEquip(weapon.id, weapon.category)}
+                        className={`relative border-2 transition-all group overflow-hidden flex flex-col ${!isUnlocked ? 'opacity-60 cursor-not-allowed' : (isEquipped ? 'cursor-default' : 'hover:bg-gray-800/60 cursor-pointer')}`}
                         style={{
                             borderColor: isEquipped ? categoryColor : '#374151',
                             backgroundColor: isEquipped ? `${categoryColor}15` : 'rgba(17, 24, 39, 0.4)',
@@ -203,9 +213,22 @@ const TerminalWeaponList: React.FC<TerminalWeaponListProps> = React.memo(({ acti
                         }}
                     >
                         <div className="w-full flex flex-col border-b relative shrink-0 bg-black/40" style={{ borderColor: isEquipped ? categoryColor : '#374151' }}>
-                            <div className={`${isMobileDevice ? 'h-32' : 'h-40'} border-b border-gray-800/50 w-full flex items-center justify-center transition-transform group-hover:scale-110 duration-500`}>
-                                <img src={weapon.icon} alt="" className={`${isMobileDevice ? 'w-20 h-20' : 'w-24 h-24'} object-contain filter brightness-0 invert`} />
+                            <div className={`${isMobileDevice ? 'h-32' : 'h-40'} border-b border-gray-800/50 w-full flex items-center justify-center ${isUnlocked ? 'transition-transform group-hover:scale-110 duration-500' : ''}`}>
+                                {isUnlocked ? (
+                                    <img src={weapon.icon} alt="" className={`${isMobileDevice ? 'w-20 h-20' : 'w-24 h-24'} object-contain filter brightness-0 invert`} />
+                                ) : (
+                                    <div className="flex flex-col items-center justify-center gap-2 text-purple-400/75 select-none px-3 text-center">
+                                        <svg className="w-10 h-10 stroke-current fill-none" strokeWidth="1.75" viewBox="0 0 24 24">
+                                            <rect x="5" y="11" width="14" height="10" rx="2" />
+                                            <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+                                        </svg>
+                                        <span className="px-2 py-0.5 text-[10px] font-mono font-black uppercase tracking-widest bg-purple-950/80 border border-purple-500/50 text-purple-300">
+                                            {t('ui.special_weapon_locked_hint')}
+                                        </span>
+                                    </div>
+                                )}
                             </div>
+                            {isUnlocked && (
                             <button
                                 onClick={(e) => onUpgrade(e, weapon.id)}
                                 disabled={!canAfford}
@@ -213,8 +236,9 @@ const TerminalWeaponList: React.FC<TerminalWeaponListProps> = React.memo(({ acti
                             >
                                 {t('ui.upgrade')} ({cost})
                             </button>
+                            )}
                             <div className={`absolute top-0 left-0 bg-gray-900/80 ${isMobileDevice ? 'text-[10px] px-1.5 py-0.5' : 'text-sm px-3 py-1'} font-bold text-gray-400 border-r border-b border-gray-700`}>
-                                {t('ui.lvl')} {level}
+                                {isUnlocked ? `${t('ui.lvl')} ${level}` : t('ui.locked')}
                             </div>
                             {isEquipped && (
                                 <div className="absolute top-0 right-0 px-1.5 py-0.5 bg-white text-black font-bold uppercase tracking-tighter text-[10px] border-b border-l border-black shadow-lg z-20">
@@ -224,19 +248,23 @@ const TerminalWeaponList: React.FC<TerminalWeaponListProps> = React.memo(({ acti
                         </div>
                         <div className={`flex-1 flex flex-col justify-between ${isMobileDevice ? 'p-2 min-w-0' : 'p-5 gap-4'}`}>
                             <div className="min-w-0">
-                                <h3 className={`${isMobileDevice ? 'text-lg leading-tight' : 'text-2xl'} font-semibold uppercase tracking-tighter truncate mb-1`} style={{ color: isEquipped ? categoryColor : 'white' }}>
-                                    {t(weapon.displayName)}
+                                <h3 className={`${isMobileDevice ? 'text-lg leading-tight' : 'text-2xl'} font-semibold uppercase tracking-tighter truncate mb-1`} style={{ color: !isUnlocked ? '#71717a' : (isEquipped ? categoryColor : 'white') }}>
+                                    {isUnlocked ? t(weapon.displayName) : '???'}
                                 </h3>
                                 <div className={`flex flex-col gap-y-1 ${isMobileDevice ? 'text-[10px]' : 'text-xs'} font-mono text-gray-400`}>
                                     <div className="flex justify-between border-b border-gray-800/50 pb-0.5">
                                         <span className="opacity-60">{t('ui.damage')}</span>
-                                        <span className="text-white font-bold">{Math.floor(weapon.damage * (1 + (level - 1) * 0.1))}</span>
+                                        <span className={isUnlocked ? 'text-white font-bold' : 'text-zinc-600 font-bold'}>
+                                            {isUnlocked ? Math.floor(weapon.damage * (1 + (level - 1) * 0.1)) : '???'}
+                                        </span>
                                     </div>
                                     <div className="flex justify-between border-b border-gray-800/50 pb-0.5">
                                         <span className="opacity-60">{t('ui.range')}</span>
-                                        <span className="text-white font-bold">{weapon.range > 0 ? `${weapon.range}m` : '-'}</span>
+                                        <span className={isUnlocked ? 'text-white font-bold' : 'text-zinc-600 font-bold'}>
+                                            {isUnlocked ? (weapon.range > 0 ? `${weapon.range}m` : '-') : '???'}
+                                        </span>
                                     </div>
-                                    {weapon.radius && weapon.radius > 0 && (
+                                    {isUnlocked && weapon.radius && weapon.radius > 0 && (
                                         <div className="flex justify-between border-b border-gray-800/50 pb-0.5">
                                             <span className="opacity-60">{t('ui.radius')}</span>
                                             <span className="text-white font-bold">{weapon.radius}m</span>

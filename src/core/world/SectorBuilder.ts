@@ -1528,7 +1528,6 @@ export const SectorBuilder = {
             case PoiType.DEALERSHIP: poi = PoiGenerator.createDealership(); break;
             case PoiType.MAST: poi = PoiGenerator.createMast(); break;
             case PoiType.SMU: poi = PoiGenerator.createSmu(); break;
-            case PoiType.TRAIN_WORKSHOP: poi = PoiGenerator.createTrainWorkshop(); break;
             case PoiType.SCRAP_CRANE: poi = PoiGenerator.createScrapCrane(); break;
             case PoiType.CAMPFIRE:
                 poi = PoiGenerator.createCampfire(opts?.scale ?? 1.0);

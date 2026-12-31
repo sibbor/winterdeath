@@ -8,6 +8,7 @@ import { ColliderType } from '../../core/world/CollisionResolution';
 import { InteractionType, InteractionSubType, InteractionShape } from '../../systems/ui/UIEventBridge';
 import { PathGenerator } from '../../core/world/generators/PathGenerator';
 import { ObjectGenerator } from '../../core/world/generators/ObjectGenerator';
+import { PoiGenerator } from '../../core/world/generators/PoiGenerator';
 import { ResidentialGenerator } from '../../core/world/generators/ResidentialGenerator';
 import { VehicleGenerator } from '../../core/world/generators/VehicleGenerator';
 import { GeneratorUtils } from '../../core/world/generators/GeneratorUtils';
@@ -48,7 +49,7 @@ const LOCATIONS = {
         CAFE: { x: 110, z: 250 },
         GROCERY: { x: 170, z: 300 },
         GYM: { x: 105, z: 295 },
-        PIZZERIA: { x: 200, z: 250 },
+        PIZZERIA: { x: 232, z: 250 },
         TRAIN_YARD: { x: 150, z: 400 },
     },
     COLLECTIBLES: {
@@ -989,7 +990,7 @@ export const Sector0: SectorDef = {
             { x: 156, z: 290, rot: 0.85,  type: VehicleID.SEDAN,         color: 0x991b1b },
             { x: 184, z: 286, rot: -1.42, type: VehicleID.STATION_WAGON, color: 0x4b5563 },
             // At Gånghester Pizzeria
-            { x: 212, z: 260, rot: 1.25,  type: VehicleID.SEDAN,         color: 0x2b4560 }
+            { x: 244, z: 260, rot: 1.25,  type: VehicleID.SEDAN,         color: 0x2b4560 }
         ];
         for (let i = 0; i < burningStreetCars.length; i++) {
             const bc = burningStreetCars[i];
@@ -1022,6 +1023,10 @@ export const Sector0: SectorDef = {
 
         await SectorBuilder.spawnPoi(ctx, PoiType.GYM, LOCATIONS.POIS.GYM.x, LOCATIONS.POIS.GYM.z, Math.PI);
         await SectorBuilder.spawnPoi(ctx, PoiType.PIZZERIA, LOCATIONS.POIS.PIZZERIA.x, LOCATIONS.POIS.PIZZERIA.z, 0);
+        // Train Station corrugated workshop shed (world structure — NOT a POI)
+        const trainWorkshop = PoiGenerator.createTrainWorkshop();
+        trainWorkshop.position.set(172, 0, 392);
+        ctx.scene.add(trainWorkshop);
         await yieldIfBudgetExceeded();
 
         const embankmentWest = [
@@ -1381,9 +1386,9 @@ export const Sector0: SectorDef = {
             { id: ClueID.S0_TOWN_CENTER, position: LOCATIONS.TRIGGERS.TOWN_CENTER, radius: 80, type: TriggerType.CLUE, content: "clues.0.4.reaction", statusFlags: TriggerStatus.ACTIVE | TriggerStatus.ONCE, actions: [{ type: TriggerActionType.GIVE_REWARD, payload: { xp: 50 } }] },
 
             { id: PoiID.S0_BUILDING_ON_FIRE, position: LOCATIONS.POIS.SMU, size: { width: 80, depth: 80 }, type: TriggerType.POI, content: "pois.0.0.reaction", statusFlags: TriggerStatus.ACTIVE | TriggerStatus.ONCE, actions: [{ type: TriggerActionType.GIVE_REWARD, payload: { xp: 500 } }] },
-            { id: PoiID.S0_CHURCH, position: LOCATIONS.POIS.CHURCH, size: { width: 50, depth: 50 }, type: TriggerType.POI, content: "pois.0.1.reaction", statusFlags: TriggerStatus.ACTIVE | TriggerStatus.ONCE, actions: [{ type: TriggerActionType.GIVE_REWARD, payload: { xp: 500 } }] },
+            { id: PoiID.S0_CHURCH, position: LOCATIONS.POIS.CHURCH, size: { width: 42, depth: 42 }, type: TriggerType.POI, content: "pois.0.1.reaction", statusFlags: TriggerStatus.ACTIVE | TriggerStatus.ONCE, actions: [{ type: TriggerActionType.GIVE_REWARD, payload: { xp: 500 } }] },
             { id: PoiID.S0_CAFE, position: LOCATIONS.POIS.CAFE, size: { width: 45, depth: 45 }, type: TriggerType.POI, content: "pois.0.2.reaction", statusFlags: TriggerStatus.ACTIVE | TriggerStatus.ONCE, actions: [{ type: TriggerActionType.GIVE_REWARD, payload: { xp: 500 } }] },
-            { id: PoiID.S0_PIZZERIA, position: LOCATIONS.POIS.PIZZERIA, size: { width: 45, depth: 45 }, type: TriggerType.POI, content: "pois.0.3.reaction", statusFlags: TriggerStatus.ACTIVE | TriggerStatus.ONCE, actions: [{ type: TriggerActionType.GIVE_REWARD, payload: { xp: 500 } }] },
+            { id: PoiID.S0_PIZZERIA, position: LOCATIONS.POIS.PIZZERIA, size: { width: 38, depth: 38 }, type: TriggerType.POI, content: "pois.0.3.reaction", statusFlags: TriggerStatus.ACTIVE | TriggerStatus.ONCE, actions: [{ type: TriggerActionType.GIVE_REWARD, payload: { xp: 500 } }] },
             { id: PoiID.S0_GROCERY, position: LOCATIONS.POIS.GROCERY, size: { width: 45, depth: 60 }, type: TriggerType.POI, content: "pois.0.4.reaction", statusFlags: TriggerStatus.ACTIVE | TriggerStatus.ONCE, actions: [{ type: TriggerActionType.GIVE_REWARD, payload: { xp: 500 } }] },
             { id: PoiID.S0_GYM, position: LOCATIONS.POIS.GYM, size: { width: 65, depth: 45 }, type: TriggerType.POI, content: "pois.0.5.reaction", statusFlags: TriggerStatus.ACTIVE | TriggerStatus.ONCE, actions: [{ type: TriggerActionType.GIVE_REWARD, payload: { xp: 500 } }] },
             { id: PoiID.S0_TRAIN_YARD, position: LOCATIONS.POIS.TRAIN_YARD, size: { width: 150, depth: 110 }, type: TriggerType.POI, content: "pois.0.6.reaction", statusFlags: TriggerStatus.ACTIVE | TriggerStatus.ONCE, actions: [{ type: TriggerActionType.GIVE_REWARD, payload: { xp: 500 } }] },

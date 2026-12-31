@@ -156,6 +156,7 @@ const ScreenArmory: React.FC<ScreenArmoryProps> = React.memo(({ stats, currentLo
                 <div className="flex-1 flex flex-col min-w-0 pr-safe min-h-0">
                     <WeaponList
                         activeTab={activeTab}
+                        tempStats={tempStats}
                         tempWeaponLevels={tempWeaponLevels}
                         tempLoadout={tempLoadout}
                         scrapAmount={StatsBridge.getStatInt(tempStats, StatID.SCRAP)}
@@ -174,6 +175,7 @@ const ScreenArmory: React.FC<ScreenArmoryProps> = React.memo(({ stats, currentLo
 
 interface WeaponListProps {
     activeTab: WeaponCategory;
+    tempStats: CareerStats;
     tempWeaponLevels: Record<number, number>;
     tempLoadout: any;
     scrapAmount: number;
@@ -183,7 +185,7 @@ interface WeaponListProps {
     onUpgrade: (e: React.MouseEvent, weapon: WeaponID) => void;
 }
 
-const WeaponList: React.FC<WeaponListProps> = React.memo(({ activeTab, tempWeaponLevels, tempLoadout, scrapAmount, isMobileDevice, isLandscapeMode, onEquip, onUpgrade }) => {
+const WeaponList: React.FC<WeaponListProps> = React.memo(({ activeTab, tempStats, tempWeaponLevels, tempLoadout, scrapAmount, isMobileDevice, isLandscapeMode, onEquip, onUpgrade }) => {
     // PERFORMANCE FIX: Sorterar och hämtar vapen endast när man byter flik, inte varje gång Scrap ändras.
     const filteredWeapons = useMemo(() => {
         return DataResolver.getWeapons().filter(w => w.category === activeTab);
@@ -194,11 +196,13 @@ const WeaponList: React.FC<WeaponListProps> = React.memo(({ activeTab, tempWeapo
             {filteredWeapons.map((weapon) => {
                 const level = tempWeaponLevels[weapon.id] || 1;
                 const cost = SCRAP_COST_BASE * level;
-                const isEquipped = tempLoadout.primary === weapon.id || tempLoadout.secondary === weapon.id || tempLoadout.throwable === weapon.id || tempLoadout.special === weapon.id;
+                const isSpecial = weapon.category === WeaponCategory.SPECIAL;
+                const isUnlocked = !isSpecial || StatsBridge.isSpecialWeaponUnlocked(tempStats, weapon.id, false);
+                const isEquipped = isUnlocked && (tempLoadout.primary === weapon.id || tempLoadout.secondary === weapon.id || tempLoadout.throwable === weapon.id || tempLoadout.special === weapon.id);
                 const canAfford = scrapAmount >= cost;
                 const categoryColor = WeaponCategoryColors[weapon.category] || COLORS.YELLOW;
-                const isEquippable = true;
-                const isUpgradeable = isEquippable;
+                const isEquippable = isUnlocked;
+                const isUpgradeable = isUnlocked;
 
                 return (
                     <WeaponCard
@@ -267,9 +271,21 @@ const WeaponCard: React.FC<WeaponCardProps> = React.memo(({
                     {isEquipped && (
                         <div className="absolute inset-0 bg-gradient-to-t from-transparent via-white/5 to-transparent animate-pulse pointer-events-none" />
                     )}
-                    <div className="w-full h-full relative z-10">
-                        <WeaponPreview weaponId={weapon.id} accentColor={categoryColor.str} />
-                    </div>
+                    {isEquippable ? (
+                        <div className="w-full h-full relative z-10">
+                            <WeaponPreview weaponId={weapon.id} accentColor={categoryColor.str} />
+                        </div>
+                    ) : (
+                        <div className="flex flex-col items-center justify-center gap-2 text-purple-400/75 select-none">
+                            <svg className="w-10 h-10 stroke-current fill-none" strokeWidth="1.75" viewBox="0 0 24 24">
+                                <rect x="5" y="11" width="14" height="10" rx="2" />
+                                <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+                            </svg>
+                            <span className="px-2 py-0.5 text-[10px] font-mono font-black uppercase tracking-widest bg-purple-950/80 border border-purple-500/50 text-purple-300">
+                                {t('ui.special_weapon_locked_hint')}
+                            </span>
+                        </div>
+                    )}
                 </div>
 
                 {isUpgradeable && (
@@ -288,7 +304,7 @@ const WeaponCard: React.FC<WeaponCardProps> = React.memo(({
                 )}
 
                 <div className={`absolute top-0 left-0 ${isMobileDevice ? 'text-[10px] px-2 py-1' : 'text-[11px] px-3 py-1.5'} font-mono font-bold bg-zinc-950 border-r border-b border-white/10 text-zinc-400 tracking-tighter uppercase`}>
-                    {t('ui.lvl')} {level}
+                    {isEquippable ? `${t('ui.lvl')} ${level}` : t('ui.locked')}
                 </div>
 
                 {isEquipped && (
@@ -306,46 +322,63 @@ const WeaponCard: React.FC<WeaponCardProps> = React.memo(({
                 <div className="min-w-0">
                     <div className="flex items-center gap-2 mb-2">
                         <h3 className={`${isMobileDevice ? 'text-lg leading-tight' : 'text-xl'} font-bold uppercase tracking-tight truncate`}
-                            style={{ color: isEquipped ? 'white' : 'rgba(255,255,255,0.7)' }}>
-                            {t(weapon.displayName)}
+                            style={{ color: !isEquippable ? 'rgba(161,161,170,0.6)' : (isEquipped ? 'white' : 'rgba(255,255,255,0.7)') }}>
+                            {isEquippable ? t(weapon.displayName) : '???'}
                         </h3>
                     </div>
 
-                    <div className={`flex flex-col gap-y-1.5 ${isMobileDevice ? 'text-[11px]' : 'text-[13px]'} font-mono`}>
-                        <div className="flex justify-between items-center py-1 border-b border-white/5">
-                            <span className="text-zinc-500 uppercase text-[10px] tracking-widest">{t('ui.damage')}</span>
-                            <div className="flex items-center gap-2">
-                                <span className="text-yellow-500 font-bold">
-                                    {Math.floor(weapon.damage + (weapon.damage * (level - 1) * 0.1))}
-                                </span>
-                                <span className="text-[10px] text-zinc-600 font-bold italic">
-                                    +{Math.floor(weapon.damage * (level - 1) * 0.1)}
-                                </span>
+                    {isEquippable ? (
+                        <div className={`flex flex-col gap-y-1.5 ${isMobileDevice ? 'text-[11px]' : 'text-[13px]'} font-mono`}>
+                            <div className="flex justify-between items-center py-1 border-b border-white/5">
+                                <span className="text-zinc-500 uppercase text-[10px] tracking-widest">{t('ui.damage')}</span>
+                                <div className="flex items-center gap-2">
+                                    <span className="text-yellow-500 font-bold">
+                                        {Math.floor(weapon.damage + (weapon.damage * (level - 1) * 0.1))}
+                                    </span>
+                                    <span className="text-[10px] text-zinc-600 font-bold italic">
+                                        +{Math.floor(weapon.damage * (level - 1) * 0.1)}
+                                    </span>
+                                </div>
+                            </div>
+                            <div className="flex justify-between items-center py-1 border-b border-white/5">
+                                <span className="text-zinc-500 uppercase text-[10px] tracking-widest">{t('ui.range')}</span>
+                                <span className="text-zinc-300 font-bold">{weapon.range > 0 ? `${weapon.range}m` : '-'}</span>
+                            </div>
+                            {weapon.radius && weapon.radius > 0 && (
+                                <div className="flex justify-between items-center py-1 border-b border-white/5">
+                                    <span className="text-zinc-500 uppercase text-[10px] tracking-widest">{t('ui.radius')}</span>
+                                    <span className="text-zinc-300 font-bold">{weapon.radius}m</span>
+                                </div>
+                            )}
+                            {weapon.magSize && weapon.magSize > 0 && (
+                                <div className="flex justify-between items-center py-1 border-b border-white/5">
+                                    <span className="text-zinc-500 uppercase text-[10px] tracking-widest">{t('ui.magazine')}</span>
+                                    <span className="text-zinc-300 font-bold">{weapon.magSize}</span>
+                                </div>
+                            )}
+                            {weapon.reloadTime && weapon.reloadTime > 0 && (
+                                <div className="flex justify-between items-center py-1 border-b border-white/5">
+                                    <span className="text-zinc-500 uppercase text-[10px] tracking-widest">{t('ui.reload')}</span>
+                                    <span className="text-zinc-300 font-bold">{(weapon.reloadTime / 1000).toFixed(1)}s</span>
+                                </div>
+                            )}
+                        </div>
+                    ) : (
+                        <div className={`flex flex-col gap-y-1.5 ${isMobileDevice ? 'text-[11px]' : 'text-[13px]'} font-mono`}>
+                            <div className="flex justify-between items-center py-1 border-b border-white/5">
+                                <span className="text-zinc-600 uppercase text-[10px] tracking-widest">{t('ui.damage')}</span>
+                                <span className="text-zinc-600 font-bold">???</span>
+                            </div>
+                            <div className="flex justify-between items-center py-1 border-b border-white/5">
+                                <span className="text-zinc-600 uppercase text-[10px] tracking-widest">{t('ui.range')}</span>
+                                <span className="text-zinc-600 font-bold">???</span>
+                            </div>
+                            <div className="flex justify-between items-center py-1 border-b border-white/5">
+                                <span className="text-zinc-600 uppercase text-[10px] tracking-widest">{t('ui.magazine')}</span>
+                                <span className="text-zinc-600 font-bold">???</span>
                             </div>
                         </div>
-                        <div className="flex justify-between items-center py-1 border-b border-white/5">
-                            <span className="text-zinc-500 uppercase text-[10px] tracking-widest">{t('ui.range')}</span>
-                            <span className="text-zinc-300 font-bold">{weapon.range > 0 ? `${weapon.range}m` : '-'}</span>
-                        </div>
-                        {weapon.radius && weapon.radius > 0 && (
-                            <div className="flex justify-between items-center py-1 border-b border-white/5">
-                                <span className="text-zinc-500 uppercase text-[10px] tracking-widest">{t('ui.radius')}</span>
-                                <span className="text-zinc-300 font-bold">{weapon.radius}m</span>
-                            </div>
-                        )}
-                        {weapon.magSize && weapon.magSize > 0 && (
-                            <div className="flex justify-between items-center py-1 border-b border-white/5">
-                                <span className="text-zinc-500 uppercase text-[10px] tracking-widest">{t('ui.magazine')}</span>
-                                <span className="text-zinc-300 font-bold">{weapon.magSize}</span>
-                            </div>
-                        )}
-                        {weapon.reloadTime && weapon.reloadTime > 0 && (
-                            <div className="flex justify-between items-center py-1 border-b border-white/5">
-                                <span className="text-zinc-500 uppercase text-[10px] tracking-widest">{t('ui.reload')}</span>
-                                <span className="text-zinc-300 font-bold">{(weapon.reloadTime / 1000).toFixed(1)}s</span>
-                            </div>
-                        )}
-                    </div>
+                    )}
                 </div>
             </div>
         </TacticalCard>

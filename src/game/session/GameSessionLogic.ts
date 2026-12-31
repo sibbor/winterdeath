@@ -61,7 +61,9 @@ export class GameSessionLogic {
         state.combat.weaponAmmo[props.gameState.loadout.primary] = WEAPONS[props.gameState.loadout.primary]?.magSize || 0;
         state.combat.weaponAmmo[props.gameState.loadout.secondary] = WEAPONS[props.gameState.loadout.secondary]?.magSize || 0;
         state.combat.weaponAmmo[props.gameState.loadout.throwable] = WEAPONS[props.gameState.loadout.throwable]?.magSize || 0;
-        state.combat.weaponAmmo[props.gameState.loadout.special] = WEAPONS[props.gameState.loadout.special]?.magSize || 0;
+        if (props.gameState.loadout.special) {
+            state.combat.weaponAmmo[props.gameState.loadout.special] = WEAPONS[props.gameState.loadout.special]?.magSize || 0;
+        }
 
         state.world.isPlayground = props.gameState.currentSector === SectorID.PLAYGROUND;
 

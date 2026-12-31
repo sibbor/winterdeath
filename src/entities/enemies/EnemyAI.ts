@@ -8,6 +8,9 @@ import { WorldStreamer } from '../../core/world/WorldStreamer';
 import { WEAPONS } from '../../content/weapons';
 import { haptic } from '../../utils/HapticManager';
 import { WeaponSounds, EnemySounds } from '../../utils/audio/AudioLib';
+import { NpcSystem } from '../../systems/NpcSystem';
+
+const _feastTargetPos = new THREE.Vector3();
 import { WaterSystem, _buoyancyResult, WaterSplashType } from '../../systems/WaterSystem';
 import { PlayerStatusFlags } from '../../types/CareerStats';
 import { SoundID } from '../../utils/audio/AudioTypes';
@@ -736,6 +739,16 @@ export const EnemyAI = {
             // Nearby zombies crowd around and feast on the fallen player's corpse!
             logStateChange(simTime, enemy, AIState.FEAST, 'PLAYER_CORPSE');
             enemy.state = AIState.FEAST;
+        } else if (
+            !isDead &&
+            (enemy.statusFlags & EnemyFlags.BOSS) === 0 &&
+            enemy.state !== AIState.FEAST &&
+            enemy.awareness < 0.85 &&
+            NpcSystem.findFeastTarget(enemy.mesh.position.x, enemy.mesh.position.z, 324, _feastTargetPos)
+        ) {
+            // Freshly fallen NPC corpse nearby -> zombies crouch and feast for 15s (stealth window!)
+            logStateChange(simTime, enemy, AIState.FEAST, 'NPC_CORPSE');
+            enemy.state = AIState.FEAST;
         }
         switch (enemy.state) {
             case AIState.IDLE:
@@ -1106,18 +1119,34 @@ export const EnemyAI = {
                 break;
 
             case AIState.FEAST: {
-                if (!isDead) {
+                // Feast target is either the dead player OR a freshly killed NPC (15s stealth window)
+                let hasTarget = false;
+                if (isDead) {
+                    _feastTargetPos.copy(playerPos);
+                    hasTarget = true;
+                } else {
+                    // Gunshots / grenades (high awareness) or status/knockback hits immediately interrupt NPC feasting!
+                    const recentlyDamaged = isKnockedBackH || (enemy.statusFlags & (EnemyFlags.BURNING | EnemyFlags.ELECTROCUTED | EnemyFlags.STUNNED | EnemyFlags.BLINDED)) !== 0;
+                    if (enemy.awareness >= 0.85 || recentlyDamaged) {
+                        enemy.state = AIState.CHASE;
+                        updateLastSeen(enemy, playerPos, simTime);
+                        break;
+                    }
+                    hasTarget = NpcSystem.findFeastTarget(enemy.mesh.position.x, enemy.mesh.position.z, 400, _feastTargetPos);
+                }
+
+                if (!hasTarget) {
                     enemy.state = AIState.IDLE;
                     enemy.idleTimer = 0.5;
                     break;
                 }
-                // Deterministic ring slot around the player's corpse so zombies surround the body naturally
+                // Deterministic ring slot around the corpse so zombies surround the body naturally
                 const slotAngle = ((enemy.poolId % 8) * (Math.PI * 0.25)) + (enemy.poolId * 0.17);
                 const slotRadius = 1.05 + (enemy.poolId % 3) * 0.24;
                 _v3.set(
-                    playerPos.x + Math.cos(slotAngle) * slotRadius,
-                    playerPos.y,
-                    playerPos.z + Math.sin(slotAngle) * slotRadius
+                    _feastTargetPos.x + Math.cos(slotAngle) * slotRadius,
+                    _feastTargetPos.y,
+                    _feastTargetPos.z + Math.sin(slotAngle) * slotRadius
                 );
 
                 const fdx = _v3.x - enemy.mesh.position.x;
@@ -1128,7 +1157,7 @@ export const EnemyAI = {
                     moveEntity(enemy, _v3, delta, enemy.speed * 0.65, streamer, ground, session, _v4, simTime, renderTime, false, isTier1, isTier2, frameOffset);
                 } else {
                     enemy.velocity.set(0, 0, 0);
-                    const lookYaw = Math.atan2(playerPos.x - enemy.mesh.position.x, playerPos.z - enemy.mesh.position.z);
+                    const lookYaw = Math.atan2(_feastTargetPos.x - enemy.mesh.position.x, _feastTargetPos.z - enemy.mesh.position.z);
                     enemy.mesh.rotation.y = lookYaw;
 
                     // Periodic tearing blood splatters & wet flesh/bite sounds while feasting
@@ -1137,9 +1166,9 @@ export const EnemyAI = {
                         enemy.lastGrappleDmg = simTime;
                         if (callbacks.spawnParticle) {
                             callbacks.spawnParticle(
-                                playerPos.x + (Math.random() - 0.5) * 0.55,
-                                playerPos.y + 0.22,
-                                playerPos.z + (Math.random() - 0.5) * 0.55,
+                                _feastTargetPos.x + (Math.random() - 0.5) * 0.55,
+                                _feastTargetPos.y + 0.22,
+                                _feastTargetPos.z + (Math.random() - 0.5) * 0.55,
                                 FXParticleType.BLOOD_SPLATTER,
                                 4
                             );

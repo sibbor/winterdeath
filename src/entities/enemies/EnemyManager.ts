@@ -1010,7 +1010,13 @@ export const EnemyManager = {
 
         _v1.set(0, 0, 0);
         if (!isExploded && forceDir) {
-            _v1.copy(forceDir);
+            // Clamp directional bullet momentum to a subtle nudge so gore bursts UPWARD & 360° OUTWARD
+            // instead of flying straight backward along the projectile vector!
+            _v1.set(forceDir.x, 0, forceDir.z);
+            const hLenSq = _v1.x * _v1.x + _v1.z * _v1.z;
+            if (hLenSq > 1.0) {
+                _v1.multiplyScalar(1.0 / Math.sqrt(hLenSq));
+            }
         }
 
         // Rich arterial / flesh palette (clearly visible against dark snow & night lighting)
@@ -1020,17 +1026,18 @@ export const EnemyManager = {
         const GORE_PALETTE_3 = isBloater ? 0x6f8c26 : 0x5c181a;
 
         if (callbacks.spawnParticle) {
-            const burstSpread = isExploded ? 13.5 : ((dmgType === DamageID.GRENADE || dmgType === DamageID.EXPLOSION || isBloater || isBoss) ? 12.0 : 9.0);
+            const burstSpread = isExploded ? 13.5 : ((dmgType === DamageID.GRENADE || dmgType === DamageID.EXPLOSION || isBloater || isBoss) ? 12.5 : 11.0);
             for (let i = 0; i < goreCount; i++) {
-                const angle = (i / goreCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
-                const speed = (isExploded ? (0.55 + Math.random() * 0.65) : (0.40 + Math.random() * 0.65)) * burstSpread;
-                // Strictly UPWARD & OUTWARD (360°), never shot downward into the ground!
-                const vy = isExploded ? (6.0 + Math.random() * 7.0) : (4.2 + Math.random() * 5.2);
+                const angle = (i / goreCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.5;
+                const speed = (isExploded ? (0.55 + Math.random() * 0.65) : (0.45 + Math.random() * 0.70)) * burstSpread;
+                // Dramatic UPWARD fountain + full 360° omnidirectional spread!
+                const vy = isExploded ? (7.5 + Math.random() * 7.5) : (7.0 + Math.random() * 6.5);
                 _v2.set(Math.cos(angle) * speed, vy, Math.sin(angle) * speed);
 
                 if (!isExploded) {
-                    _v2.addScaledVector(_v1, 0.55);
-                    if (_v2.y < 2.2) _v2.y = 2.2 + Math.random() * 2.5;
+                    // Only a light directional bias (max 2.2 m/s) so chunks fan out in all directions
+                    _v2.addScaledVector(_v1, 2.2);
+                    if (_v2.y < 4.5) _v2.y = 4.5 + Math.random() * 3.0;
                 }
 
                 const cPick = i & 3;

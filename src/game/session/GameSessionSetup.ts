@@ -51,6 +51,7 @@ import { PlayerManager } from '../../systems/PlayerManager';
 import { LootSystem } from '../../systems/LootSystem';
 import { InteractionSystem } from '../../systems/InteractionSystem';
 import { WildlifeSystem } from '../../systems/WildlifeSystem';
+import { NpcSystem } from '../../systems/NpcSystem';
 import { EnemySystem } from '../../systems/EnemySystem';
 import { SectorSystem } from '../../systems/SectorSystem';
 import { FamilySystem } from '../../systems/FamilySystem';
@@ -185,10 +186,11 @@ export class GameSessionSetup {
 
             // 1. Prepare Scene
             this.prepareScene(engine, props.isWarmup, refs, currentSector.environment);
+            const startEpoch = engine.sceneEpoch;
 
             let lastYieldTime = performance.now();
             const yielder = async () => {
-                if (!isMounted.current || setupIdRef.current !== currentSetupId) {
+                if (!isMounted.current || setupIdRef.current !== currentSetupId || engine.sceneEpoch !== startEpoch) {
                     const err = new Error("ABORT_SETUP");
                     (err as any).isAbort = true;
                     throw err;
@@ -199,6 +201,11 @@ export class GameSessionSetup {
                 if (now - lastYieldTime >= 12) {
                     await new Promise<void>(resolve => setTimeout(resolve, 0));
                     lastYieldTime = performance.now();
+                    if (!isMounted.current || setupIdRef.current !== currentSetupId || engine.sceneEpoch !== startEpoch) {
+                        const err = new Error("ABORT_SETUP");
+                        (err as any).isAbort = true;
+                        throw err;
+                    }
                 }
             };
 
@@ -1032,7 +1039,10 @@ export class GameSessionSetup {
         ));
         (session as any).playerGroup = playerGroup;
         (session as any).activeFamilyMembers = refs.activeFamilyMembers;
+        (session as any).setOverlay = ui.setOverlay;
+        (session as any).spawnEnemies = (callbacks as any).spawnEnemies;
         session.attachSystem(new WildlifeSystem());
+        session.attachSystem(new NpcSystem(props.gameState.currentSector));
 
         session.attachSystem(new EnemySystem({
             setBubble: callbacks.setBubble,

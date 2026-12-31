@@ -1564,244 +1564,959 @@ export const PoiGenerator = {
     },
 
     createFarm: () => {
-        const group = ObjectGenerator.createBuilding(22, 7.5, 16, 0x7c2e2e, true, true);
+        // Authentic Swedish Falu-red farmhouse matching reference #3:
+        // Wide vertical timber planks aligned all the way up to the gable ridge, crisp white trim & bargeboards,
+        // warm ochre/orange double doors & window muntins, enclosed Swedish veranda entry, side garage & fenced kennel!
+        const group = new THREE.Group();
 
-        // White Swedish corner trim & front double garage door
-        const trimMat = MATERIALS.plaster;
-        const doorMat = MATERIALS.camp_darkerWood || MATERIALS.wood;
-        const metalMat = MATERIALS.steel || MATERIALS.blackMetal;
-
-        const trimGeos: THREE.BufferGeometry[] = [];
-        const corners: [number, number][] = [[-11.05, -8.05], [11.05, -8.05], [-11.05, 8.05], [11.05, 8.05]];
-        for (let i = 0; i < corners.length; i++) {
-            const c = new THREE.BoxGeometry(0.45, 7.6, 0.45);
-            c.translate(corners[i][0], 3.8, corners[i][1]);
-            trimGeos.push(c);
+        // Shared wide vertical Falu-red timber plank texture (same authentic wood as Den gamla ladan!)
+        let farmWoodTex: THREE.CanvasTexture | null = null;
+        if (typeof document !== 'undefined') {
+            const c = document.createElement('canvas');
+            c.width = 512; c.height = 512;
+            const ctx = c.getContext('2d');
+            if (ctx) {
+                let seed = 4073;
+                const rng = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+                const numPlanks = 8;
+                const pw = 512 / numPlanks;
+                for (let p = 0; p < numPlanks; p++) {
+                    const px = p * pw;
+                    const shade = Math.floor((rng() - 0.5) * 20);
+                    ctx.fillStyle = `rgb(${128 + shade},${36 + Math.floor(shade * 0.4)},${29 + Math.floor(shade * 0.3)})`;
+                    ctx.fillRect(px, 0, pw, 512);
+                    for (let g = 0; g < 10; g++) {
+                        const gx = px + 4 + rng() * (pw - 10);
+                        ctx.fillStyle = rng() > 0.5 ? 'rgba(42,10,8,0.18)' : 'rgba(175,78,60,0.10)';
+                        ctx.fillRect(gx, 0, 1 + rng() * 2.5, 512);
+                    }
+                    ctx.fillStyle = '#3d100c';
+                    ctx.fillRect(px, 0, 4, 512);
+                    ctx.fillStyle = 'rgba(190,90,72,0.16)';
+                    ctx.fillRect(px + 4, 0, 3, 512);
+                }
+            }
+            farmWoodTex = new THREE.CanvasTexture(c);
+            farmWoodTex.colorSpace = THREE.SRGBColorSpace;
+            farmWoodTex.wrapS = THREE.RepeatWrapping;
+            farmWoodTex.wrapT = THREE.RepeatWrapping;
         }
-        // Garage door frame lintel & jambs on front (+Z)
-        const lintel = new THREE.BoxGeometry(6.8, 0.4, 0.35);
-        lintel.translate(-3.5, 4.4, 8.1);
-        trimGeos.push(lintel);
-        const trimMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(trimGeos), trimMat);
+
+        const applyPlanarUVs = (geo: THREE.BufferGeometry, scaleU: number, scaleV: number) => {
+            const g = geo.index ? geo.toNonIndexed() : geo;
+            const pos = g.attributes.position;
+            const norm = g.attributes.normal;
+            const uvs = new Float32Array(pos.count * 2);
+            for (let i = 0; i < pos.count; i++) {
+                const nx = Math.abs(norm.getX(i));
+                const horiz = nx > 0.5 ? pos.getZ(i) : pos.getX(i);
+                uvs[i * 2] = horiz * scaleU;
+                uvs[i * 2 + 1] = pos.getY(i) * scaleV;
+            }
+            g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+            return g;
+        };
+
+        const redWoodMat = new THREE.MeshStandardMaterial({
+            color: 0xffffff,
+            map: farmWoodTex || undefined,
+            bumpMap: farmWoodTex || undefined,
+            bumpScale: 0.16,
+            roughness: 0.88,
+            userData: { isSharedAsset: true }
+        });
+        const whiteTrimMat = MATERIALS.plaster;
+        const amberDoorMat = new THREE.MeshStandardMaterial({ color: 0xb86b1e, roughness: 0.62, metalness: 0.05, userData: { isSharedAsset: true } }); // Brandgul/orange (ref #3!)
+        const plinthMat = MATERIALS.concrete;
+        const roofSnowMat = MATERIALS.snow || new THREE.MeshStandardMaterial({ color: 0xdce4ee, roughness: 0.9, userData: { isSharedAsset: true } });
+        const darkGlassMat = MATERIALS.windowDark || new THREE.MeshStandardMaterial({ color: 0x10141a, roughness: 0.25, metalness: 0.5, userData: { isSharedAsset: true } });
+        const litGlassMat = MATERIALS.windowLit || new THREE.MeshStandardMaterial({ color: 0xfff0c2, emissive: 0xffd27d, emissiveIntensity: 0.6, userData: { isSharedAsset: true } });
+        const chimneyBrickMat = new THREE.MeshStandardMaterial({ color: 0x8c422c, roughness: 0.88, userData: { isSharedAsset: true } });
+        const woodMat = MATERIALS.wood || MATERIALS.treeTrunk;
+        const darkMetal = MATERIALS.blackMetal || MATERIALS.steel;
+
+        const mainW = 15.6;
+        const mainD = 11.4;
+        const plinthH = 0.65;
+        const wallH = 6.2;
+        const eaveY = plinthH + wallH; // 6.85
+        const roofRise = 3.8;          // Ridge at 10.65
+        const mainX = -2.0;
+
+        // 1. Concrete foundation plinth
+        const plinth = new THREE.Mesh(new THREE.BoxGeometry(mainW + 0.24, plinthH, mainD + 0.24), plinthMat);
+        plinth.position.set(mainX, plinthH * 0.5, 0);
+        plinth.receiveShadow = true;
+        group.add(plinth);
+
+        // 2. Main 2-story Falu-red vertical wood body + seamless gable triangles up to the ridge!
+        const wallGeos: THREE.BufferGeometry[] = [];
+        const mainBody = new THREE.BoxGeometry(mainW, wallH, mainD);
+        mainBody.translate(mainX, plinthH + wallH * 0.5, 0);
+        wallGeos.push(applyPlanarUVs(mainBody, 0.34, 0.25));
+
+        const gShape = new THREE.Shape();
+        gShape.moveTo(-mainW * 0.5, 0);
+        gShape.lineTo(0, roofRise);
+        gShape.lineTo(mainW * 0.5, 0);
+        gShape.closePath();
+        const gPrism = new THREE.ExtrudeGeometry(gShape, { depth: mainD, bevelEnabled: false });
+        gPrism.translate(mainX, eaveY, -mainD * 0.5);
+        wallGeos.push(applyPlanarUVs(gPrism, 0.34, 0.25));
+
+        // 3. Attached side garage on the right (+X)
+        const gW = 6.4;
+        const gD = 8.4;
+        const gH = 3.5;
+        const gX = mainX + mainW * 0.5 + gW * 0.5 - 0.12;
+        const gZ = 0.4;
+        const gPlinth = new THREE.BoxGeometry(gW + 0.16, plinthH, gD + 0.16);
+        gPlinth.translate(gX, plinthH * 0.5, gZ);
+        const gPlinthMesh = new THREE.Mesh(gPlinth, plinthMat);
+        gPlinthMesh.receiveShadow = true;
+        group.add(gPlinthMesh);
+
+        const gBody = new THREE.BoxGeometry(gW, gH, gD);
+        gBody.translate(gX, plinthH + gH * 0.5, gZ);
+        wallGeos.push(applyPlanarUVs(gBody, 0.34, 0.25));
+
+        // 4. Enclosed Swedish Veranda Entry ("veranda / farstukvist" matching ref #3!) protruding on front (+Z)
+        const vW = 5.4;
+        const vD = 2.9;
+        const vH = 3.2;
+        const vX = mainX + 0.4;
+        const vZ = mainD * 0.5 + vD * 0.5 - 0.08;
+        const vBody = new THREE.BoxGeometry(vW, vH, vD);
+        vBody.translate(vX, plinthH * 0.5 + vH * 0.5, vZ);
+        wallGeos.push(applyPlanarUVs(vBody, 0.34, 0.25));
+
+        const wallsMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(wallGeos), redWoodMat);
+        wallsMesh.castShadow = true;
+        wallsMesh.receiveShadow = true;
+        group.add(wallsMesh);
+
+        // 5. Snow-dusted pitched main roof + hipped veranda roof + flat garage roof
+        const roofGeos: THREE.BufferGeometry[] = [];
+        const trimGeos: THREE.BufferGeometry[] = [];
+        const halfW = mainW * 0.5;
+        const slopeLen = Math.hypot(halfW + 0.65, roofRise + 0.32);
+        const roofAng = Math.atan2(roofRise, halfW);
+        const rL = new THREE.BoxGeometry(slopeLen, 0.26, mainD + 1.1);
+        rL.rotateZ(roofAng);
+        rL.translate(mainX - (halfW + 0.25) * 0.5, eaveY + roofRise * 0.5 + 0.10, 0);
+        roofGeos.push(rL);
+        const rR = new THREE.BoxGeometry(slopeLen, 0.26, mainD + 1.1);
+        rR.rotateZ(-roofAng);
+        rR.translate(mainX + (halfW + 0.25) * 0.5, eaveY + roofRise * 0.5 + 0.10, 0);
+        roofGeos.push(rR);
+
+        // Garage snow roof + white fascia
+        const gRoof = new THREE.BoxGeometry(gW + 0.7, 0.26, gD + 0.7);
+        gRoof.translate(gX, plinthH + gH + 0.13, gZ);
+        roofGeos.push(gRoof);
+        const gFascia = new THREE.BoxGeometry(gW + 0.78, 0.30, gD + 0.78);
+        gFascia.translate(gX, plinthH + gH + 0.02, gZ);
+        trimGeos.push(gFascia);
+
+        // Hipped veranda roof (ref #3!) + crisp white eaves trim
+        const vRoofY = plinthH * 0.5 + vH;
+        const vHip = new THREE.ConeGeometry(Math.SQRT1_2, 1.35, 4);
+        vHip.rotateY(Math.PI / 4);
+        vHip.scale(vW + 0.9, 1.0, vD + 0.85);
+        vHip.translate(vX, vRoofY + 0.68, vZ + 0.05);
+        roofGeos.push(vHip);
+        const vFascia = new THREE.BoxGeometry(vW + 0.95, 0.22, vD + 0.9);
+        vFascia.translate(vX, vRoofY + 0.04, vZ + 0.05);
+        trimGeos.push(vFascia);
+
+        const roofsMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(roofGeos), roofSnowMat);
+        roofsMesh.castShadow = true;
+        roofsMesh.receiveShadow = true;
+        group.add(roofsMesh);
+
+        // 6. Crisp WHITE corner boards & gable bargeboards ("vita foder och vindskivor")!
+        for (const cx of [mainX - halfW, mainX + halfW]) {
+            for (const cz of [-mainD * 0.5, mainD * 0.5]) {
+                const cBoard = new THREE.BoxGeometry(0.32, wallH + 0.12, 0.32);
+                cBoard.translate(cx, plinthH + wallH * 0.5, cz);
+                trimGeos.push(cBoard);
+            }
+        }
+        // Veranda white corner trim boards
+        for (const vx of [vX - vW * 0.5, vX + vW * 0.5]) {
+            const vc = new THREE.BoxGeometry(0.22, vH, 0.22);
+            vc.translate(vx, plinthH * 0.5 + vH * 0.5, vZ + vD * 0.5);
+            trimGeos.push(vc);
+        }
+        // White gable bargeboards (vindskivor) front & back
+        for (const fz of [-mainD * 0.5 - 0.52, mainD * 0.5 + 0.52]) {
+            const fl = new THREE.BoxGeometry(slopeLen, 0.30, 0.14);
+            fl.rotateZ(roofAng);
+            fl.translate(mainX - (halfW + 0.25) * 0.5, eaveY + roofRise * 0.5 + 0.02, fz);
+            trimGeos.push(fl);
+            const fr = new THREE.BoxGeometry(slopeLen, 0.30, 0.14);
+            fr.rotateZ(-roofAng);
+            fr.translate(mainX + (halfW + 0.25) * 0.5, eaveY + roofRise * 0.5 + 0.02, fz);
+            trimGeos.push(fr);
+        }
+
+        // 7. Brick chimney solidly sunk into the roof slope
+        const chY = eaveY + roofRise * 0.56;
+        const chimney = new THREE.Mesh(new THREE.BoxGeometry(1.05, 2.7, 1.05), chimneyBrickMat);
+        chimney.position.set(mainX + 2.8, chY, -1.6);
+        chimney.castShadow = true;
+        group.add(chimney);
+        const chCap = new THREE.BoxGeometry(1.22, 0.16, 1.22);
+        chCap.translate(mainX + 2.8, chY + 1.40, -1.6);
+        trimGeos.push(chCap);
+
+        // 8. Windows (white outer casing + AMBER-ORANGE muntins/spröjs!) & AMBER-ORANGE doors!
+        const amberGeos: THREE.BufferGeometry[] = [];
+        const darkGlassGeos: THREE.BufferGeometry[] = [];
+        const litGlassGeos: THREE.BufferGeometry[] = [];
+
+        const addFarmWindow = (wx: number, wy: number, wz: number, rotY: number, ww: number, wh: number, lit: boolean, cols = 2, rows = 2) => {
+            const m = new THREE.Matrix4().makeRotationY(rotY).setPosition(wx, wy, wz);
+            // Crisp white outer casing ("vita foder")
+            const outer = new THREE.BoxGeometry(ww + 0.24, wh + 0.24, 0.14);
+            outer.applyMatrix4(m);
+            trimGeos.push(outer);
+            // Glass pane
+            const pane = new THREE.BoxGeometry(ww, wh, 0.18);
+            pane.applyMatrix4(m);
+            if (lit) litGlassGeos.push(pane); else darkGlassGeos.push(pane);
+            // Amber-orange inner sash & muntins ("brandgula/orangea spröjs" ref #3!)
+            const sashTop = new THREE.BoxGeometry(ww, 0.08, 0.21); sashTop.translate(0, wh * 0.5 - 0.04, 0); sashTop.applyMatrix4(m); amberGeos.push(sashTop);
+            const sashBot = new THREE.BoxGeometry(ww, 0.08, 0.21); sashBot.translate(0, -wh * 0.5 + 0.04, 0); sashBot.applyMatrix4(m); amberGeos.push(sashBot);
+            const sashL = new THREE.BoxGeometry(0.08, wh, 0.21); sashL.translate(-ww * 0.5 + 0.04, 0, 0); sashL.applyMatrix4(m); amberGeos.push(sashL);
+            const sashR = new THREE.BoxGeometry(0.08, wh, 0.21); sashR.translate(ww * 0.5 - 0.04, 0, 0); sashR.applyMatrix4(m); amberGeos.push(sashR);
+            for (let c = 1; c < cols; c++) {
+                const mv = new THREE.BoxGeometry(0.065, wh, 0.22);
+                mv.translate(-ww * 0.5 + (ww * c) / cols, 0, 0);
+                mv.applyMatrix4(m);
+                amberGeos.push(mv);
+            }
+            for (let r = 1; r < rows; r++) {
+                const mh = new THREE.BoxGeometry(ww, 0.065, 0.22);
+                mh.translate(0, -wh * 0.5 + (wh * r) / rows, 0);
+                mh.applyMatrix4(m);
+                amberGeos.push(mh);
+            }
+        };
+
+        // Veranda front (+Z): centered AMBER-ORANGE double French doors with white casing + flanking narrow windows (ref #3!)
+        const vFrontZ = vZ + vD * 0.5 + 0.04;
+        const vdFrame = new THREE.BoxGeometry(2.35, 2.55, 0.16);
+        vdFrame.translate(vX, 1.38, vFrontZ);
+        trimGeos.push(vdFrame);
+        // Double door lower panels + upper paned glass
+        for (const side of [-0.54, 0.54]) {
+            const leaf = new THREE.BoxGeometry(1.02, 2.42, 0.20);
+            leaf.translate(vX + side, 1.32, vFrontZ + 0.02);
+            amberGeos.push(leaf);
+            const upperGlass = new THREE.BoxGeometry(0.74, 1.15, 0.22);
+            upperGlass.translate(vX + side, 1.78, vFrontZ + 0.03);
+            darkGlassGeos.push(upperGlass);
+            // Cross muntins on door glass
+            const dmV = new THREE.BoxGeometry(0.055, 1.15, 0.24); dmV.translate(vX + side, 1.78, vFrontZ + 0.04); amberGeos.push(dmV);
+            const dmH1 = new THREE.BoxGeometry(0.74, 0.055, 0.24); dmH1.translate(vX + side, 1.98, vFrontZ + 0.04); amberGeos.push(dmH1);
+            const dmH2 = new THREE.BoxGeometry(0.74, 0.055, 0.24); dmH2.translate(vX + side, 1.58, vFrontZ + 0.04); amberGeos.push(dmH2);
+        }
+        // Flanking tall narrow veranda windows (ref #3!)
+        addFarmWindow(vX - 1.85, 1.75, vFrontZ, 0, 0.82, 1.65, false, 2, 3);
+        addFarmWindow(vX + 1.85, 1.75, vFrontZ, 0, 0.82, 1.65, false, 2, 3);
+        // Wide multi-pane veranda side windows on left (-X) and right (+X) sides of the porch (ref #3!)
+        addFarmWindow(vX - vW * 0.5 - 0.04, 1.75, vZ, -Math.PI / 2, 1.75, 1.65, false, 3, 3);
+        addFarmWindow(vX + vW * 0.5 + 0.04, 1.75, vZ, Math.PI / 2, 1.75, 1.65, false, 3, 3);
+
+        // Main house front (+Z) & back (-Z) windows
+        const fzFront = mainD * 0.5 + 0.04;
+        const fzBack = -mainD * 0.5 - 0.04;
+        // Ground floor front (clear of veranda!)
+        addFarmWindow(mainX - 5.2, 2.35, fzFront, 0, 1.45, 1.55, true, 2, 2);
+        addFarmWindow(mainX + 5.2, 2.35, fzFront, 0, 1.45, 1.55, false, 2, 2);
+        // Upper floor front
+        for (const wx of [mainX - 5.2, mainX - 1.7, mainX + 1.9, mainX + 5.2]) {
+            addFarmWindow(wx, 5.15, fzFront, 0, 1.35, 1.45, wx < mainX, 2, 2);
+        }
+        // Attic gable windows front & back
+        addFarmWindow(mainX, eaveY + 1.65, fzFront, 0, 1.05, 1.15, true, 2, 2);
+        addFarmWindow(mainX, eaveY + 1.65, fzBack, Math.PI, 1.05, 1.15, false, 2, 2);
+        // Back wall windows
+        for (const wx of [mainX - 4.8, mainX, mainX + 4.8]) {
+            addFarmWindow(wx, 2.35, fzBack, Math.PI, 1.35, 1.45, false, 2, 2);
+            addFarmWindow(wx, 5.15, fzBack, Math.PI, 1.35, 1.45, false, 2, 2);
+        }
+        // Left (-X) & right (+X) side windows
+        for (const wz of [-3.0, 3.0]) {
+            addFarmWindow(mainX - halfW - 0.04, 2.35, wz, -Math.PI / 2, 1.3, 1.45, true, 2, 2);
+            addFarmWindow(mainX - halfW - 0.04, 5.15, wz, -Math.PI / 2, 1.3, 1.45, false, 2, 2);
+            addFarmWindow(mainX + halfW + 0.04, 5.15, wz, Math.PI / 2, 1.3, 1.45, false, 2, 2);
+        }
+
+        // Attached garage AMBER-ORANGE door extending ALL THE WAY DOWN TO THE GROUND (y = 0)!
+        const gdTotalH = plinthH + 2.35;
+        const gdFrame = new THREE.BoxGeometry(4.2, gdTotalH, 0.16);
+        gdFrame.translate(gX, gdTotalH * 0.5, gZ + gD * 0.5 + 0.04);
+        trimGeos.push(gdFrame);
+        const gdPanel = new THREE.BoxGeometry(3.85, gdTotalH - 0.12, 0.22);
+        gdPanel.translate(gX, (gdTotalH - 0.12) * 0.5, gZ + gD * 0.5 + 0.06);
+        amberGeos.push(gdPanel);
+
+        const trimMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(trimGeos), whiteTrimMat);
         trimMesh.castShadow = true;
-        trimMesh.receiveShadow = true;
         group.add(trimMesh);
+        const amberMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(amberGeos), amberDoorMat);
+        amberMesh.castShadow = true;
+        group.add(amberMesh);
+        if (darkGlassGeos.length > 0) group.add(new THREE.Mesh(BufferGeometryUtils.mergeGeometries(darkGlassGeos), darkGlassMat));
+        if (litGlassGeos.length > 0) group.add(new THREE.Mesh(BufferGeometryUtils.mergeGeometries(litGlassGeos), litGlassMat));
 
-        // Double garage doors (dark timber panels with cross braces)
-        const doorGeo = new THREE.BoxGeometry(6.2, 4.2, 0.25);
-        doorGeo.translate(-3.5, 2.1, 8.08);
-        const garageDoor = new THREE.Mesh(doorGeo, doorMat);
-        garageDoor.castShadow = true;
-        garageDoor.receiveShadow = true;
-        group.add(garageDoor);
+        // 9. Fenced yard anchored directly against the house's west wall (x = mainX - halfW) + red kennel with full gable!
+        const houseWestX = mainX - halfW; // -9.8
+        const fenceWestX = houseWestX - 7.6;
+        const fenceMidX = (houseWestX + fenceWestX) * 0.5;
+        const fenceSpanX = houseWestX - fenceWestX;
+        const fenceParts: THREE.BufferGeometry[] = [];
+        const penPosts: [number, number][] = [
+            [houseWestX, -4.8], [houseWestX, 4.8],
+            [fenceMidX, -4.8], [fenceMidX, 4.8],
+            [fenceWestX, -4.8], [fenceWestX, 0], [fenceWestX, 4.8]
+        ];
+        for (let i = 0; i < penPosts.length; i++) {
+            const p = new THREE.BoxGeometry(0.18, 1.55, 0.18);
+            p.translate(penPosts[i][0], 0.77, penPosts[i][1]);
+            fenceParts.push(p);
+        }
+        const railN1 = new THREE.BoxGeometry(fenceSpanX, 0.10, 0.10); railN1.translate(fenceMidX, 1.25, -4.8); fenceParts.push(railN1);
+        const railN2 = new THREE.BoxGeometry(fenceSpanX, 0.10, 0.10); railN2.translate(fenceMidX, 0.55, -4.8); fenceParts.push(railN2);
+        const railS1 = new THREE.BoxGeometry(fenceSpanX, 0.10, 0.10); railS1.translate(fenceMidX, 1.25, 4.8); fenceParts.push(railS1);
+        const railS2 = new THREE.BoxGeometry(fenceSpanX, 0.10, 0.10); railS2.translate(fenceMidX, 0.55, 4.8); fenceParts.push(railS2);
+        const railW1 = new THREE.BoxGeometry(0.10, 0.10, 9.8); railW1.translate(fenceWestX, 1.25, 0); fenceParts.push(railW1);
+        const railW2 = new THREE.BoxGeometry(0.10, 0.10, 9.8); railW2.translate(fenceWestX, 0.55, 0); fenceParts.push(railW2);
+        const ramp = new THREE.BoxGeometry(0.68, 0.08, 1.6);
+        ramp.rotateX(0.28);
+        ramp.translate(fenceMidX - 0.6, 0.30, -0.8);
+        fenceParts.push(ramp);
+        const fenceMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(fenceParts), woodMat);
+        fenceMesh.castShadow = true;
+        fenceMesh.receiveShadow = true;
+        group.add(fenceMesh);
 
-        // Front porch canopy over main entry (+X side of front wall)
-        const canopyGeo = new THREE.BoxGeometry(4.5, 0.3, 2.4);
-        canopyGeo.translate(5.5, 3.6, 9.1);
-        const canopy = new THREE.Mesh(canopyGeo, metalMat);
-        canopy.castShadow = true;
-        group.add(canopy);
-
-        // Metallic grain silo beside the farm
-        const siloParts: THREE.BufferGeometry[] = [];
-        const siloBody = new THREE.CylinderGeometry(3.0, 3.0, 11.0, 12);
-        siloBody.translate(14.5, 5.5, -2.5);
-        siloParts.push(siloBody);
-        const siloCap = new THREE.ConeGeometry(3.15, 2.4, 12);
-        siloCap.translate(14.5, 12.2, -2.5);
-        siloParts.push(siloCap);
-        const siloMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(siloParts), metalMat);
-        siloMesh.castShadow = true;
-        siloMesh.receiveShadow = true;
-        group.add(siloMesh);
+        const kX = fenceMidX - 0.6;
+        const kennelBody = new THREE.Mesh(applyPlanarUVs(new THREE.BoxGeometry(2.6, 1.55, 2.2), 0.34, 0.25), redWoodMat);
+        kennelBody.position.set(kX, 0.85, -2.5);
+        kennelBody.castShadow = true;
+        group.add(kennelBody);
+        const kGableShape = new THREE.Shape();
+        kGableShape.moveTo(-1.3, 0); kGableShape.lineTo(0, 0.68); kGableShape.lineTo(1.3, 0); kGableShape.closePath();
+        const kGableGeo = new THREE.ExtrudeGeometry(kGableShape, { depth: 2.2, bevelEnabled: false });
+        kGableGeo.translate(kX, 1.62, -3.6);
+        group.add(new THREE.Mesh(applyPlanarUVs(kGableGeo, 0.34, 0.25), redWoodMat));
+        const kennelDoor = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.82, 0.12), darkMetal);
+        kennelDoor.position.set(kX, 0.62, -1.38);
+        group.add(kennelDoor);
+        const kRoofL = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.14, 2.6), roofSnowMat);
+        kRoofL.position.set(kX - 0.72, 1.98, -2.5); kRoofL.rotation.z = 0.44; kRoofL.castShadow = true; group.add(kRoofL);
+        const kRoofR = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.14, 2.6), roofSnowMat);
+        kRoofR.position.set(kX + 0.72, 1.98, -2.5); kRoofR.rotation.z = -0.44; kRoofR.castShadow = true; group.add(kRoofR);
 
         group.userData.colliders = [
-            { type: ColliderType.BOX, size: new THREE.Vector3(22, 8, 16) },
-            { type: ColliderType.SPHERE, radius: 3.2, offset: new THREE.Vector3(14.5, 0, -2.5) }
+            { type: ColliderType.BOX, size: new THREE.Vector3(22, 8, 13) },
+            { type: ColliderType.BOX, size: new THREE.Vector3(3.0, 2.2, 2.6), offset: new THREE.Vector3(kX, 0, -2.5) }
         ];
-        group.userData.effects = [{ type: EffectType.FIRE, smoke: true, intensity: 35, distance: 35, onRoof: true }];
+        // Actively burning farmhouse roof (rendered in both Gameplay & Model Viewer!)
+        group.userData.effects = [{ type: EffectType.FIRE, smoke: true, intensity: 85, distance: 40, onRoof: true }];
         return group;
     },
 
     createEggFarm: () => {
-        // Long pale-ochre agricultural poultry & egg packing hall
-        const group = ObjectGenerator.createBuilding(28, 6.5, 14, 0x8e7c58, true, true);
+        // Long single-story industrial poultry & egg hall — white sheet-metal facade, roof skylights & 2 BLACK silos with ladders!
+        const group = new THREE.Group();
+
+        const sheetWhiteMat = new THREE.MeshStandardMaterial({ color: 0xeaf0f6, roughness: 0.52, metalness: 0.22, userData: { isSharedAsset: true } });
+        const sheetTrimMat = new THREE.MeshStandardMaterial({ color: 0xbac4cf, roughness: 0.48, metalness: 0.35, userData: { isSharedAsset: true } });
+        const blackSiloMat = new THREE.MeshStandardMaterial({ color: 0x20242a, roughness: 0.52, metalness: 0.58, userData: { isSharedAsset: true } });
+        const roofMetalMat = new THREE.MeshStandardMaterial({ color: 0xdce4ee, roughness: 0.58, metalness: 0.18, userData: { isSharedAsset: true } });
+        const skylightMat = new THREE.MeshStandardMaterial({ color: 0x5c85a6, emissive: 0x1d354a, emissiveIntensity: 0.45, roughness: 0.18, metalness: 0.65, userData: { isSharedAsset: true } });
+        const concreteMat = MATERIALS.concrete;
         const metalMat = MATERIALS.steel || MATERIALS.blackMetal;
-        const darkMetal = MATERIALS.blackMetal || metalMat;
         const woodMat = MATERIALS.wood || MATERIALS.treeTrunk;
 
-        // Wide industrial roll-up corrugated garage door on front (+Z)
-        const rollParts: THREE.BufferGeometry[] = [];
-        const rollDoor = new THREE.BoxGeometry(6.4, 4.2, 0.25);
-        rollDoor.translate(0, 2.1, 7.12);
-        rollParts.push(rollDoor);
+        const hallW = 36;
+        const hallH = 4.8;
+        const hallD = 12;
+
+        // 1. Concrete foundation plinth
+        const plinth = new THREE.Mesh(new THREE.BoxGeometry(hallW + 0.4, 0.55, hallD + 0.4), concreteMat);
+        plinth.position.set(0, 0.275, 0);
+        plinth.receiveShadow = true;
+        group.add(plinth);
+
+        // 2. Main elongated single-story white sheet-metal hall body
+        const body = new THREE.Mesh(new THREE.BoxGeometry(hallW, hallH, hallD), sheetWhiteMat);
+        body.position.set(0, 0.55 + hallH * 0.5, 0);
+        body.castShadow = true;
+        body.receiveShadow = true;
+        group.add(body);
+
+        // Subtle vertical corrugated sheet-metal ribs along front & back walls
+        const ribGeos: THREE.BufferGeometry[] = [];
+        for (let rx = -hallW * 0.5 + 1.5; rx <= hallW * 0.5 - 1.5; rx += 3.0) {
+            const rF = new THREE.BoxGeometry(0.14, hallH, 0.10);
+            rF.translate(rx, 0.55 + hallH * 0.5, hallD * 0.5 + 0.04);
+            ribGeos.push(rF);
+            const rB = new THREE.BoxGeometry(0.14, hallH, 0.10);
+            rB.translate(rx, 0.55 + hallH * 0.5, -hallD * 0.5 - 0.04);
+            ribGeos.push(rB);
+        }
+        const kickF = new THREE.BoxGeometry(hallW + 0.08, 0.75, 0.08);
+        kickF.translate(0, 0.92, hallD * 0.5 + 0.03);
+        ribGeos.push(kickF);
+        const ribMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(ribGeos), sheetTrimMat);
+        ribMesh.receiveShadow = true;
+        group.add(ribMesh);
+
+        // 3. Low-pitched gable metal roof
+        const roofRise = 2.4;
+        const roofShape = new THREE.Shape();
+        roofShape.moveTo(-hallD * 0.5 - 0.5, 0);
+        roofShape.lineTo(0, roofRise);
+        roofShape.lineTo(hallD * 0.5 + 0.5, 0);
+        roofShape.closePath();
+        const roofGeo = new THREE.ExtrudeGeometry(roofShape, { depth: hallW + 0.8, bevelEnabled: false });
+        roofGeo.rotateY(Math.PI / 2);
+        roofGeo.translate(-(hallW + 0.8) * 0.5, 0.55 + hallH, 0);
+        const roofMesh = new THREE.Mesh(roofGeo, roofMetalMat);
+        roofMesh.castShadow = true;
+        roofMesh.receiveShadow = true;
+        group.add(roofMesh);
+
+        // 4. Roof skylights ("takfönster") along both roof slopes
+        const skyGeos: THREE.BufferGeometry[] = [];
+        const slopeAng = Math.atan2(roofRise, hallD * 0.5 + 0.5);
+        for (let sx = -13; sx <= 13; sx += 5.2) {
+            for (const side of [-1, 1]) {
+                const pane = new THREE.BoxGeometry(3.4, 0.14, 1.85);
+                pane.rotateX(side * slopeAng);
+                pane.translate(sx, 0.55 + hallH + roofRise * 0.52 + 0.08, side * (hallD * 0.24));
+                skyGeos.push(pane);
+            }
+        }
+        const skyMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(skyGeos), skylightMat);
+        group.add(skyMesh);
+
+        // 5. Industrial loading bay roll-up door + side exhaust fans + roof ridge vents
+        const metalParts: THREE.BufferGeometry[] = [];
+        const rollDoor = new THREE.BoxGeometry(5.2, 3.6, 0.18);
+        rollDoor.translate(0, 2.35, hallD * 0.5 + 0.08);
+        metalParts.push(rollDoor);
         for (let r = 0; r < 6; r++) {
-            const slat = new THREE.BoxGeometry(6.5, 0.08, 0.34);
-            slat.translate(0, 0.6 + r * 0.65, 7.14);
-            rollParts.push(slat);
+            const slat = new THREE.BoxGeometry(5.3, 0.07, 0.26);
+            slat.translate(0, 0.9 + r * 0.58, hallD * 0.5 + 0.10);
+            metalParts.push(slat);
         }
-        // 3 Roof ventilation cowls
-        for (let v = -8; v <= 8; v += 8) {
-            const vent = new THREE.CylinderGeometry(0.65, 0.8, 1.4, 8);
-            vent.translate(v, 7.2, 0);
-            rollParts.push(vent);
+        for (const fx of [-12.5, -7.5, 7.5, 12.5]) {
+            const fanBox = new THREE.BoxGeometry(1.5, 1.5, 0.22);
+            fanBox.translate(fx, 2.6, hallD * 0.5 + 0.10);
+            metalParts.push(fanBox);
         }
-        const metalDetails = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(rollParts), metalMat);
+        for (let v = -12; v <= 12; v += 8) {
+            const vent = new THREE.CylinderGeometry(0.45, 0.55, 0.9, 8);
+            vent.translate(v, 0.55 + hallH + roofRise + 0.35, 0);
+            metalParts.push(vent);
+        }
+        const metalDetails = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(metalParts), metalMat);
         metalDetails.castShadow = true;
         metalDetails.receiveShadow = true;
         group.add(metalDetails);
 
-        // Concrete loading dock pad in front of the roll-up door
-        const dockGeo = new THREE.BoxGeometry(7.6, 0.45, 2.6);
-        dockGeo.translate(0, 0.22, 8.3);
-        const dock = new THREE.Mesh(dockGeo, MATERIALS.concrete);
+        const dock = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.42, 2.4), concreteMat);
+        dock.position.set(0, 0.21, hallD * 0.5 + 1.2);
         dock.receiveShadow = true;
         group.add(dock);
 
-        // Wooden egg crates & attached Swedish Chicken Coop ("Hönshus") + fenced yard on the west side (-X)
+        // 6. TWO BLACK steel grain/feed silos standing side-by-side on east end (+X), with steel climbing LADDERS!
+        const siloParts: THREE.BufferGeometry[] = [];
+        const ladderParts: THREE.BufferGeometry[] = [];
+        for (const sz of [-2.8, 2.8]) {
+            const sx = hallW * 0.5 + 3.2;
+            const cyl = new THREE.CylinderGeometry(2.1, 2.1, 6.2, 12);
+            cyl.translate(sx, 5.2, sz);
+            siloParts.push(cyl);
+            const coneTop = new THREE.ConeGeometry(2.2, 1.6, 12);
+            coneTop.translate(sx, 9.1, sz);
+            siloParts.push(coneTop);
+            const hopperBot = new THREE.ConeGeometry(2.1, 1.8, 12);
+            hopperBot.rotateX(Math.PI);
+            hopperBot.translate(sx, 1.2, sz);
+            siloParts.push(hopperBot);
+            for (const [lx, lz] of [[-1.3, -1.3], [1.3, -1.3], [-1.3, 1.3], [1.3, 1.3]]) {
+                const leg = new THREE.CylinderGeometry(0.10, 0.12, 2.4, 6);
+                leg.translate(sx + lx, 1.2, sz + lz);
+                siloParts.push(leg);
+            }
+            const pipe = new THREE.CylinderGeometry(0.16, 0.16, 3.2, 6);
+            pipe.rotateZ(Math.PI / 2 - 0.35);
+            pipe.translate(sx - 1.7, 2.2, sz);
+            siloParts.push(pipe);
+
+            // Steel ladder climbing up the outer (+X) side of each silo from ground to top rim!
+            const ladX = sx + 2.22;
+            for (const rz of [-0.26, 0.26]) {
+                const rail = new THREE.CylinderGeometry(0.035, 0.035, 8.3, 5);
+                rail.translate(ladX, 4.15, sz + rz);
+                ladderParts.push(rail);
+            }
+            for (let ry = 0.5; ry <= 8.1; ry += 0.52) {
+                const rung = new THREE.CylinderGeometry(0.025, 0.025, 0.52, 5);
+                rung.rotateX(Math.PI / 2);
+                rung.translate(ladX, ry, sz);
+                ladderParts.push(rung);
+            }
+        }
+        const silosMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(siloParts), blackSiloMat);
+        silosMesh.castShadow = true;
+        silosMesh.receiveShadow = true;
+        group.add(silosMesh);
+
+        const siloLaddersMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(ladderParts), sheetTrimMat);
+        siloLaddersMesh.castShadow = true;
+        group.add(siloLaddersMesh);
+
+        // 7. Stacked wooden egg crates beside the loading dock
         const woodParts: THREE.BufferGeometry[] = [];
-        const crateCoords: [number, number, number][] = [[-5.2, 0.45, 8.4], [-4.2, 0.45, 8.6], [-4.7, 1.25, 8.5], [4.8, 0.45, 8.3]];
+        const crateCoords: [number, number, number][] = [[-4.4, 0.42, 7.2], [-3.5, 0.42, 7.4], [-4.0, 1.15, 7.3], [4.2, 0.42, 7.1]];
         for (let i = 0; i < crateCoords.length; i++) {
-            const cr = new THREE.BoxGeometry(0.85, 0.75, 0.85);
+            const cr = new THREE.BoxGeometry(0.82, 0.72, 0.82);
             cr.translate(crateCoords[i][0], crateCoords[i][1], crateCoords[i][2]);
             woodParts.push(cr);
-        }
-        // Chicken run fence posts & rails (open south end so hens & player can roam in/out)
-        const penPosts: [number, number][] = [[-14.5, -5.5], [-20.5, -5.5], [-20.5, 0], [-20.5, 5.5], [-14.5, 5.5]];
-        for (let i = 0; i < penPosts.length; i++) {
-            const p = new THREE.BoxGeometry(0.20, 1.85, 0.20);
-            p.translate(penPosts[i][0], 0.92, penPosts[i][1]);
-            woodParts.push(p);
-        }
-        const railN = new THREE.BoxGeometry(6.2, 0.12, 0.12); railN.translate(-17.5, 1.55, -5.5); woodParts.push(railN);
-        const railN2 = new THREE.BoxGeometry(6.2, 0.10, 0.10); railN2.translate(-17.5, 0.65, -5.5); woodParts.push(railN2);
-        const railW = new THREE.BoxGeometry(0.12, 0.12, 11.2); railW.translate(-20.5, 1.55, 0); woodParts.push(railW);
-        const railW2 = new THREE.BoxGeometry(0.10, 0.10, 11.2); railW2.translate(-20.5, 0.65, 0); woodParts.push(railW2);
-        // Slatted wooden chicken ramp leading from the coop door into the run
-        const ramp = new THREE.BoxGeometry(0.75, 0.08, 2.2);
-        ramp.rotateX(0.32);
-        ramp.translate(-17.4, 0.42, -0.35);
-        woodParts.push(ramp);
-        // Feeding trough in the chicken yard
-        const trough = new THREE.BoxGeometry(1.6, 0.26, 0.42);
-        trough.translate(-17.5, 0.13, 3.2);
-        woodParts.push(trough);
-        // Coop stilts (4 legs)
-        for (const [lx, lz] of [[-19.1, -4.3], [-15.7, -4.3], [-19.1, -1.5], [-15.7, -1.5]]) {
-            const stilt = new THREE.BoxGeometry(0.16, 0.72, 0.16);
-            stilt.translate(lx, 0.36, lz);
-            woodParts.push(stilt);
         }
         const woodMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(woodParts), woodMat);
         woodMesh.castShadow = true;
         woodMesh.receiveShadow = true;
         group.add(woodMesh);
 
-        // Falu-red Chicken Coop house ("Hönshus") with nesting box & snow-dusted gabled roof
-        const coopRedMat = new THREE.MeshStandardMaterial({ color: 0x7a221d, roughness: 0.88, userData: { isSharedAsset: true } });
-        const coopBody = new THREE.Mesh(new THREE.BoxGeometry(3.7, 1.85, 3.0), coopRedMat);
-        coopBody.position.set(-17.4, 1.60, -2.9);
-        coopBody.castShadow = true;
-        coopBody.receiveShadow = true;
-        group.add(coopBody);
-
-        // Side nesting box protrusion
-        const nestBox = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.72, 1.85), coopRedMat);
-        nestBox.position.set(-19.55, 1.25, -2.9);
-        nestBox.castShadow = true;
-        group.add(nestBox);
-
-        // Dark chicken pop-hole opening on south front of coop
-        const popHole = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.82, 0.14), darkMetal);
-        popHole.position.set(-17.4, 1.15, -1.38);
-        group.add(popHole);
-
-        // Snow-dusted pitched roof on the chicken coop
-        const coopRoofMat = MATERIALS.snow || new THREE.MeshStandardMaterial({ color: 0xdce4ee, roughness: 0.9, userData: { isSharedAsset: true } });
-        const roofL = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.16, 3.45), coopRoofMat);
-        roofL.position.set(-18.35, 2.86, -2.9);
-        roofL.rotation.z = 0.42;
-        roofL.castShadow = true;
-        group.add(roofL);
-        const roofR = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.16, 3.45), coopRoofMat);
-        roofR.position.set(-16.45, 2.86, -2.9);
-        roofR.rotation.z = -0.42;
-        roofR.castShadow = true;
-        group.add(roofR);
-
-        // Chicken wire mesh panels on north & west sides of the yard
-        if (MATERIALS.fenceMesh) {
-            const wireN = new THREE.Mesh(new THREE.PlaneGeometry(6.0, 1.55), MATERIALS.fenceMesh);
-            wireN.position.set(-17.5, 0.82, -5.5);
-            group.add(wireN);
-            const wireW = new THREE.Mesh(new THREE.PlaneGeometry(11.0, 1.55), MATERIALS.fenceMesh);
-            wireW.rotation.y = Math.PI / 2;
-            wireW.position.set(-20.5, 0.82, 0);
-            group.add(wireW);
-        }
-
-        // Feed hopper bin on east side (+X)
-        const hopper = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 0.6, 4.2, 8), darkMetal);
-        hopper.position.set(16.0, 2.8, 2.0);
-        hopper.castShadow = true;
-        group.add(hopper);
-
         group.userData.colliders = [
-            { type: ColliderType.BOX, size: new THREE.Vector3(28, 7, 14) },
-            { type: ColliderType.BOX, size: new THREE.Vector3(4.2, 3.0, 3.4), offset: new THREE.Vector3(-17.4, 0, -2.9) }
+            { type: ColliderType.BOX, size: new THREE.Vector3(hallW, 6.5, hallD) },
+            { type: ColliderType.SPHERE, radius: 2.3, offset: new THREE.Vector3(hallW * 0.5 + 3.2, 0, -2.8) },
+            { type: ColliderType.SPHERE, radius: 2.3, offset: new THREE.Vector3(hallW * 0.5 + 3.2, 0, 2.8) }
         ];
-        group.userData.effects = [{ type: EffectType.FIRE, smoke: true, intensity: 90, distance: 35, onRoof: true }];
         return group;
     },
 
     createBarn: () => {
-        // Tall weathered Swedish timber barn — actively burning!
-        const group = ObjectGenerator.createBuilding(24, 9.5, 18, 0x6b221e, true, true);
-        const trimMat = MATERIALS.plaster;
-        const doorMat = MATERIALS.camp_darkerWood || MATERIALS.wood;
+        // Grand weathered Swedish timber barn — lower authentic proportions (20x34m, eave 7.4m),
+        // crisp natural fieldstone cobblestone base, wide vertical timber planks aligned seamlessly up to the ridge,
+        // 4 rusted vertical bars per ground window, OPEN hayloft hatch + hanging hay bale, silo with ladder & 2 water tanks!
+        const group = new THREE.Group();
 
-        // Large double sliding barn doors with X-bracing on front (+Z)
+        const barnW = 20;
+        const barnD = 34;
+        const stoneH = 3.2;
+        const upperH = 4.2;            // Slightly lower authentic ladugård height!
+        const eaveY = stoneH + upperH; // 7.4
+        const roofRise = 4.6;          // Ridge at 12.0
+
+        // 1. Dedicated crisp Swedish natural fieldstone / cobblestone texture ("natursten/kullersten" ref #4)
+        let fieldstoneTex: THREE.CanvasTexture | null = null;
+        if (typeof document !== 'undefined') {
+            const c = document.createElement('canvas');
+            c.width = 512; c.height = 256;
+            const ctx = c.getContext('2d');
+            if (ctx) {
+                // Bright pale-grey lime mortar background
+                ctx.fillStyle = '#c4c2ba';
+                ctx.fillRect(0, 0, 512, 256);
+                let seed = 8291;
+                const rng = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+                const palette = ['#7b746d', '#8e857a', '#646260', '#9a8c7b', '#56595c', '#a39788', '#736c66'];
+                const rows = 4;
+                const rowH = 256 / rows;
+                for (let r = 0; r < rows; r++) {
+                    let x = -(r % 2) * 32;
+                    while (x < 520) {
+                        const sw = 44 + rng() * 44;
+                        const sh = rowH - 8 + (rng() - 0.5) * 6;
+                        const sy = r * rowH + 4 + (rng() - 0.5) * 3;
+                        const col = palette[Math.floor(rng() * palette.length)];
+                        ctx.fillStyle = col;
+                        ctx.beginPath();
+                        ctx.moveTo(x + 6, sy + 2);
+                        ctx.lineTo(x + sw - 7, sy + 1 + rng() * 4);
+                        ctx.lineTo(x + sw - 2, sy + sh * 0.45);
+                        ctx.lineTo(x + sw - 5, sy + sh - 2);
+                        ctx.lineTo(x + 8, sy + sh - 1 - rng() * 3);
+                        ctx.lineTo(x + 2, sy + sh * 0.52);
+                        ctx.closePath();
+                        ctx.fill();
+                        // Subtle stone highlight & shadow facet
+                        ctx.strokeStyle = 'rgba(40,36,32,0.45)';
+                        ctx.lineWidth = 2;
+                        ctx.stroke();
+                        x += sw + 6;
+                    }
+                }
+            }
+            fieldstoneTex = new THREE.CanvasTexture(c);
+            fieldstoneTex.colorSpace = THREE.SRGBColorSpace;
+            fieldstoneTex.wrapS = THREE.RepeatWrapping;
+            fieldstoneTex.wrapT = THREE.RepeatWrapping;
+        }
+        const stoneMat = new THREE.MeshStandardMaterial({
+            map: fieldstoneTex || undefined,
+            bumpMap: fieldstoneTex || undefined,
+            bumpScale: 0.28,
+            color: 0xffffff,
+            roughness: 0.94,
+            metalness: 0.02,
+            userData: { isSharedAsset: true }
+        });
+
+        // 2. Wide weathered Swedish timber plank texture (real wood boards with grain & seams, NOT thin corrugated metal!)
+        let barnWoodTex: THREE.CanvasTexture | null = null;
+        if (typeof document !== 'undefined') {
+            const c = document.createElement('canvas');
+            c.width = 512; c.height = 512;
+            const ctx = c.getContext('2d');
+            if (ctx) {
+                let seed = 4073;
+                const rng = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+                const numPlanks = 8; // 8 wide wooden boards per tile (64px each!)
+                const pw = 512 / numPlanks;
+                for (let p = 0; p < numPlanks; p++) {
+                    const px = p * pw;
+                    const shade = Math.floor((rng() - 0.5) * 20);
+                    ctx.fillStyle = `rgb(${124 + shade},${37 + Math.floor(shade * 0.4)},${30 + Math.floor(shade * 0.3)})`;
+                    ctx.fillRect(px, 0, pw, 512);
+                    // Vertical organic wood grain lines
+                    for (let g = 0; g < 10; g++) {
+                        const gx = px + 4 + rng() * (pw - 10);
+                        ctx.fillStyle = rng() > 0.5 ? 'rgba(42,10,8,0.18)' : 'rgba(175,78,60,0.10)';
+                        ctx.fillRect(gx, 0, 1 + rng() * 2.5, 512);
+                    }
+                    // Wide board bevel / dark shadow gap between planks
+                    ctx.fillStyle = '#3d100c';
+                    ctx.fillRect(px, 0, 4, 512);
+                    ctx.fillStyle = 'rgba(190,90,72,0.16)';
+                    ctx.fillRect(px + 4, 0, 3, 512);
+                }
+            }
+            barnWoodTex = new THREE.CanvasTexture(c);
+            barnWoodTex.colorSpace = THREE.SRGBColorSpace;
+            barnWoodTex.wrapS = THREE.RepeatWrapping;
+            barnWoodTex.wrapT = THREE.RepeatWrapping;
+        }
+        const redTimberMat = new THREE.MeshStandardMaterial({
+            color: 0xffffff,
+            map: barnWoodTex || undefined,
+            bumpMap: barnWoodTex || undefined,
+            bumpScale: 0.16,
+            roughness: 0.90,
+            userData: { isSharedAsset: true }
+        });
+
+        // Helper: apply world-space planar UVs so stonework & wide vertical planks NEVER stretch and align 100% into the gable peak!
+        const applyPlanarUVs = (geo: THREE.BufferGeometry, scaleU: number, scaleV: number) => {
+            const g = geo.index ? geo.toNonIndexed() : geo;
+            const pos = g.attributes.position;
+            const norm = g.attributes.normal;
+            const uvs = new Float32Array(pos.count * 2);
+            for (let i = 0; i < pos.count; i++) {
+                const nx = Math.abs(norm.getX(i));
+                const x = pos.getX(i);
+                const y = pos.getY(i);
+                const z = pos.getZ(i);
+                const horiz = nx > 0.5 ? z : x;
+                uvs[i * 2] = horiz * scaleU;
+                uvs[i * 2 + 1] = y * scaleV;
+            }
+            g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+            return g;
+        };
+
+        const doorWoodMat = MATERIALS.camp_darkerWood || new THREE.MeshStandardMaterial({ color: 0x4b2f1d, roughness: 0.9, userData: { isSharedAsset: true } });
+        const rustMat = new THREE.MeshStandardMaterial({ color: 0x6b3a24, roughness: 0.82, metalness: 0.55, userData: { isSharedAsset: true } });
+        const steelMat = MATERIALS.steel || MATERIALS.blackMetal;
+        const darkGlassMat = MATERIALS.windowDark || new THREE.MeshStandardMaterial({ color: 0x10141a, roughness: 0.25, metalness: 0.5, userData: { isSharedAsset: true } });
+        const darkInteriorMat = new THREE.MeshStandardMaterial({ color: 0x090a0c, roughness: 1.0, userData: { isSharedAsset: true } });
+        const hayMat = new THREE.MeshStandardMaterial({ color: 0xc9a349, roughness: 0.95, userData: { isSharedAsset: true } });
+        const roofSnowMat = MATERIALS.snow || new THREE.MeshStandardMaterial({ color: 0xdce4ee, roughness: 0.9, userData: { isSharedAsset: true } });
+        const trimMat = MATERIALS.plaster;
+        const tankMat = new THREE.MeshStandardMaterial({ color: 0x475c6c, roughness: 0.45, metalness: 0.45, userData: { isSharedAsset: true } });
+
+        // 1. Full ground-floor cobblestone masonry base (world-space UVs -> crisp unstretched fieldstones!)
+        const stoneGeo = applyPlanarUVs(new THREE.BoxGeometry(barnW + 0.2, stoneH, barnD + 0.2), 0.16, 0.31);
+        const stoneBase = new THREE.Mesh(stoneGeo, stoneMat);
+        stoneBase.position.set(0, stoneH * 0.5, 0);
+        stoneBase.castShadow = true;
+        stoneBase.receiveShadow = true;
+        group.add(stoneBase);
+
+        // 2. Upper Falu-red wide vertical timber planks (world-space UVs -> wall & gable planks align 100% seamlessly!)
+        const upperGeoRaw = new THREE.BoxGeometry(barnW, upperH, barnD);
+        upperGeoRaw.translate(0, stoneH + upperH * 0.5, 0);
+        const upperBody = new THREE.Mesh(applyPlanarUVs(upperGeoRaw, 0.32, 0.25), redTimberMat);
+        upperBody.castShadow = true;
+        upperBody.receiveShadow = true;
+        group.add(upperBody);
+
+        const gableShape = new THREE.Shape();
+        gableShape.moveTo(-barnW * 0.5, 0);
+        gableShape.lineTo(0, roofRise);
+        gableShape.lineTo(barnW * 0.5, 0);
+        gableShape.closePath();
+        const gableGeoRaw = new THREE.ExtrudeGeometry(gableShape, { depth: barnD, bevelEnabled: false });
+        gableGeoRaw.translate(0, eaveY, -barnD * 0.5);
+        const gableMesh = new THREE.Mesh(applyPlanarUVs(gableGeoRaw, 0.32, 0.25), redTimberMat);
+        gableMesh.castShadow = true;
+        gableMesh.receiveShadow = true;
+        group.add(gableMesh);
+
+        // 3. Snow-dusted pitched barn roof
+        const halfW = barnW * 0.5;
+        const slopeLen = Math.hypot(halfW + 0.85, roofRise + 0.35);
+        const roofAng = Math.atan2(roofRise, halfW);
+        const roofL = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.28, barnD + 1.4), roofSnowMat);
+        roofL.position.set(-(halfW + 0.35) * 0.5, eaveY + roofRise * 0.5 + 0.12, 0);
+        roofL.rotation.z = roofAng;
+        roofL.castShadow = true;
+        roofL.receiveShadow = true;
+        group.add(roofL);
+
+        const roofR = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.28, barnD + 1.4), roofSnowMat);
+        roofR.position.set((halfW + 0.35) * 0.5, eaveY + roofRise * 0.5 + 0.12, 0);
+        roofR.rotation.z = -roofAng;
+        roofR.castShadow = true;
+        roofR.receiveShadow = true;
+        group.add(roofR);
+
+        // 3b. Crisp WHITE Swedish corner trim boards & gable bargeboards ("vita foderbrädor / knutbrädor")!
+        const trimBoardGeos: THREE.BufferGeometry[] = [];
+        for (const cx of [-halfW, halfW]) {
+            for (const cz of [-barnD * 0.5, barnD * 0.5]) {
+                const corner = new THREE.BoxGeometry(0.42, upperH + 0.12, 0.42);
+                corner.translate(cx, stoneH + upperH * 0.5, cz);
+                trimBoardGeos.push(corner);
+            }
+        }
+        for (const fz of [-barnD * 0.5 - 0.68, barnD * 0.5 + 0.68]) {
+            const fl = new THREE.BoxGeometry(slopeLen, 0.34, 0.16);
+            fl.rotateZ(roofAng);
+            fl.translate(-(halfW + 0.35) * 0.5, eaveY + roofRise * 0.5 + 0.02, fz);
+            trimBoardGeos.push(fl);
+            const fr = new THREE.BoxGeometry(slopeLen, 0.34, 0.16);
+            fr.rotateZ(-roofAng);
+            fr.translate((halfW + 0.35) * 0.5, eaveY + roofRise * 0.5 + 0.02, fz);
+            trimBoardGeos.push(fr);
+        }
+        const beltF = new THREE.BoxGeometry(barnW + 0.36, 0.20, 0.22); beltF.translate(0, stoneH, barnD * 0.5 + 0.06); trimBoardGeos.push(beltF);
+        const beltB = new THREE.BoxGeometry(barnW + 0.36, 0.20, 0.22); beltB.translate(0, stoneH, -barnD * 0.5 - 0.06); trimBoardGeos.push(beltB);
+        const beltL = new THREE.BoxGeometry(0.22, 0.20, barnD + 0.36); beltL.translate(-halfW - 0.06, stoneH, 0); trimBoardGeos.push(beltL);
+        const beltR = new THREE.BoxGeometry(0.22, 0.20, barnD + 0.36); beltR.translate(halfW + 0.06, stoneH, 0); trimBoardGeos.push(beltR);
+        const barnTrimMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(trimBoardGeos), trimMat);
+        barnTrimMesh.castShadow = true;
+        group.add(barnTrimMesh);
+
+        // 4. Flush double sliding timber barn doors meeting cleanly in the center & hanging from steel track!
+        const doorZ = barnD * 0.5 + 0.18;
+        const doorH = 5.0;
+        const doorW = 3.4;
         const doorParts: THREE.BufferGeometry[] = [];
-        const leftDoor = new THREE.BoxGeometry(3.6, 5.6, 0.28);
-        leftDoor.translate(-2.2, 2.8, 9.14);
+        const leftDoor = new THREE.BoxGeometry(doorW, doorH, 0.22);
+        leftDoor.translate(-doorW * 0.5 - 0.03, doorH * 0.5 + 0.05, doorZ);
         doorParts.push(leftDoor);
-        const rightDoor = new THREE.BoxGeometry(3.6, 5.6, 0.28);
-        rightDoor.translate(2.4, 2.8, 9.14);
+        const rightDoor = new THREE.BoxGeometry(doorW, doorH, 0.22);
+        rightDoor.translate(doorW * 0.5 + 0.03, doorH * 0.5 + 0.05, doorZ);
         doorParts.push(rightDoor);
-        // Upper hayloft hatch & protruding hoist beam
-        const hatch = new THREE.BoxGeometry(2.6, 2.2, 0.25);
-        hatch.translate(0, 7.6, 9.12);
-        doorParts.push(hatch);
-        const hoistBeam = new THREE.BoxGeometry(0.35, 0.35, 2.4);
-        hoistBeam.translate(0, 9.1, 10.1);
+
+        // OPEN hayloft hatch ("öppen trälucka" ref #6): wooden frame, sill ledge, and shutter swung wide OPEN to the left!
+        const hatchY = eaveY + 1.55;
+        const hatchZ = barnD * 0.5 + 0.08;
+        const hatchSill = new THREE.BoxGeometry(2.7, 0.22, 0.45);
+        hatchSill.translate(0, hatchY - 1.15, hatchZ + 0.16);
+        doorParts.push(hatchSill);
+        // Swung-open wooden shutter hinged at left edge (x = -1.2), rotating OUTWARD (+Z) into clear view!
+        const openShutter = new THREE.BoxGeometry(2.2, 2.2, 0.18);
+        openShutter.translate(1.1, 0, 0);  // hinge at left edge x=0, board extends along +X
+        openShutter.rotateY(-2.05);        // swings OUTWARD (+Z) and left (-X) ~117° open!
+        openShutter.translate(-1.2, hatchY, hatchZ + 0.10);
+        doorParts.push(openShutter);
+
+        // Protruding heavy timber hoist beam right above the open hayloft hatch
+        const hoistBeam = new THREE.BoxGeometry(0.36, 0.36, 3.2);
+        hoistBeam.translate(0, eaveY + 3.25, barnD * 0.5 + 1.4);
         doorParts.push(hoistBeam);
-        const doorsMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(doorParts), doorMat);
+
+        const doorsMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(doorParts), doorWoodMat);
         doorsMesh.castShadow = true;
         doorsMesh.receiveShadow = true;
         group.add(doorsMesh);
 
-        // White X-braces & top sliding track
+        // Dark recessed hayloft doorway interior behind the open shutter
+        const hatchOpening = new THREE.Mesh(new THREE.BoxGeometry(2.35, 2.2, 0.20), darkInteriorMat);
+        hatchOpening.position.set(0, hatchY, hatchZ - 0.01);
+        group.add(hatchOpening);
+
+        // White X-braces flush on the sliding doors
         const braceParts: THREE.BufferGeometry[] = [];
-        const track = new THREE.BoxGeometry(10.0, 0.24, 0.35);
-        track.translate(0, 5.8, 9.2);
-        braceParts.push(track);
-        const xOffsets = [-2.2, 2.4];
-        for (let i = 0; i < xOffsets.length; i++) {
-            const b1 = new THREE.BoxGeometry(0.22, 5.8, 0.14);
-            b1.rotateZ(0.55);
-            b1.translate(xOffsets[i], 2.8, 9.3);
+        for (const cx of [-doorW * 0.5 - 0.03, doorW * 0.5 + 0.03]) {
+            const b1 = new THREE.BoxGeometry(0.18, 5.0, 0.08);
+            b1.rotateZ(0.56);
+            b1.translate(cx, doorH * 0.5 + 0.05, doorZ + 0.12);
             braceParts.push(b1);
-            const b2 = new THREE.BoxGeometry(0.22, 5.8, 0.14);
-            b2.rotateZ(-0.55);
-            b2.translate(xOffsets[i], 2.8, 9.3);
+            const b2 = new THREE.BoxGeometry(0.18, 5.0, 0.08);
+            b2.rotateZ(-0.56);
+            b2.translate(cx, doorH * 0.5 + 0.05, doorZ + 0.12);
             braceParts.push(b2);
         }
         const bracesMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(braceParts), trimMat);
-        bracesMesh.castShadow = true;
         group.add(bracesMesh);
 
+        // Overhead steel sliding track + 4 hanging roller straps + iron hoist chain
+        const trackParts: THREE.BufferGeometry[] = [];
+        const rail = new THREE.BoxGeometry(11.6, 0.22, 0.24);
+        rail.translate(0, doorH + 0.24, doorZ);
+        trackParts.push(rail);
+        for (const hx of [-2.8, -0.7, 0.7, 2.8]) {
+            const hanger = new THREE.BoxGeometry(0.18, 0.72, 0.28);
+            hanger.translate(hx, doorH + 0.02, doorZ + 0.03);
+            trackParts.push(hanger);
+        }
+        for (let ci = 0; ci < 8; ci++) {
+            const link = new THREE.TorusGeometry(0.10, 0.035, 5, 8);
+            if (ci & 1) link.rotateY(Math.PI / 2);
+            link.translate(0, eaveY + 3.05 - ci * 0.24, barnD * 0.5 + 2.65);
+            trackParts.push(link);
+        }
+        const trackMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(trackParts), rustMat);
+        trackMesh.castShadow = true;
+        group.add(trackMesh);
+
+        // Hanging hay bale suspended from the hoist chain right in front of the open hatch!
+        const hangingBale = new THREE.Mesh(new THREE.BoxGeometry(1.55, 1.05, 1.15), hayMat);
+        hangingBale.position.set(0, eaveY + 0.80, barnD * 0.5 + 2.65);
+        hangingBale.rotation.y = 0.22;
+        hangingBale.castShadow = true;
+        group.add(hangingBale);
+
+        // 5. Ground-floor small high-mounted barn windows (y = 2.45) with 4 SYMMETRICAL RUSTED VERTICAL IRON BARS!
+        const winGlassGeos: THREE.BufferGeometry[] = [];
+        const winBarGeos: THREE.BufferGeometry[] = [];
+        const barOffsets = [-0.46, -0.155, 0.155, 0.46];
+        for (const side of [-1, 1]) {
+            for (let wz = -12; wz <= 12; wz += 6) {
+                const wx = side * (barnW * 0.5 + 0.12);
+                const glass = new THREE.BoxGeometry(0.10, 0.92, 1.45);
+                glass.translate(wx, 2.45, wz);
+                winGlassGeos.push(glass);
+                for (let bi = 0; bi < barOffsets.length; bi++) {
+                    const bar = new THREE.CylinderGeometry(0.032, 0.032, 0.96, 5);
+                    bar.translate(wx + side * 0.06, 2.45, wz + barOffsets[bi]);
+                    winBarGeos.push(bar);
+                }
+            }
+        }
+        for (const fx of [-6.8, 6.8]) {
+            const glass = new THREE.BoxGeometry(1.45, 0.92, 0.10);
+            glass.translate(fx, 2.45, barnD * 0.5 + 0.12);
+            winGlassGeos.push(glass);
+            for (let bi = 0; bi < barOffsets.length; bi++) {
+                const bar = new THREE.CylinderGeometry(0.032, 0.032, 0.96, 5);
+                bar.translate(fx + barOffsets[bi], 2.45, barnD * 0.5 + 0.18);
+                winBarGeos.push(bar);
+            }
+        }
+        const winGlassMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(winGlassGeos), darkGlassMat);
+        group.add(winGlassMesh);
+        const winBarMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(winBarGeos), rustMat);
+        group.add(winBarMesh);
+
+        // 6. Round upper window on the BACK gable (-Z) with NO muntins!
+        const roundWinFrame = new THREE.Mesh(new THREE.TorusGeometry(1.0, 0.12, 8, 18), rustMat);
+        roundWinFrame.position.set(0, eaveY + 1.85, -barnD * 0.5 - 0.08);
+        group.add(roundWinFrame);
+        const roundWinGlass = new THREE.Mesh(new THREE.CircleGeometry(0.95, 18), darkGlassMat);
+        roundWinGlass.rotation.y = Math.PI;
+        roundWinGlass.position.set(0, eaveY + 1.85, -barnD * 0.5 - 0.06);
+        group.add(roundWinGlass);
+
+        // 7. Tall farm SILO on LEFT side (-X) with vertical steel CLIMBING LADDER + TWO WATER TANKS beside it!
+        const siloParts: THREE.BufferGeometry[] = [];
+        const siloX = -barnW * 0.5 - 3.6;
+        const siloZ = -5.5;
+        const siloBody = new THREE.CylinderGeometry(2.8, 2.8, 10.6, 14);
+        siloBody.translate(siloX, 5.3, siloZ);
+        siloParts.push(siloBody);
+        const siloCap = new THREE.ConeGeometry(2.95, 2.2, 14);
+        siloCap.translate(siloX, 11.7, siloZ);
+        siloParts.push(siloCap);
+        // Steel climbing ladder up the outer (-X) face of the silo
+        const sLadX = siloX - 2.92;
+        for (const rz of [-0.28, 0.28]) {
+            const rail = new THREE.CylinderGeometry(0.04, 0.04, 10.5, 5);
+            rail.translate(sLadX, 5.25, siloZ + rz);
+            siloParts.push(rail);
+        }
+        for (let ry = 0.5; ry <= 10.3; ry += 0.55) {
+            const rung = new THREE.CylinderGeometry(0.028, 0.028, 0.56, 5);
+            rung.rotateX(Math.PI / 2);
+            rung.translate(sLadX, ry, siloZ);
+            siloParts.push(rung);
+        }
+        const siloMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(siloParts), steelMat);
+        siloMesh.castShadow = true;
+        siloMesh.receiveShadow = true;
+        group.add(siloMesh);
+
+        // Two cylindrical farm WATER TANKS ("vattenbehållare") standing right beside the silo!
+        const tankGeos: THREE.BufferGeometry[] = [];
+        for (const tz of [0.2, 3.0]) {
+            const tx = siloX + 0.4;
+            const tankCyl = new THREE.CylinderGeometry(1.15, 1.15, 2.45, 12);
+            tankCyl.translate(tx, 1.28, tz);
+            tankGeos.push(tankCyl);
+            const tankRim = new THREE.TorusGeometry(1.16, 0.06, 6, 12);
+            tankRim.rotateX(Math.PI / 2);
+            tankRim.translate(tx, 2.48, tz);
+            tankGeos.push(tankRim);
+            const tankCap = new THREE.CylinderGeometry(0.28, 0.28, 0.18, 8);
+            tankCap.translate(tx, 2.58, tz);
+            tankGeos.push(tankCap);
+        }
+        const tanksMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(tankGeos), tankMat);
+        tanksMesh.castShadow = true;
+        tanksMesh.receiveShadow = true;
+        group.add(tanksMesh);
+
+        // 8. Stacked golden HAY BALES along the right side (+X) of the barn
+        const baleGeos: THREE.BufferGeometry[] = [];
+        const balePositions: Array<[number, number, number, number]> = [
+            [barnW * 0.5 + 1.8, 0.95, 6.0, 0.15],
+            [barnW * 0.5 + 1.9, 0.95, 3.6, -0.10],
+            [barnW * 0.5 + 1.8, 0.95, 1.2, 0.25],
+            [barnW * 0.5 + 1.9, 0.95, -1.2, -0.05],
+            [barnW * 0.5 + 3.9, 0.95, 4.8, 0.4],
+            [barnW * 0.5 + 3.9, 0.95, 2.3, -0.2],
+            [barnW * 0.5 + 2.6, 2.65, 4.8, 0.08],
+            [barnW * 0.5 + 2.6, 2.65, 2.4, -0.18]
+        ];
+        for (let i = 0; i < balePositions.length; i++) {
+            const [bx, by, bz, ry] = balePositions[i];
+            const bale = new THREE.CylinderGeometry(0.95, 0.95, 1.75, 12);
+            bale.rotateZ(Math.PI / 2);
+            bale.rotateY(ry);
+            bale.translate(bx, by, bz);
+            baleGeos.push(bale);
+        }
+        const balesMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(baleGeos), hayMat);
+        balesMesh.castShadow = true;
+        balesMesh.receiveShadow = true;
+        group.add(balesMesh);
+
         group.userData.colliders = [
-            { type: ColliderType.BOX, size: new THREE.Vector3(24, 10, 18) }
+            { type: ColliderType.BOX, size: new THREE.Vector3(barnW, 11, barnD) },
+            { type: ColliderType.SPHERE, radius: 3.1, offset: new THREE.Vector3(siloX, 0, siloZ) }
         ];
         // Actively burning barn roof with heavy smoke & bright firelight
         group.userData.effects = [{ type: EffectType.FIRE, smoke: true, intensity: 145, distance: 45, onRoof: true }];
@@ -2247,20 +2962,23 @@ export const PoiGenerator = {
         trainGroup.rotation.set(0.06, 0.42, -Math.PI * 0.48);
         tunnelGroup.add(trainGroup);
 
-        // Collapsed rockslide boulders — trimmed slightly so the overturned train is prominent, with stones resting ON TOP of it!
+        // Collapsed rockslide boulders — firmly grounded on the trackbed floor & leaning against the overturned train (ZERO floating rocks!)
         const rubbleGeos: THREE.BufferGeometry[] = [];
         const rubbleSpecs: Array<[number, number, number, number, number, number, number]> = [
-            // Boulders wedged behind & on top of the wrecked train
-            [-3.4, 1.5, -11.8, 2.5, 1.9, 2.3, -0.4],
-            [3.2, 1.4, -10.8, 2.3, 1.7, 2.1, 0.35],
-            [-1.2, 3.2, -10.6, 2.0, 1.5, 1.9, 0.6],
-            [0.8, 3.6, -12.4, 1.45, 1.15, 1.35, 0.25],   // Resting ON TOP of overturned train!
-            [-0.4, 3.3, -14.2, 1.25, 0.95, 1.15, -0.5],  // Resting ON TOP of overturned train!
-            [2.4, 2.8, -11.8, 1.35, 1.05, 1.25, 0.7],    // Wedged on carriage hull
-            // Spilled smaller rocks near portal edges
-            [-4.4, 0.75, -14.6, 1.35, 0.9, 1.2, 0.7],
-            [4.1, 0.80, -14.1, 1.4, 0.95, 1.25, -0.6],
-            [-2.2, 0.65, -16.0, 1.05, 0.72, 0.95, -0.3]
+            // Heavy base boulders embedded firmly on the gravel floor (ry ≈ sy * 0.58)
+            [-3.4, 1.05, -10.8, 2.4, 1.8, 2.2, -0.4],
+            [3.2, 1.00, -10.2, 2.3, 1.7, 2.1, 0.35],
+            [0.2, 0.95, -9.2, 2.1, 1.6, 1.9, 0.6],
+            // Grounded boulders leaning directly against the overturned train's undercarriage & roof sides
+            [2.4, 0.85, -12.6, 1.55, 1.35, 1.45, 0.7],
+            [-3.2, 0.78, -13.4, 1.45, 1.25, 1.35, -0.5],
+            // Upper rocks resting directly ON TOP of the grounded pile & the train hull (y ≈ 2.25..2.45)
+            [-1.6, 2.15, -10.4, 1.35, 1.05, 1.25, 0.45],
+            [1.6, 2.20, -11.4, 1.20, 0.95, 1.15, 0.25],
+            // Spilled smaller rocks grounded near the portal mouth
+            [-4.2, 0.52, -14.8, 1.25, 0.85, 1.15, 0.7],
+            [3.8, 0.55, -14.2, 1.30, 0.90, 1.20, -0.6],
+            [-2.4, 0.42, -16.2, 0.95, 0.68, 0.90, -0.3]
         ];
         for (let i = 0; i < rubbleSpecs.length; i++) {
             const [rx, ry, rz, sx, sy, sz, rotY] = rubbleSpecs[i];

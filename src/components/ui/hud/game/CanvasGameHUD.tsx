@@ -96,6 +96,12 @@ const PROMPT_STYLE: Record<number, { key: string; color: string; border: string;
     [InteractionPromptId.SKIN_ANIMAL]: { key: 'ui.interact_skin_animal', color: '#fbbf24', border: 'rgba(245,158,11,0.55)' },
     [InteractionPromptId.FISH]: { key: 'ui.interact_fish', color: '#38bdf8', border: 'rgba(56,189,248,0.55)' },
     [InteractionPromptId.FISHING_BITE]: { key: 'ui.interact_fishing_bite', color: '#34d399', border: 'rgba(52,211,153,0.75)', pulse: true },
+    [InteractionPromptId.TALK_NPC]: { key: 'ui.interact_talk_npc', color: '#ffffff', border: 'rgba(255,255,255,0.45)' },
+    [InteractionPromptId.NPC_QUEST]: { key: 'ui.interact_npc_quest', color: '#c084fc', border: 'rgba(168,85,247,0.65)' },
+    [InteractionPromptId.PICKUP_QUEST_ITEM]: { key: 'ui.interact_pickup_quest_item', color: '#c084fc', border: 'rgba(168,85,247,0.65)' },
+    [InteractionPromptId.PICKUP_SPECIAL_WEAPON]: { key: 'ui.interact_pickup_special_weapon', color: '#c084fc', border: 'rgba(168,85,247,0.75)', pulse: true },
+    [InteractionPromptId.UPGRADE_WEAPONS]: { key: 'ui.interact_upgrade_weapons', color: '#facc15', border: 'rgba(234,179,8,0.65)' },
+    [InteractionPromptId.UPGRADE_SKILLS]: { key: 'ui.interact_upgrade_skills', color: '#c084fc', border: 'rgba(168,85,247,0.65)' },
 };
 
 function drawRoundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
@@ -789,7 +795,14 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                     slotEntries[4].type = ToolID.RADIO;
                     const slotSz = mobile ? 58 : 76;
                     const gap = mobile ? 6 : 12;
-                    const totalW = 5 * slotSz + 4 * gap;
+                    // Count only populated slots (e.g. hide Slot 4 until a Special Weapon is unlocked & equipped!)
+                    let visibleSlots = 0;
+                    const allWeps = DataResolver.getWeapons();
+                    for (let i = 0; i < 5; i++) {
+                        const tId = slotEntries[i].type;
+                        if (tId && tId !== WeaponID.NONE && allWeps[tId]) visibleSlots++;
+                    }
+                    const totalW = visibleSlots * slotSz + Math.max(0, visibleSlots - 1) * gap;
                     const startX = (viewW - totalW) * 0.5;
                     const baseY = viewH - slotSz - (mobile ? 18 : 26);
 
@@ -822,13 +835,15 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                         ctx.restore();
                     }
 
-                    // Render 5 weapon slots (Zero-GC)
+                    // Render populated weapon slots cleanly centered (Zero-GC)
+                    let visIdx = 0;
                     for (let i = 0; i < 5; i++) {
                         const { slot, type } = slotEntries[i];
-                        const wData = DataResolver.getWeapons()[type];
+                        if (!type || type === WeaponID.NONE) continue;
+                        const wData = allWeps[type];
                         if (!wData) continue;
 
-                        const sx = startX + i * (slotSz + gap);
+                        const sx = startX + (visIdx++) * (slotSz + gap);
                         const sy = baseY;
                         const hitId = `slot_${slot}`;
                         const isActive = state.activeWeapon === type;

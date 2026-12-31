@@ -6,6 +6,7 @@ import { PoiType } from '../../../content/pois';
 import { PoiGenerator } from '../../../core/world/generators/PoiGenerator';
 import { VehicleGenerator } from '../../../core/world/generators/VehicleGenerator';
 import { MATERIALS } from '../../../utils/assets';
+import { EffectType } from '../../../systems/EffectManager';
 
 let _vaultDoorTexCache: THREE.CanvasTexture | null = null;
 let _hazardStripeTexCache: THREE.CanvasTexture | null = null;
@@ -615,8 +616,6 @@ export function buildPoiPreviewModel(poiType: PoiType): THREE.Object3D {
             return PoiGenerator.createBarn();
         case PoiType.DEALERSHIP:
             return PoiGenerator.createDealership();
-        case PoiType.TRAIN_WORKSHOP:
-            return PoiGenerator.createTrainWorkshop();
         case PoiType.SCRAP_CRANE: {
             const g = PoiGenerator.createScrapCrane();
             const sway = g.userData.swayPivot as THREE.Object3D | undefined;
@@ -757,6 +756,73 @@ const PoiPreview: React.FC<PoiPreviewProps> = React.memo(({ poiType, isLocked = 
         const sphere = box.getBoundingSphere(new THREE.Sphere());
         const radius = Math.max(2.0, sphere.radius);
 
+        // Render live animated roof fire + smoke + warm flicker in Model Viewer for burning POIs!
+        const effectsList = !isLocked && Array.isArray(model.userData?.effects) ? model.userData.effects : null;
+        const fireEff = effectsList ? effectsList.find((e: any) => e && e.type === EffectType.FIRE) : null;
+        let animateRoofFire: ((tSec: number) => void) | null = null;
+        if (fireEff) {
+            const fireGroup = new THREE.Group();
+            const roofY = box.max.y * 0.82;
+            fireGroup.position.set(center.x, roofY, center.z);
+            const flames: Array<{ mesh: THREE.Mesh; baseX: number; baseZ: number; baseScale: number; phase: number; speed: number }> = [];
+            const smokes: Array<{ mesh: THREE.Mesh; baseX: number; baseZ: number; phase: number }> = [];
+
+            const flameGeo = new THREE.ConeGeometry(0.95, 2.8, 7);
+            const outerMat = new THREE.MeshBasicMaterial({ color: 0xff5a14, transparent: true, opacity: 0.88, blending: THREE.AdditiveBlending, depthWrite: false });
+            const innerMat = new THREE.MeshBasicMaterial({ color: 0xffd154, transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false });
+            const smokeGeo = new THREE.DodecahedronGeometry(1.15, 0);
+            const smokeMat = new THREE.MeshStandardMaterial({ color: 0x26262a, roughness: 1.0, transparent: true, opacity: 0.55, depthWrite: false });
+
+            const spanX = Math.max(3.5, (box.max.x - box.min.x) * 0.34);
+            const spanZ = Math.max(2.5, (box.max.z - box.min.z) * 0.28);
+            for (let i = 0; i < 12; i++) {
+                const a = (i / 12) * Math.PI * 2;
+                const rFrac = 0.25 + ((i * 37) % 10) * 0.075;
+                const bx = Math.cos(a) * spanX * rFrac;
+                const bz = Math.sin(a) * spanZ * rFrac;
+                const sc = 0.75 + (i % 4) * 0.32;
+                const fm = new THREE.Mesh(flameGeo, i % 3 === 0 ? innerMat : outerMat);
+                fm.position.set(bx, 1.1 * sc, bz);
+                fm.scale.set(sc, sc * 1.2, sc);
+                fireGroup.add(fm);
+                flames.push({ mesh: fm, baseX: bx, baseZ: bz, baseScale: sc, phase: i * 1.37, speed: 6.5 + (i % 5) * 1.4 });
+            }
+            for (let i = 0; i < 6; i++) {
+                const sm = new THREE.Mesh(smokeGeo, smokeMat);
+                const bx = ((i % 3) - 1) * spanX * 0.32;
+                const bz = (i < 3 ? -0.25 : 0.25) * spanZ;
+                fireGroup.add(sm);
+                smokes.push({ mesh: sm, baseX: bx, baseZ: bz, phase: i * 1.05 });
+            }
+            const fireLight = new THREE.PointLight(0xff6b1a, 28, Math.max(24, radius * 2.2), 1.4);
+            fireLight.position.set(0, 3.8, 0);
+            fireGroup.add(fireLight);
+            model.add(fireGroup);
+
+            animateRoofFire = (tSec: number) => {
+                for (let i = 0; i < flames.length; i++) {
+                    const f = flames[i];
+                    const flick = Math.sin(tSec * f.speed + f.phase);
+                    const sway = Math.cos(tSec * (f.speed * 0.7) + f.phase) * 0.16;
+                    f.mesh.scale.set(
+                        f.baseScale * (0.9 + flick * 0.15),
+                        f.baseScale * (1.15 + flick * 0.35),
+                        f.baseScale * (0.9 - flick * 0.12)
+                    );
+                    f.mesh.rotation.z = sway;
+                    f.mesh.position.y = f.baseScale * (1.05 + flick * 0.25);
+                }
+                for (let i = 0; i < smokes.length; i++) {
+                    const s = smokes[i];
+                    const u = (tSec * 0.35 + s.phase) % 1.0;
+                    s.mesh.position.set(s.baseX + Math.sin(tSec * 1.2 + s.phase) * 0.6, 2.2 + u * 6.5, s.baseZ);
+                    const sc = 0.65 + u * 1.6;
+                    s.mesh.scale.setScalar(sc);
+                }
+                fireLight.intensity = 24 + Math.sin(tSec * 11.5) * 6 + Math.cos(tSec * 17.3) * 4;
+            };
+        }
+
         model.position.sub(center);
         root.add(model);
         scene.add(root);
@@ -794,6 +860,9 @@ const PoiPreview: React.FC<PoiPreviewProps> = React.memo(({ poiType, isLocked = 
             }
             if (typeof model.userData?.onViewerTick === 'function') {
                 model.userData.onViewerTick(ts * 0.001);
+            }
+            if (animateRoofFire) {
+                animateRoofFire(ts * 0.001);
             }
             camera.lookAt(0, 0, 0);
             SharedPreviewRenderer.renderToCanvas(scene, camera, targetCanvas, size.width, size.height, 1.25);

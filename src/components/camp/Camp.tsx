@@ -506,7 +506,7 @@ const Camp: React.FC<CampProps> = ({ stats, currentLoadout, onSaveStats, current
                                 newTargetObj = target;
                                 toolTipText = t(`stations.${target.userData.name || newHover}`);
                                 if (newHover === 'armory') {
-                                    toolTipSubText = `${t(weaponName(curLoadout.primary))} • ${t(weaponName(curLoadout.secondary))} • ${t(weaponName(curLoadout.throwable))}${curLoadout.special !== 'none' ? ` • ${t(weaponName(curLoadout.special))}` : ''}`;
+                                    toolTipSubText = `${t(weaponName(curLoadout.primary))} • ${t(weaponName(curLoadout.secondary))} • ${t(weaponName(curLoadout.throwable))}${curLoadout.special && curLoadout.special !== WeaponID.NONE && (curLoadout.special as any) !== 'none' ? ` • ${t(weaponName(curLoadout.special))}` : ''}`;
                                 } else if (newHover === 'adventure_log') {
                                     const totalCollectibles = StatsBridge.getCollectiblesDiscoveredLength(curStats);
                                     const totalClues = StatsBridge.getCluesDiscoveredCount(curStats);

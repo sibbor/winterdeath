@@ -571,10 +571,32 @@ export class StatsBridge {
         if (stats?.discoveredZombies) clone.discoveredZombies = stats.discoveredZombies.slice();
         if (stats?.discoveredBosses) clone.discoveredBosses = stats.discoveredBosses.slice();
         if (stats?.discoveredPois) clone.discoveredPois = stats.discoveredPois.slice();
+        if (stats?.discoveredWildlife) clone.discoveredWildlife = stats.discoveredWildlife.slice();
+        if (stats?.unlockedSpecialWeapons) clone.unlockedSpecialWeapons = stats.unlockedSpecialWeapons.slice();
         if (stats?.rescuedFamilyIndices) clone.rescuedFamilyIndices = stats?.rescuedFamilyIndices.slice();
         if (stats?.trackedChallengeIds) clone.trackedChallengeIds = stats?.trackedChallengeIds.slice();
 
         return clone;
+    }
+
+    /**
+     * Checks whether a special weapon has been unlocked in the world (always unlocked in Playground).
+     */
+    public static isSpecialWeaponUnlocked(stats: CareerStats | null | undefined, weaponId: number, isPlayground = false): boolean {
+        if (isPlayground) return true;
+        if (!stats || !stats.unlockedSpecialWeapons) return false;
+        return stats.unlockedSpecialWeapons[weaponId] === 1;
+    }
+
+    /**
+     * Permanently unlocks a special weapon in CareerStats. Returns true if newly unlocked.
+     */
+    public static unlockSpecialWeapon(stats: CareerStats | null | undefined, weaponId: number): boolean {
+        if (!stats) return false;
+        if (!stats.unlockedSpecialWeapons) stats.unlockedSpecialWeapons = new Uint8Array(32);
+        if (stats.unlockedSpecialWeapons[weaponId] === 1) return false;
+        stats.unlockedSpecialWeapons[weaponId] = 1;
+        return true;
     }
 
 }

@@ -275,6 +275,7 @@ export interface CareerStats {
     discoveredBosses: Uint8Array;
     discoveredPerks: Uint8Array;
     discoveredWildlife?: Uint8Array;
+    unlockedSpecialWeapons?: Uint8Array;
 
     // --- STORY & PROGRESSION ---
     prologueSeen?: boolean;
@@ -386,6 +387,7 @@ export const CareerStatsUtils = {
             discoveredZombies: new Uint8Array(MAX_ENTITIES.DISCOVERY_MAP_SIZE),
             discoveredBosses: new Uint8Array(MAX_ENTITIES.DISCOVERY_MAP_SIZE),
             discoveredWildlife: new Uint8Array(MAX_ENTITIES.DISCOVERY_MAP_SIZE),
+            unlockedSpecialWeapons: new Uint8Array(32),
             rescuedFamilyIndices: [] as number[],
             deadBossIndices: [] as number[],
             trackedChallengeIds: [] as number[],
@@ -502,6 +504,7 @@ export const INITIAL_STATS: CareerStats = {
     discoveredBosses: new Uint8Array(MAX_ENTITIES.DISCOVERY_MAP_SIZE),
     discoveredPerks: new Uint8Array(MAX_ENTITIES.DISCOVERY_MAP_SIZE),
     discoveredWildlife: new Uint8Array(MAX_ENTITIES.DISCOVERY_MAP_SIZE),
+    unlockedSpecialWeapons: new Uint8Array(32),
     deadBossIndices: [],
 
     prologueSeen: false,

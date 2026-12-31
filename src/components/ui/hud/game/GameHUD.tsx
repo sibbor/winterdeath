@@ -23,6 +23,8 @@ import SideBanner from './SideBanner';
 import PoiLetterboxOverlay from './PoiLetterboxOverlay';
 import { FloatingReloadBar } from './FloatingReloadBar';
 import { FloatingDurabilityBars } from './FloatingDurabilityBars';
+import NpcDialogueModal from './NpcDialogueModal';
+import WaypointIndicator from './WaypointIndicator';
 
 interface GameHUDProps {
     loadout: { primary: WeaponID; secondary: WeaponID; throwable: WeaponID; special: WeaponID };
@@ -95,6 +97,10 @@ const GameHUD: React.FC<GameHUDProps> = React.memo(({
 
             {/* UNIFIED CUTSCENE LETTERBOX OVERLAY (POI Discovery + Boss Intro) */}
             <PoiLetterboxOverlay isBossIntro={isBossIntro} />
+
+            {/* NPC DIALOGUE & DIRECTIONAL WAYPOINTS */}
+            <WaypointIndicator />
+            <NpcDialogueModal />
         </div>
     );
 });

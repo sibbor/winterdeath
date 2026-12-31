@@ -77,6 +77,36 @@ const PROMPT_CONFIG_MAP: Record<number, PromptConfig> = {
         key: 'ui.interact_fishing_bite',
         fullContainerClass: CONTAINER_BASE_CLASS + " text-emerald-400 animate-pulse",
         fullKeyClass: KEY_BASE_CLASS + " border-emerald-500/50 text-emerald-400"
+    },
+    [InteractionPromptId.TALK_NPC]: {
+        key: 'ui.interact_talk_npc',
+        fullContainerClass: CONTAINER_BASE_CLASS + " text-white",
+        fullKeyClass: KEY_BASE_CLASS + " border-white/40 text-white"
+    },
+    [InteractionPromptId.NPC_QUEST]: {
+        key: 'ui.interact_npc_quest',
+        fullContainerClass: CONTAINER_BASE_CLASS + " text-purple-400",
+        fullKeyClass: KEY_BASE_CLASS + " border-purple-500/50 text-purple-400"
+    },
+    [InteractionPromptId.PICKUP_QUEST_ITEM]: {
+        key: 'ui.interact_pickup_quest_item',
+        fullContainerClass: CONTAINER_BASE_CLASS + " text-purple-400",
+        fullKeyClass: KEY_BASE_CLASS + " border-purple-500/50 text-purple-400"
+    },
+    [InteractionPromptId.PICKUP_SPECIAL_WEAPON]: {
+        key: 'ui.interact_pickup_special_weapon',
+        fullContainerClass: CONTAINER_BASE_CLASS + " text-purple-400",
+        fullKeyClass: KEY_BASE_CLASS + " border-purple-500/50 text-purple-400"
+    },
+    [InteractionPromptId.UPGRADE_WEAPONS]: {
+        key: 'ui.interact_upgrade_weapons',
+        fullContainerClass: CONTAINER_BASE_CLASS + " text-yellow-400",
+        fullKeyClass: KEY_BASE_CLASS + " border-yellow-500/50 text-yellow-400"
+    },
+    [InteractionPromptId.UPGRADE_SKILLS]: {
+        key: 'ui.interact_upgrade_skills',
+        fullContainerClass: CONTAINER_BASE_CLASS + " text-purple-400",
+        fullKeyClass: KEY_BASE_CLASS + " border-purple-500/50 text-purple-400"
     }
 };
 

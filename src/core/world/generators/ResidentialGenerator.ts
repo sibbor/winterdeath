@@ -586,12 +586,13 @@ export const ResidentialGenerator = {
             trimGeos.push(gFascia);
 
             if (isGaragePlan) {
-                // Wide ribbed garage door facing +Z
-                const gdFrame = new THREE.BoxGeometry(Math.min(3.6, gW * 0.78), 2.35, 0.16);
-                gdFrame.translate(gX, plinthH + 1.18, gZ + gD * 0.5 + 0.04);
+                // Wide ribbed garage door extending ALL THE WAY DOWN TO THE GROUND (y = 0)
+                const gdTotalH = plinthH + 2.35;
+                const gdFrame = new THREE.BoxGeometry(Math.min(3.6, gW * 0.78), gdTotalH, 0.16);
+                gdFrame.translate(gX, gdTotalH * 0.5, gZ + gD * 0.5 + 0.04);
                 trimGeos.push(gdFrame);
-                const gdPanel = new THREE.BoxGeometry(Math.min(3.3, gW * 0.7), 2.15, 0.2);
-                gdPanel.translate(gX, plinthH + 1.15, gZ + gD * 0.5 + 0.05);
+                const gdPanel = new THREE.BoxGeometry(Math.min(3.3, gW * 0.7), gdTotalH - 0.12, 0.22);
+                gdPanel.translate(gX, (gdTotalH - 0.12) * 0.5, gZ + gD * 0.5 + 0.06);
                 doorGeos.push(gdPanel);
             } else {
                 addWindow(gX, plinthH + gH * 0.55, gZ + gD * 0.5 + 0.04, 0, 1.5, 1.35);
@@ -709,11 +710,13 @@ export const ResidentialGenerator = {
         }
 
         if (bp.hasChimney && createRoof) {
-            const ch = new THREE.BoxGeometry(0.95, 2.1, 0.95);
-            ch.translate(mainX + mainW * 0.22, roofBaseY + actualRoofHeight * 0.85 + 0.55, mainZ - mainD * 0.18);
+            // Sunk cleanly into the roof slope so the chimney NEVER floats above the roof
+            const chY = roofBaseY + actualRoofHeight * 0.55;
+            const ch = new THREE.BoxGeometry(0.95, 2.8, 0.95);
+            ch.translate(mainX + mainW * 0.22, chY, mainZ - mainD * 0.18);
             chimneyGeos.push(ch);
             const chCap = new THREE.BoxGeometry(1.12, 0.16, 1.12);
-            chCap.translate(mainX + mainW * 0.22, roofBaseY + actualRoofHeight * 0.85 + 1.65, mainZ - mainD * 0.18);
+            chCap.translate(mainX + mainW * 0.22, chY + 1.44, mainZ - mainD * 0.18);
             trimGeos.push(chCap);
         }
 

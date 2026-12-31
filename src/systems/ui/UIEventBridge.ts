@@ -11,6 +11,10 @@ export enum InteractionType {
     CHEST = 2,
     VEHICLE = 3,
     SECTOR_SPECIFIC = 4,
+    NPC = 5,
+    STATION = 6,
+    SPECIAL_WEAPON = 7,
+    QUEST_ITEM = 8,
 }
 
 export enum InteractionSubType {
@@ -38,7 +42,13 @@ export enum InteractionPromptId {
     KNOCK_ON_PORT = 7,
     SKIN_ANIMAL = 8,
     FISH = 9,
-    FISHING_BITE = 10
+    FISHING_BITE = 10,
+    TALK_NPC = 11,
+    NPC_QUEST = 12,
+    PICKUP_QUEST_ITEM = 13,
+    PICKUP_SPECIAL_WEAPON = 14,
+    UPGRADE_WEAPONS = 15,
+    UPGRADE_SKILLS = 16
 }
 
 export enum MetaActionId {

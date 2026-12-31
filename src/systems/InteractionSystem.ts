@@ -14,6 +14,16 @@ import { TriggerSystem } from './TriggerSystem';
 import { VehicleManager } from './VehicleManager';
 import { DataResolver } from '../core/data/DataResolver';
 import { StatID } from '../types/CareerStats';
+import { NpcSystem, NpcInteractionHit } from './NpcSystem';
+
+const _npcHit: NpcInteractionHit = {
+    type: InteractionType.NONE,
+    promptId: InteractionPromptId.NONE,
+    id: '',
+    x: 0,
+    y: 0,
+    z: 0
+};
 
 // --- PERFORMANCE SCRATCHPADS (Zero-GC) ---
 const _v1 = new THREE.Vector3();
@@ -384,6 +394,17 @@ export class InteractionSystem implements System {
             return;
         }
 
+        // --- Priority 1.5: NPCs, Upgrade Stations, Quest Medkits & Purple Special Weapons ---
+        if (NpcSystem.detectNearbyInteraction(playerPos.x, playerPos.z, _npcHit)) {
+            _detectionResult.position.set(_npcHit.x, _npcHit.y, _npcHit.z);
+            _detectionResult.type = _npcHit.type;
+            _detectionResult.promptId = _npcHit.promptId;
+            _detectionResult.id = _npcHit.id;
+            _detectionResult.object = null;
+            _detectionResult.label = '';
+            return;
+        }
+
         // --- Priority 2: Spatial Grid Objects ---
         for (let i = 0; i < iCount; i = (i + 1) | 0) {
 
@@ -566,6 +587,13 @@ export class InteractionSystem implements System {
 
             case InteractionType.CHEST:
                 this.openChest(session, chests, state);
+                break;
+
+            case InteractionType.NPC:
+            case InteractionType.STATION:
+            case InteractionType.SPECIAL_WEAPON:
+            case InteractionType.QUEST_ITEM:
+                NpcSystem.handleInteraction(session, type, _detectionResult.id);
                 break;
 
             case InteractionType.SECTOR_SPECIFIC:

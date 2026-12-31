@@ -74,7 +74,7 @@ export const DEFAULT_STATE: GameState = {
     screen: GameScreen.PROLOGUE,
     stats: INITIAL_STATS as any,
     currentSector: 0,
-    loadout: { primary: WeaponID.RIFLE, secondary: WeaponID.REVOLVER, throwable: WeaponID.MOLOTOV, special: WeaponID.ARC_CANNON },
+    loadout: { primary: WeaponID.RIFLE, secondary: WeaponID.REVOLVER, throwable: WeaponID.MOLOTOV, special: WeaponID.NONE },
     weaponLevels: {
         [WeaponID.PISTOL]: 1,
         [WeaponID.SMG]: 1,

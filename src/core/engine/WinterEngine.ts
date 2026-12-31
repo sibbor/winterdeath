@@ -697,12 +697,15 @@ export class WinterEngine {
         WinterEngine.instance = null;
     }
 
+    public sceneEpoch = 0;
+
     /**
      * Aggressively disposes of all objects in the current scene.
      * Uses O(1) Set lookups and flat loops to guarantee Zero-GC drops.
      * @param includingPersistent If true, even systemic meshes (weather/water/fog) are disposed.
      */
     public clearActiveScene(includingPersistent: boolean = false) {
+        this.sceneEpoch++;
         const monitor = this.systems.performanceMonitor!;
         monitor.begin('cleanup');
 

@@ -14,6 +14,7 @@ import { ProjectileRenderer } from '../core/renderers/ProjectileRenderer';
 import { WeaponFX } from './WeaponFX';
 import { CareerStatsSystem } from './CareerStatsSystem';
 import { WildlifeSystem } from './WildlifeSystem';
+import { NpcSystem } from './NpcSystem';
 import { GamePlaySounds, WeaponSounds } from '../utils/audio/AudioLib';
 import { audioEngine } from '../utils/audio/AudioEngine';
 import { SoundID } from '../utils/audio/AudioTypes';
@@ -559,8 +560,8 @@ export class ProjectileSystem implements System {
                 }
             }
 
-            // Check wildlife hunting hits if bullet didn't already hit an enemy/obstacle
-            if (!despawn && WildlifeSystem.hitPoint(session, pool.posX[i], pool.posZ[i], 0.45, pool.damage[i])) {
+            // Check wildlife hunting & NPC hits if bullet didn't already hit an enemy/obstacle
+            if (!despawn && (WildlifeSystem.hitPoint(session, pool.posX[i], pool.posZ[i], 0.45, pool.damage[i]) || NpcSystem.hitPoint(session, pool.posX[i], pool.posZ[i], 0.45, pool.damage[i]))) {
                 despawn = true;
             }
 
@@ -676,9 +677,10 @@ export class ProjectileSystem implements System {
             CareerStatsSystem.recordUniqueEnemiesHitByExplosive(this.session, hitCount);
         }
 
-        // Explosions also hit wildlife in blast radius
+        // Explosions also hit wildlife & NPCs in blast radius
         if (pool.damage[idx] > 0) {
             WildlifeSystem.hitPoint(this.session, px, pz, radius, pool.damage[idx]);
+            NpcSystem.hitPoint(this.session, px, pz, radius, pool.damage[idx]);
         }
 
         const groundY = this.session.engine.systems.ground
@@ -1071,8 +1073,9 @@ export class ProjectileSystem implements System {
                 _v2.y += 1.4;
                 WeaponFX.drawCryoStream(this.session.engine.scene, _v2, _v1, range);
 
-                // Also hits wildlife inside the frost cone
+                // Also hits wildlife & NPCs inside the frost cone
                 WildlifeSystem.hitPoint(this.session, px + aimX * (range * 0.45), pz + aimZ * (range * 0.45), 2.2, damage);
+                NpcSystem.hitPoint(this.session, px + aimX * (range * 0.45), pz + aimZ * (range * 0.45), 2.2, damage);
 
                 for (let i = 0; i < activeCount; i++) {
                     const target = enemies[i];

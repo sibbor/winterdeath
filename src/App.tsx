@@ -1244,6 +1244,7 @@ const App: React.FC = () => {
                                 currentLoadout={gameState.loadout}
                                 weaponLevels={gameState.weaponLevels}
                                 isMobileDevice={isMobileDevice}
+                                isPlayground={gameState.currentSector === 4}
                                 sectorState={gameState.sectorState || EMPTY_SECTOR_STATE}
                                 onClose={handleCloseAction}
                                 onSave={handleSaveArmoryPlaygroundAction}

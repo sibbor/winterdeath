@@ -4,6 +4,7 @@ import { WorldStreamer } from '../core/world/WorldStreamer';
 import { EnemyManager } from '../entities/enemies/EnemyManager';
 import { System, SystemID } from './System';
 import { WildlifeSystem } from './WildlifeSystem';
+import { NpcSystem } from './NpcSystem';
 import { RuntimeStressHarness } from '../utils/debug/RuntimeStressHarness';
 import { DiscoveryType } from '../components/ui/hud/game/HudTypes';
 import { GameSessionLogic } from '../game/session/GameSessionLogic';
@@ -71,6 +72,7 @@ export class EnemyDetectionSystem implements System {
 
         const simTime = this.session.state.simTime;
         WildlifeSystem.notifyNoise(pos.x, pos.z, radius);
+        NpcSystem.notifyNoise(pos.x, pos.z, radius);
 
         // --- CENTRALIZED THROTTLING (SPATIAL MERGING) ---
         for (let i = 0; i < this.activeNoiseCount; i++) {

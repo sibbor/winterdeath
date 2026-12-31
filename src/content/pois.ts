@@ -17,7 +17,6 @@ export enum PoiType {
     BARN = 14,
     DEALERSHIP = 15,
     SCRAPYARD = 16,
-    TRAIN_WORKSHOP = 17,
     SCRAP_CRANE = 18
 }
 
@@ -30,7 +29,6 @@ export enum PoiID {
     S0_GROCERY = 5000 + ((0 << 8) | 4),
     S0_GYM = 5000 + ((0 << 8) | 5),
     S0_TRAIN_YARD = 5000 + ((0 << 8) | 6),
-    S0_TRAIN_WORKSHOP = 5000 + ((0 << 8) | 7),
 
     // Sector 1 (0x01)
     S1_CAMPFIRE = 5000 + ((1 << 8) | 0),
@@ -114,11 +112,6 @@ export const POIS: Record<PoiID, PoiDefinition> = {
         displayNameKey: 'pois.0.6.title', descriptionKey: 'pois.0.6.description', reactionKey: 'pois.0.6.reaction',
         cameraProfile: { preset: PoiCameraPreset.LARGE_BUILDING, heroYaw: Math.PI * 0.35, focusHeight: 4.0, orbitRadius: 36, droneHeight: 20 }
     },
-    [PoiID.S0_TRAIN_WORKSHOP]: {
-        id: PoiID.S0_TRAIN_WORKSHOP, sector: 0, index: 7, type: PoiType.TRAIN_WORKSHOP,
-        displayNameKey: 'pois.0.7.title', descriptionKey: 'pois.0.7.description', reactionKey: 'pois.0.7.reaction',
-        cameraProfile: { preset: PoiCameraPreset.FACADE, heroYaw: 0, focusHeight: 2.2, orbitRadius: 16, droneHeight: 8 }
-    },
 
     // Sector 1
     [PoiID.S1_CAMPFIRE]: {
@@ -150,12 +143,12 @@ export const POIS: Record<PoiID, PoiDefinition> = {
     },
     [PoiID.S2_FARM]: {
         id: PoiID.S2_FARM, sector: 2, index: 1, type: PoiType.FARM,
-        displayNameKey: 'pois.2.1.title', descriptionKey: 'pois.2.1.description', reactionKey: 'pois.2.1.reaction',
+        displayNameKey: 'pois.2.2.title', descriptionKey: 'pois.2.2.description', reactionKey: 'pois.2.2.reaction',
         cameraProfile: { preset: PoiCameraPreset.FACADE, heroYaw: (3 * Math.PI) / 4, focusHeight: 4.5, orbitRadius: 26, droneHeight: 15 }
     },
     [PoiID.S2_EGG_FARM]: {
         id: PoiID.S2_EGG_FARM, sector: 2, index: 2, type: PoiType.EGG_FARM,
-        displayNameKey: 'pois.2.2.title', descriptionKey: 'pois.2.2.description', reactionKey: 'pois.2.2.reaction',
+        displayNameKey: 'pois.2.1.title', descriptionKey: 'pois.2.1.description', reactionKey: 'pois.2.1.reaction',
         cameraProfile: { preset: PoiCameraPreset.FACADE, heroYaw: (3 * Math.PI) / 4, focusHeight: 4.2, orbitRadius: 28, droneHeight: 15 }
     },
     [PoiID.S2_BARN]: {

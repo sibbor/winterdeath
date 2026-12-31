@@ -946,6 +946,8 @@ export const Sector3: SectorDef = {
         // --- 3. SCRAPYARD BOUNDS, FENCE & GATE ---
         // Scrapyard Dealership Building (POI) moved northwest
         await SectorBuilder.spawnPoi(ctx, PoiType.DEALERSHIP, -100, -200, 0);
+        // Magnetic Scrap Crane & Workshop Byscha (Weapon Workbench POI)
+        await SectorBuilder.spawnPoi(ctx, PoiType.SCRAP_CRANE, 34, -16, 0);
         await yieldIfBudgetExceeded();
 
         // Reward Chest at boss spawn (next to Dealership POI)
