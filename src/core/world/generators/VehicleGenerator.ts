@@ -32,6 +32,135 @@ let cachedBoatGeo: THREE.BufferGeometry | null = null;
 let cachedBoatMat: THREE.MeshStandardMaterial | null = null;
 const vehicleBodyCache: Record<number, THREE.MeshStandardMaterial> = {};
 
+let _vasttrafikTexCache: {
+    frontLed: THREE.CanvasTexture;
+    sideLed: THREE.CanvasTexture;
+    backLed: THREE.CanvasTexture;
+    sideLiveryLeft: THREE.CanvasTexture;
+    sideLiveryRight: THREE.CanvasTexture;
+    licensePlate: THREE.CanvasTexture;
+} | null = null;
+
+function getVasttrafikTextures() {
+    if (_vasttrafikTexCache) return _vasttrafikTexCache;
+    if (typeof document === 'undefined') return null;
+
+    const makeDotMatrixLed = (text: string, w: number, h: number, fontSize: number) => {
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        const ctx = c.getContext('2d')!;
+        ctx.fillStyle = '#0d1014';
+        ctx.fillRect(0, 0, w, h);
+        // Subtle LED matrix grid dots in background
+        ctx.fillStyle = '#181c22';
+        for (let y = 4; y < h; y += 6) {
+            for (let x = 4; x < w; x += 6) {
+                ctx.fillRect(x, y, 2, 2);
+            }
+        }
+        // Glowing amber LED lettering
+        ctx.save();
+        ctx.shadowColor = '#ff7b00';
+        ctx.shadowBlur = 10;
+        ctx.fillStyle = '#ffaa28';
+        ctx.font = `bold ${fontSize}px "Consolas", "Courier New", monospace`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, w / 2, h / 2 + 2);
+        ctx.restore();
+        // Overlay crisp pixel grid lines so it reads like real amber LED dots
+        ctx.fillStyle = 'rgba(10,12,15,0.42)';
+        for (let y = 0; y < h; y += 6) ctx.fillRect(0, y, w, 2);
+        for (let x = 0; x < w; x += 6) ctx.fillRect(x, 0, 2, h);
+
+        const tex = new THREE.CanvasTexture(c);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 8;
+        return tex;
+    };
+
+    const makeSideLivery = (flipX: boolean) => {
+        const c = document.createElement('canvas');
+        c.width = 1024; c.height = 192;
+        const ctx = c.getContext('2d')!;
+        ctx.clearRect(0, 0, 1024, 192);
+        ctx.save();
+        if (flipX) {
+            ctx.translate(1024, 0);
+            ctx.scale(-1, 1);
+        }
+        // Iconic Västtrafik slanted light-blue checkerboard/stripe mosaic between front wheel and middle door
+        const baseX = 590;
+        const skew = -0.18;
+        ctx.save();
+        ctx.transform(1, 0, skew, 1, 0, 0);
+        const colW = 36;
+        const rowH = 48;
+        for (let col = 0; col < 5; col++) {
+            for (let row = 0; row < 4; row++) {
+                const isLight = (col + row) % 2 === 0;
+                ctx.fillStyle = isLight ? 'rgba(138, 214, 248, 0.62)' : 'rgba(96, 194, 240, 0.32)';
+                ctx.fillRect(baseX + col * colW, row * rowH, colW - 2, rowH);
+            }
+        }
+        ctx.restore();
+
+        // Crisp white "västtrafik" logo near rear + fleet number "6956" near front
+        ctx.fillStyle = 'rgba(255,255,255,0.92)';
+        ctx.font = 'bold 24px Arial, Helvetica, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('västtrafik', 42, 42);
+        ctx.font = 'bold 22px Arial, Helvetica, sans-serif';
+        ctx.fillText('6956', 855, 118);
+
+        // Amber side marker lamps along lower skirt
+        ctx.fillStyle = '#ff8811';
+        for (const mx of [130, 340, 560, 770]) {
+            ctx.fillRect(mx, 152, 22, 10);
+        }
+        ctx.restore();
+
+        const tex = new THREE.CanvasTexture(c);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 8;
+        return tex;
+    };
+
+    // Swedish EU license plate "SBA 685"
+    const pCanvas = document.createElement('canvas');
+    pCanvas.width = 256; pCanvas.height = 64;
+    const pCtx = pCanvas.getContext('2d')!;
+    pCtx.fillStyle = '#f4f4f0';
+    pCtx.fillRect(0, 0, 256, 64);
+    pCtx.strokeStyle = '#1b1d20';
+    pCtx.lineWidth = 4;
+    pCtx.strokeRect(2, 2, 252, 60);
+    pCtx.fillStyle = '#003399';
+    pCtx.fillRect(4, 4, 30, 56);
+    pCtx.fillStyle = '#ffffff';
+    pCtx.font = 'bold 22px Arial, sans-serif';
+    pCtx.textAlign = 'center';
+    pCtx.textBaseline = 'middle';
+    pCtx.fillText('S', 19, 44);
+    pCtx.fillStyle = '#111316';
+    pCtx.font = '900 40px Arial, Helvetica, sans-serif';
+    pCtx.fillText('SBA 685', 146, 35);
+    const licensePlate = new THREE.CanvasTexture(pCanvas);
+    licensePlate.colorSpace = THREE.SRGBColorSpace;
+    licensePlate.anisotropy = 8;
+
+    _vasttrafikTexCache = {
+        frontLed: makeDotMatrixLed('Västtrafik', 512, 112, 68),
+        sideLed: makeDotMatrixLed('Västtrafik', 256, 64, 36),
+        backLed: makeDotMatrixLed('159', 256, 112, 74),
+        sideLiveryLeft: makeSideLivery(false),
+        sideLiveryRight: makeSideLivery(true),
+        licensePlate
+    };
+    return _vasttrafikTexCache;
+}
+
 
 export const createSignMesh = (text: string, width: number, height: number, textColor: string = '#ffaa00', bgColor: string = '#000000') => {
     const canvas = document.createElement('canvas');
@@ -427,39 +556,219 @@ export const VehicleGenerator = {
         root.add(chassis);
         root.userData.chassis = chassis;
 
-        const mat = VehicleGenerator._getVehicleMaterial(colorOverride ?? 0x009ddb);
+        // Iconic Västtrafik Volvo city bus (bright cyan-blue #26a0de)
+        const busBlue = colorOverride ?? 0x26a0de;
+        const mat = VehicleGenerator._getVehicleMaterial(busBlue);
+        const blackTrimMat = MATERIALS.blackMetal;
+        const chromeMat = MATERIALS.steel;
+        const orangeDoorMat = VehicleGenerator._getVehicleMaterial(0xd9621e);
+        const yellowAccentMat = VehicleGenerator._getVehicleMaterial(0xe8c41c);
+        const vtTex = getVasttrafikTextures();
 
-        const cW = 3.5 * S; const cH = 2.5 * S; const cD = 12.0 * S;
-        const groundClearance = 0.5 * S;
+        const cW = 3.5 * S;
+        const cH = 2.55 * S;
+        const cD = 12.0 * S;
+        const groundClearance = 0.42 * S;
         const chassisY = groundClearance + (cH / 2);
+        const bottomY = groundClearance;
+        const topY = groundClearance + cH;
 
-        VehicleGenerator._addPart(chassis, cW, cH, cD, 0, chassisY, 0, mat);
+        // 1. Main lower & upper Västtrafik blue body + slightly chamfered roof crown
+        VehicleGenerator._addPart(chassis, cW, cH * 0.94, cD, 0, chassisY - cH * 0.03, 0, mat);
+        VehicleGenerator._addPart(chassis, cW - 0.16 * S, 0.20 * S, cD - 0.16 * S, 0, topY - 0.04 * S, 0, mat);
 
-        const frontSign = createSignMesh("159 DALSJÖFORS", 2.0 * S, 0.5 * S, '#ffaa00', '#000000');
-        frontSign.position.set(0, chassisY + 1.0 * S, (cD / 2) + 0.01);
-        chassis.add(frontSign);
+        // Streamlined blue roof HVAC / AC pod along middle-rear roof (matches reference photo!)
+        VehicleGenerator._addPart(chassis, 1.85 * S, 0.30 * S, 3.8 * S, 0, topY + 0.18 * S, -0.8 * S, mat);
+        VehicleGenerator._addPart(chassis, 1.65 * S, 0.14 * S, 4.2 * S, 0, topY + 0.08 * S, -0.8 * S, mat);
 
-        VehicleGenerator._addWindow(chassis, 3.1 * S, 1.2 * S, 0.05 * S, 0, chassisY + 0.1 * S, cD / 2);
+        // 2. Continuous wraparound dark-tinted glass band (front windshield, side windows, rear window)
+        // Front upper black destination display bezel + full-height windshield
+        const frontZ = cD / 2;
+        VehicleGenerator._addPart(chassis, cW - 0.18 * S, 0.48 * S, 0.06 * S, 0, topY - 0.36 * S, frontZ + 0.01, blackTrimMat);
+        VehicleGenerator._addWindow(chassis, cW - 0.22 * S, 1.24 * S, 0.06 * S, 0, chassisY + 0.10 * S, frontZ + 0.01);
 
-        for (let i = 0; i < 6; i++) {
-            const zPos = 5.0 * S - i * 2.0 * S;
-            VehicleGenerator._addWindow(chassis, 0.05 * S, 1.0 * S, 1.5 * S, (cW / 2) + 0.01, chassisY + 0.2 * S, zPos);
-            VehicleGenerator._addWindow(chassis, 0.05 * S, 1.0 * S, 1.5 * S, -(cW / 2) - 0.01, chassisY + 0.2 * S, zPos);
+        // Glowing amber dot-matrix LED destination display ("Västtrafik") on front
+        if (vtTex) {
+            const ledMat = new THREE.MeshStandardMaterial({
+                map: vtTex.frontLed,
+                emissive: 0xff941a,
+                emissiveMap: vtTex.frontLed,
+                emissiveIntensity: 1.35,
+                roughness: 0.25
+            });
+            const frontLed = new THREE.Mesh(new THREE.PlaneGeometry(2.75 * S, 0.38 * S), ledMat);
+            frontLed.position.set(0, topY - 0.36 * S, frontZ + 0.055 * S);
+            chassis.add(frontLed);
+        } else {
+            const frontSign = createSignMesh("Västtrafik", 2.4 * S, 0.42 * S, '#ffaa00', '#000000');
+            frontSign.position.set(0, topY - 0.36 * S, frontZ + 0.04 * S);
+            chassis.add(frontSign);
         }
 
-        const backSign = createSignMesh("159", 0.8 * S, 0.4 * S, '#ffaa00', '#000000');
-        backSign.position.set(0, chassisY + 1.0 * S, -(cD / 2) - 0.01);
-        backSign.rotation.y = Math.PI;
-        chassis.add(backSign);
+        // Front Volvo grille panel: iconic diagonal chrome slash + silver Volvo emblem
+        const grilleY = bottomY + 0.56 * S;
+        const slash = new THREE.Mesh(new THREE.BoxGeometry(0.95 * S, 0.06 * S, 0.05 * S), chromeMat);
+        slash.rotation.z = 0.62;
+        slash.position.set(0, grilleY, frontZ + 0.03 * S);
+        chassis.add(slash);
+        VehicleGenerator._addPart(chassis, 0.22 * S, 0.22 * S, 0.06 * S, 0, grilleY, frontZ + 0.035 * S, chromeMat);
+        // Subtle horizontal front service-hatch seam lines
+        VehicleGenerator._addPart(chassis, 2.0 * S, 0.03 * S, 0.03 * S, 0, bottomY + 0.84 * S, frontZ + 0.02 * S, blackTrimMat);
+        VehicleGenerator._addPart(chassis, 2.0 * S, 0.03 * S, 0.03 * S, 0, bottomY + 0.36 * S, frontZ + 0.02 * S, blackTrimMat);
 
-        VehicleGenerator._addWindow(chassis, 3.1 * S, 0.8 * S, 0.05 * S, 0, chassisY + 0.3 * S, -(cD / 2));
+        // Dual long black diagonal windshield wipers resting in V-shape
+        for (const wx of [-0.55 * S, 0.55 * S]) {
+            const wiper = new THREE.Mesh(new THREE.BoxGeometry(0.055 * S, 1.05 * S, 0.05 * S), blackTrimMat);
+            wiper.rotation.z = wx < 0 ? -0.34 : 0.34;
+            wiper.position.set(wx * 0.72, chassisY - 0.06 * S, frontZ + 0.05 * S);
+            chassis.add(wiper);
+        }
 
-        VehicleGenerator._addTires(root, 6, 0.65 * S, 0.6 * S, 1.55 * S, 4.5 * S, -4.5 * S, -2.5 * S);
+        // Front recessed dark headlight housings + low bumper headlights (registered for VehicleSystem!)
+        const hlY = bottomY + 0.56 * S;
+        const hlMeshes: THREE.Mesh[] = [];
+        for (const side of [-1, 1]) {
+            const hx = side * (cW / 2 - 0.42 * S);
+            VehicleGenerator._addPart(chassis, 0.62 * S, 0.22 * S, 0.05 * S, hx, hlY, frontZ + 0.015 * S, blackTrimMat);
+            const hl = new THREE.Mesh(SHARED_GEOMETRIES.box, MATERIALS.vehicleHeadlight);
+            hl.scale.set(0.38 * S, 0.14 * S, 0.06 * S);
+            hl.position.set(hx - side * 0.06 * S, hlY, frontZ + 0.03 * S);
+            hl.name = 'headlights';
+            chassis.add(hl);
+            hlMeshes.push(hl);
+        }
+        if (!root.userData.lights) root.userData.lights = {};
+        root.userData.lights.headlights = { material: MATERIALS.vehicleHeadlight, meshes: hlMeshes };
 
-        VehicleGenerator._addLights(chassis, root, cW, cH, cD, chassisY);
-        VehicleGenerator._addBrakeLights(chassis, root, cW, cH, cD, chassisY);
+        // Swedish EU license plate ("SBA 685") centered low on front & rear bumpers
+        if (vtTex) {
+            const plateMat = new THREE.MeshStandardMaterial({ map: vtTex.licensePlate, roughness: 0.45, metalness: 0.1 });
+            const frontPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.85 * S, 0.21 * S), plateMat);
+            frontPlate.position.set(0, bottomY + 0.18 * S, frontZ + 0.03 * S);
+            chassis.add(frontPlate);
+            const rearPlate = new THREE.Mesh(new THREE.PlaneGeometry(0.85 * S, 0.21 * S), plateMat);
+            rearPlate.rotation.y = Math.PI;
+            rearPlate.position.set(0, bottomY + 0.30 * S, -frontZ - 0.03 * S);
+            chassis.add(rearPlate);
+        }
 
-        if (addSnow) VehicleGenerator._addSnow(chassis, cW, 0.15 * S, cD, 0, chassisY + (cH / 2), 0);
+        // Tall black bus side mirrors extending forward from top front corners
+        for (const side of [-1, 1]) {
+            const mx = side * (cW / 2 + 0.22 * S);
+            // Upper arm
+            VehicleGenerator._addPart(chassis, 0.32 * S, 0.06 * S, 0.38 * S, side * (cW / 2 + 0.08 * S), topY - 0.32 * S, frontZ + 0.16 * S, blackTrimMat);
+            // Vertical mirror housing
+            VehicleGenerator._addPart(chassis, 0.16 * S, 0.52 * S, 0.14 * S, mx, topY - 0.56 * S, frontZ + 0.30 * S, blackTrimMat);
+            // Subtle yellow "L" / curb-side marker on right (-X) mirror back
+            if (side === -1) {
+                VehicleGenerator._addPart(chassis, 0.10 * S, 0.26 * S, 0.03 * S, mx, topY - 0.56 * S, frontZ + 0.37 * S, yellowAccentMat);
+            }
+        }
+
+        // 3. Continuous flush dark-tinted side window bands + slim black mullions
+        const winY = chassisY + 0.34 * S;
+        const winH = 1.28 * S;
+        // Driver side (+X): full continuous glass strip
+        VehicleGenerator._addWindow(chassis, 0.05 * S, winH, cD - 0.7 * S, (cW / 2) + 0.005 * S, winY, -0.05 * S);
+        // Curb side (-X): continuous glass strip with glazed front door & double middle doors
+        VehicleGenerator._addWindow(chassis, 0.05 * S, winH, cD - 0.7 * S, -(cW / 2) - 0.005 * S, winY, -0.05 * S);
+
+        // Slim vertical black mullions dividing the side glass panes
+        for (const mz of [4.2, 2.3, -0.6, -2.5, -4.3]) {
+            VehicleGenerator._addPart(chassis, 0.07 * S, winH + 0.04 * S, 0.07 * S, (cW / 2) + 0.01 * S, winY, mz * S, blackTrimMat);
+            VehicleGenerator._addPart(chassis, 0.07 * S, winH + 0.04 * S, 0.07 * S, -(cW / 2) - 0.01 * S, winY, mz * S, blackTrimMat);
+        }
+
+        // Curb side (-X): Full-height glazed front boarding door (z = +4.95*S) + yellow step edge
+        const curbX = -(cW / 2) - 0.015 * S;
+        VehicleGenerator._addPart(chassis, 0.06 * S, cH * 0.86, 1.15 * S, curbX, chassisY - 0.05 * S, 4.95 * S, blackTrimMat);
+        VehicleGenerator._addWindow(chassis, 0.08 * S, cH * 0.78, 0.96 * S, curbX - 0.005 * S, chassisY - 0.04 * S, 4.95 * S);
+        VehicleGenerator._addPart(chassis, 0.08 * S, 0.06 * S, 1.05 * S, curbX - 0.005 * S, bottomY + 0.04 * S, 4.95 * S, yellowAccentMat);
+
+        // Curb side (-X): Tall double middle exit doors (z = +0.55*S) with iconic orange vertical trim!
+        const midDoorZ = 0.55 * S;
+        VehicleGenerator._addPart(chassis, 0.06 * S, cH * 0.86, 1.55 * S, curbX, chassisY - 0.05 * S, midDoorZ, blackTrimMat);
+        VehicleGenerator._addWindow(chassis, 0.08 * S, cH * 0.78, 1.38 * S, curbX - 0.005 * S, chassisY - 0.04 * S, midDoorZ);
+        // Orange vertical door leaf edges & top header (matches reference photo!)
+        VehicleGenerator._addPart(chassis, 0.09 * S, cH * 0.78, 0.06 * S, curbX - 0.01 * S, chassisY - 0.04 * S, midDoorZ, orangeDoorMat);
+        VehicleGenerator._addPart(chassis, 0.09 * S, 0.06 * S, 1.44 * S, curbX - 0.01 * S, chassisY + cH * 0.35, midDoorZ, orangeDoorMat);
+
+        // Side amber LED destination sign ("Västtrafik") inside upper curb-side window ahead of middle doors
+        if (vtTex) {
+            const sideLedMat = new THREE.MeshStandardMaterial({
+                map: vtTex.sideLed,
+                emissive: 0xff941a,
+                emissiveMap: vtTex.sideLed,
+                emissiveIntensity: 1.25,
+                roughness: 0.25
+            });
+            const sideLed = new THREE.Mesh(new THREE.PlaneGeometry(1.15 * S, 0.26 * S), sideLedMat);
+            sideLed.rotation.y = -Math.PI / 2;
+            sideLed.position.set(curbX - 0.03 * S, topY - 0.42 * S, 2.95 * S);
+            chassis.add(sideLed);
+
+            // Signature Västtrafik geometric diagonal light-blue side livery decals on both lower flanks
+            const livMatR = new THREE.MeshStandardMaterial({ map: vtTex.sideLiveryRight, transparent: true, roughness: 0.45, depthWrite: false });
+            const livRight = new THREE.Mesh(new THREE.PlaneGeometry(cD * 0.86, cH * 0.38), livMatR);
+            livRight.rotation.y = -Math.PI / 2;
+            livRight.position.set(-(cW / 2) - 0.012 * S, bottomY + cH * 0.21, -0.45 * S);
+            chassis.add(livRight);
+
+            const livMatL = new THREE.MeshStandardMaterial({ map: vtTex.sideLiveryLeft, transparent: true, roughness: 0.45, depthWrite: false });
+            const livLeft = new THREE.Mesh(new THREE.PlaneGeometry(cD * 0.86, cH * 0.38), livMatL);
+            livLeft.rotation.y = Math.PI / 2;
+            livLeft.position.set((cW / 2) + 0.012 * S, bottomY + cH * 0.21, -0.45 * S);
+            chassis.add(livLeft);
+        }
+
+        // 4. Rear face (-Z): tinted rear window, glowing "159" amber LED display, and low red taillights
+        VehicleGenerator._addWindow(chassis, cW - 0.35 * S, 0.92 * S, 0.06 * S, 0, chassisY + 0.38 * S, -frontZ - 0.005 * S);
+        if (vtTex) {
+            const backLedMat = new THREE.MeshStandardMaterial({
+                map: vtTex.backLed,
+                emissive: 0xff941a,
+                emissiveMap: vtTex.backLed,
+                emissiveIntensity: 1.2,
+                roughness: 0.25
+            });
+            const backLed = new THREE.Mesh(new THREE.PlaneGeometry(0.95 * S, 0.38 * S), backLedMat);
+            backLed.rotation.y = Math.PI;
+            backLed.position.set(0, topY - 0.34 * S, -frontZ - 0.04 * S);
+            chassis.add(backLed);
+        }
+        // Low vertical rear brake lights (registered for VehicleSystem!)
+        const blMeshes: THREE.Mesh[] = [];
+        for (const side of [-1, 1]) {
+            const bl = new THREE.Mesh(SHARED_GEOMETRIES.box, MATERIALS.vehicleBrakeLight);
+            bl.scale.set(0.18 * S, 0.52 * S, 0.05 * S);
+            bl.position.set(side * (cW / 2 - 0.24 * S), bottomY + 0.62 * S, -frontZ - 0.02 * S);
+            bl.name = side < 0 ? 'brake_light_left' : 'brake_light_right';
+            chassis.add(bl);
+            blMeshes.push(bl);
+        }
+        root.userData.lights.brake = { material: MATERIALS.vehicleBrakeLight, meshes: blMeshes };
+
+        // 5. Two-axle Volvo bus wheels with bright metallic silver rims & dark wheel wells
+        const wheelR = 0.64 * S;
+        const wheelW = 0.56 * S;
+        const wheelX = 1.54 * S;
+        const frontWheelZ = 3.55 * S;
+        const rearWheelZ = -3.35 * S;
+        VehicleGenerator._addTires(root, 4, wheelR, wheelW, wheelX, frontWheelZ, rearWheelZ);
+        for (const wz of [frontWheelZ, rearWheelZ]) {
+            for (const side of [-1, 1]) {
+                // Dark wheel arch housing
+                VehicleGenerator._addPart(chassis, 0.14 * S, 1.05 * S, 1.55 * S, side * (cW / 2 - 0.04 * S), wheelR + 0.08 * S, wz, blackTrimMat);
+                // Bright silver Volvo wheel rim / hubcap
+                const hub = new THREE.Mesh(SHARED_GEOMETRIES.tire12, chromeMat);
+                hub.rotation.z = Math.PI / 2;
+                hub.scale.set(wheelR * 0.56, 0.08 * S, wheelR * 0.56);
+                hub.position.set(side * (wheelX + wheelW * 0.48), wheelR, wz);
+                root.add(hub);
+            }
+        }
+
+        if (addSnow) VehicleGenerator._addSnow(chassis, cW * 0.94, 0.14 * S, cD * 0.96, 0, topY + 0.06 * S, 0);
 
         return VehicleGenerator._finalize(root);
     },

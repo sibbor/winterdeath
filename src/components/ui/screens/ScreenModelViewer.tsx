@@ -1015,11 +1015,13 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         onClose();
     }, [onClose]);
 
-    // Keyboard shortcuts: Left/Right to switch models, Escape to close
+    // Keyboard shortcuts: Left/Right to switch models, Escape to close (capture phase so InputManager doesn't intercept Escape)
     useEffect(() => {
         const onKeyDown = (e: KeyboardEvent) => {
             if (e.key === 'Escape') {
                 e.preventDefault();
+                e.stopPropagation();
+                e.stopImmediatePropagation();
                 handleClose();
             } else if (e.key === 'ArrowLeft') {
                 e.preventDefault();
@@ -1029,8 +1031,8 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                 handleNext();
             }
         };
-        window.addEventListener('keydown', onKeyDown);
-        return () => window.removeEventListener('keydown', onKeyDown);
+        window.addEventListener('keydown', onKeyDown, true);
+        return () => window.removeEventListener('keydown', onKeyDown, true);
     }, [handleClose, handlePrev, handleNext]);
 
     // 1. Initialize Three.js Studio Scene once
