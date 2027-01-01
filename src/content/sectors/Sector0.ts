@@ -1007,6 +1007,22 @@ export const Sector0: SectorDef = {
         const trainWorkshop = PoiGenerator.createTrainWorkshop();
         trainWorkshop.position.set(172, 0, 392);
         ctx.scene.add(trainWorkshop);
+        // Solid wall colliders for the 3 corrugated walls (back -Z, left -X, right +X) + workbench; front (+Z) remains open!
+        await SectorBuilder.addObstacle(ctx, {
+            position: new THREE.Vector3(172, 1.8, 392 - 2.45),
+            collider: { type: ColliderType.BOX, size: new THREE.Vector3(9.4, 3.6, 0.5) },
+            materialId: MaterialType.METAL
+        });
+        await SectorBuilder.addObstacle(ctx, {
+            position: new THREE.Vector3(172 - 4.55, 1.8, 392),
+            collider: { type: ColliderType.BOX, size: new THREE.Vector3(0.5, 3.6, 5.2) },
+            materialId: MaterialType.METAL
+        });
+        await SectorBuilder.addObstacle(ctx, {
+            position: new THREE.Vector3(172 + 4.55, 1.8, 392),
+            collider: { type: ColliderType.BOX, size: new THREE.Vector3(0.5, 3.6, 5.2) },
+            materialId: MaterialType.METAL
+        });
         await yieldIfBudgetExceeded();
 
         const embankmentWest = [

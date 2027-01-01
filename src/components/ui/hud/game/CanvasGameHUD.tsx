@@ -195,6 +195,7 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
             xpShimmer: 0,
             bossHpP: 1, bossTrailP: 1, bossAlpha: 0,
             waveActive: false, waveName: '', waveProgress: 0, waveTrail: 1, waveKills: 0, waveTarget: 0, waveAlpha: 0, waveKilledTimer: 0,
+            waveIndicatorActive: false, waveIndicatorAngle: 0,
             isDriving: false, vehicleSpeed: 0, throttleState: 0, isSkidding: false,
             interactionActive: false, interactionId: InteractionPromptId.NONE, interactionLabel: '',
             hudAlpha: 1,
@@ -264,6 +265,8 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                     live.waveKilledTimer = 1.5;
                 }
             }
+            if (data.waveIndicatorActive !== undefined) live.waveIndicatorActive = !!data.waveIndicatorActive;
+            if (data.waveIndicatorAngle !== undefined) live.waveIndicatorAngle = data.waveIndicatorAngle;
 
             if (data.interactionActive !== undefined) live.interactionActive = !!data.interactionActive;
             if (data.interactionId !== undefined) live.interactionId = data.interactionId;
@@ -308,7 +311,7 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
         let cKillsVal = -1, cKillsText = '0';
         let cScrapVal = -1, cScrapText = '0';
         let cSpVal = -1, cSpText = '0';
-        let cTipKey = '', cTipViewW = 0, cTipLines: string[] = [], cTipWidest = 0;
+        let cTipKey = '', cTipViewW = 0, cTipTitle = '', cTipLines: string[] = [], cTipWidest = 0;
 
         let hoveredId: string | null = null;
         let hoveredKind: 'slot' | 'perk' | 'interact' | null = null;
@@ -610,7 +613,7 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                     if (tip === undefined) {
                         const nameKey = DataResolver.getPerkName(id);
                         const descKey = DataResolver.getPerkDescription(id);
-                        tip = nameKey ? `${t(nameKey)}: ${t(descKey)}` : String(id);
+                        tip = nameKey ? `${t(nameKey)}\n${t(descKey)}` : String(id);
                         perkTipCache.set(id, tip);
                     }
 
@@ -728,7 +731,7 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                     const wW = mobile ? 240 : 440;
                     const wH = mobile ? 10 : 14;
                     const wX = (viewW - wW) * 0.5;
-                    const wY = mobile ? 76 : 112;
+                    const wY = mobile ? 132 : 112;
                     const isCleared = live.waveProgress >= 1.0 || !live.waveActive;
 
                     ctx.textAlign = 'center';
@@ -751,6 +754,53 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                     ctx.font = `700 ${mobile ? 10 : 12}px monospace`;
                     ctx.fillStyle = isCleared ? '#86efac' : '#fca5a5';
                     ctx.fillText(`${live.waveKills} / ${live.waveTarget}`, viewW * 0.5, wY + wH + 5);
+                    ctx.restore();
+                }
+
+                // ============================================================
+                // 4b. ZOMBIE WAVE DIRECTIONAL ARROW RING (Points to nearest wave enemy)
+                // ============================================================
+                if (live.waveActive && live.waveIndicatorActive) {
+                    const cx = viewW * 0.5;
+                    const cy = viewH * 0.5;
+                    const ringR = mobile ? 76 : 108;
+                    const ang = live.waveIndicatorAngle;
+                    const pulse = 0.72 + 0.28 * Math.sin(tSec * 6.5);
+
+                    ctx.save();
+                    ctx.globalAlpha = live.hudAlpha * pulse;
+
+                    // Subtle tactical circle ring
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+                    ctx.strokeStyle = 'rgba(239, 68, 68, 0.32)';
+                    ctx.lineWidth = 2;
+                    ctx.setLineDash([8, 8]);
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+
+                    // Highlight arc centered on enemy direction
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, ringR, ang - 0.35, ang + 0.35);
+                    ctx.strokeStyle = '#ef4444';
+                    ctx.lineWidth = 3.5;
+                    ctx.stroke();
+
+                    // Directional chevron arrow on the ring perimeter
+                    ctx.translate(cx + Math.cos(ang) * (ringR + 8), cy + Math.sin(ang) * (ringR + 8));
+                    ctx.rotate(ang);
+                    ctx.beginPath();
+                    ctx.moveTo(10, 0);
+                    ctx.lineTo(-6, -7);
+                    ctx.lineTo(-3, 0);
+                    ctx.lineTo(-6, 7);
+                    ctx.closePath();
+                    ctx.fillStyle = '#ef4444';
+                    ctx.fill();
+                    ctx.strokeStyle = '#fecaca';
+                    ctx.lineWidth = 1.2;
+                    ctx.stroke();
+
                     ctx.restore();
                 }
 
@@ -972,34 +1022,45 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                 }
 
                 // ============================================================
-                // 6. HOVER / TAP TOOLTIP (Word-wrapped, strictly clamped on-screen!)
+                // 6. HOVER / TAP TOOLTIP (Bold title + newline + wrapped description, strictly clamped!)
                 // ============================================================
                 if (hoveredTooltip) {
                     ctx.save();
-                    ctx.font = '700 12px monospace';
                     const padXTip = 12;
                     const padYTip = 8;
-                    const lineH = 16;
+                    const titleH = 18;
+                    const lineH = 15;
 
                     // Cache wrapped lines per (hoveredTooltip, viewW) — 0 split()/array allocs while hovering!
                     if (hoveredTooltip !== cTipKey || viewW !== cTipViewW) {
                         cTipKey = hoveredTooltip;
                         cTipViewW = viewW;
                         const maxTextW = Math.min(340, viewW - 48);
-                        const words = hoveredTooltip.split(' ');
-                        cTipLines = [];
-                        let cur = '';
-                        for (let wi = 0; wi < words.length; wi++) {
-                            const test = cur ? `${cur} ${words[wi]}` : words[wi];
-                            if (ctx.measureText(test).width > maxTextW && cur) {
-                                cTipLines.push(cur);
-                                cur = words[wi];
-                            } else {
-                                cur = test;
+                        const nlIdx = hoveredTooltip.indexOf('\n');
+                        if (nlIdx !== -1) {
+                            cTipTitle = hoveredTooltip.slice(0, nlIdx);
+                            const bodyTxt = hoveredTooltip.slice(nlIdx + 1);
+                            ctx.font = '500 12px monospace';
+                            const words = bodyTxt.split(' ');
+                            cTipLines = [];
+                            let cur = '';
+                            for (let wi = 0; wi < words.length; wi++) {
+                                const test = cur ? `${cur} ${words[wi]}` : words[wi];
+                                if (ctx.measureText(test).width > maxTextW && cur) {
+                                    cTipLines.push(cur);
+                                    cur = words[wi];
+                                } else {
+                                    cur = test;
+                                }
                             }
+                            if (cur) cTipLines.push(cur);
+                        } else {
+                            cTipTitle = hoveredTooltip;
+                            cTipLines = [];
                         }
-                        if (cur) cTipLines.push(cur);
-                        cTipWidest = 0;
+                        ctx.font = '900 12.5px monospace';
+                        cTipWidest = ctx.measureText(cTipTitle).width;
+                        ctx.font = '500 12px monospace';
                         for (let li = 0; li < cTipLines.length; li++) {
                             const w = ctx.measureText(cTipLines[li]).width;
                             if (w > cTipWidest) cTipWidest = w;
@@ -1007,7 +1068,7 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                     }
 
                     const tw = Math.min(viewW - 24, cTipWidest + padXTip * 2);
-                    const th = cTipLines.length * lineH + padYTip * 2;
+                    const th = (cTipTitle ? titleH : 0) + (cTipLines.length > 0 ? 3 + cTipLines.length * lineH : 0) + padYTip * 2;
                     const bx = Math.max(12, Math.min(viewW - tw - 12, hoveredX - tw * 0.5));
                     const rawBy = hoveredKind === 'perk' ? (hoveredBottom + 10) : (hoveredY - th - 10);
                     const by = Math.max(12, Math.min(viewH - th - 12, rawBy));
@@ -1019,11 +1080,21 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                     ctx.lineWidth = 1.2;
                     ctx.stroke();
 
-                    ctx.fillStyle = '#fb923c';
                     ctx.textAlign = 'left';
                     ctx.textBaseline = 'middle';
-                    for (let li = 0; li < cTipLines.length; li++) {
-                        ctx.fillText(cTipLines[li], bx + padXTip, by + padYTip + li * lineH + lineH * 0.5);
+                    let curY = by + padYTip;
+                    if (cTipTitle) {
+                        ctx.font = '900 12.5px monospace';
+                        ctx.fillStyle = '#fb923c';
+                        ctx.fillText(cTipTitle, bx + padXTip, curY + titleH * 0.5);
+                        curY += titleH + 3;
+                    }
+                    if (cTipLines.length > 0) {
+                        ctx.font = '500 12px monospace';
+                        ctx.fillStyle = '#e2e8f0';
+                        for (let li = 0; li < cTipLines.length; li++) {
+                            ctx.fillText(cTipLines[li], bx + padXTip, curY + li * lineH + lineH * 0.5);
+                        }
                     }
                     ctx.restore();
                 }
@@ -1040,7 +1111,7 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                 const bW = mobile ? 250 : 500;
                 const bH = mobile ? 10 : 16;
                 const bX = (viewW - bW) * 0.5;
-                const bY = mobile ? 78 : 124;
+                const bY = mobile ? 136 : 124;
 
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'bottom';
@@ -1088,7 +1159,9 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
                 const boxW = keyW + lblW + 36;
                 const boxH = 38;
                 const cx = viewW * 0.5;
-                const cy = viewH - (mobile ? 132 : 164);
+                const cy = live.isDriving
+                    ? (viewH - (mobile ? 198 : 236))
+                    : (viewH - (mobile ? 168 : 196));
 
                 const hitW = boxW * scale;
                 const hitH = boxH * scale;

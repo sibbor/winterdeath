@@ -17,6 +17,7 @@ import { generateCaveSystem } from './Sector1_Cave';
 import { buildCaveEntranceModel } from '../../components/ui/core/PoiPreview';
 import { audioEngine } from '../../utils/audio/AudioEngine';
 import { SoundID, FXID } from '../../utils/audio/AudioTypes';
+import { CutsceneCameraSystem } from '../../systems/CutsceneCameraSystem';
 import { CAMERA_HEIGHT } from '../constants';
 import { PlayerAnimator } from '../../entities/player/PlayerAnimator';
 import { EnemyType } from '../../entities/enemies/EnemyTypes';
@@ -959,14 +960,24 @@ export const Sector1: SectorDef = {
             }
         }
 
-        // Smooth non-blocking camera tilt/zoom when approaching the cave entrance so the player sees the beams & opening clearly.
-        // Releases immediately once the player exits the entrance tunnel at (96, -81).
+        // Smooth non-blocking camera tilt/zoom ONLY after discovering the Cave Entrance POI AND standing right at the entrance.
+        // Smoothly returns to the normal camera as soon as the player leaves the entrance or walks through into the cave.
         const caveX = LOCATIONS.POIS.CAVE_ENTRANCE.x;
         const caveZ = LOCATIONS.POIS.CAVE_ENTRANCE.z;
         const dxCave = playerPos.x - caveX;
         const dzCave = playerPos.z - caveZ;
         const distCaveSq = dxCave * dxCave + dzCave * dzCave;
-        const inEntranceViewZone = !passedCaveTunnel && !deepInsideCave && !gameState.ui.cinematicActive && distCaveSq < 28 * 28;
+        const cavePoiDiscovered =
+            gameState.careerStats?.discoveredPois?.[PoiID.S1_CAVE_ENTRANCE] === 1 ||
+            !!sectorState._cavePoiDiscovered;
+        if (cavePoiDiscovered) sectorState._cavePoiDiscovered = true;
+        const inEntranceViewZone =
+            cavePoiDiscovered &&
+            !passedCaveTunnel &&
+            !deepInsideCave &&
+            !gameState.ui.cinematicActive &&
+            !CutsceneCameraSystem.poiActive &&
+            distCaveSq < 11 * 11;
         const cam = (ctx as any)?.engine?.camera || (events as any)?.engine?.camera;
         if (cam && typeof cam.setHeightMod === 'function' && typeof cam.setAngle === 'function') {
             if (inEntranceViewZone) {

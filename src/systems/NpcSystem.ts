@@ -219,6 +219,8 @@ export class NpcSystem implements System {
                     scale: def.scale
                 });
             if (def.isDog) mesh.scale.setScalar(1.15);
+            mesh.userData.isNpc = true;
+            mesh.userData.isDynamic = true;
             const gy = getY(def.x, def.z);
             mesh.position.set(def.x, gy, def.z);
             mesh.rotation.y = def.rotY ?? 0;
@@ -266,6 +268,8 @@ export class NpcSystem implements System {
             if (stDef.requiresGeneratorLight) {
                 const gy = getY(stDef.x, stDef.z);
                 const benchGroup = this.createFieldWorkbenchVisual();
+                benchGroup.userData.isNpc = true;
+                benchGroup.userData.isDynamic = true;
                 benchGroup.position.set(stDef.x, gy, stDef.z);
                 this.scene.add(benchGroup);
                 st.benchGroup = benchGroup;
@@ -281,6 +285,8 @@ export class NpcSystem implements System {
         if (!alreadyUnlocked) {
             const gy = getY(sw.x, sw.z);
             const group = new THREE.Group();
+            group.userData.isNpc = true;
+            group.userData.isDynamic = true;
             group.position.set(sw.x, gy, sw.z);
 
             const builtWeapon = WeaponModels.createWeapon(sw.weaponId);
@@ -375,6 +381,8 @@ export class NpcSystem implements System {
         const gy = ground ? ground.getGroundHeight(x, z, this.activeSession) : 0;
 
         const g = new THREE.Group();
+        g.userData.isNpc = true;
+        g.userData.isDynamic = true;
         g.position.set(x, gy, z);
 
         const box = new THREE.Mesh(

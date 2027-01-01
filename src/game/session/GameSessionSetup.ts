@@ -362,6 +362,20 @@ export class GameSessionSetup {
                 addProtected(wState.collectibles, (x) => x?.mesh);
                 addProtected(wState.vehicles, (x) => x?.mesh);
                 addProtected(wState.waterPlanes, (x) => x?.mesh || x);
+                // Protect destructible obstacles (e.g. Sector 2 mast gate, explosive barrels, breakable crates)
+                if (wState.obstacles) {
+                    for (let i = 0; i < wState.obstacles.length; i++) {
+                        const o = wState.obstacles[i];
+                        if (o?.mesh && (o.durability !== undefined || o.maxDurability !== undefined || o.onDestroyObject)) {
+                            protectedRoots.add(o.mesh);
+                        }
+                    }
+                }
+                const sState = state.sectorState as any;
+                if (sState?.gateObstacle?.mesh) protectedRoots.add(sState.gateObstacle.mesh);
+                if (sState?.doorL) protectedRoots.add(sState.doorL);
+                if (sState?.doorR) protectedRoots.add(sState.doorR);
+                if (sState?.doorFrame) protectedRoots.add(sState.doorFrame);
                 if ((sectorBuildContext as any).busObject) protectedRoots.add((sectorBuildContext as any).busObject);
                 const escapeCarObj = scene.getObjectByName('s3_escape_car');
                 if (escapeCarObj) protectedRoots.add(escapeCarObj);
@@ -375,7 +389,7 @@ export class GameSessionSetup {
                             ud?.isInteractable || ud?.destructibleParts || ud?.isDynamic ||
                             ud?.isEngineStatic || ud?.isProxy || ud?.isVehicle || ud?.isBoss ||
                             ud?.isEnemy || ud?.isNpc || ud?.isWildlife || ud?.isChest ||
-                            ud?.isCollectible || ud?.isWater || ud?.noBatch ||
+                            ud?.isCollectible || ud?.isWater || ud?.isDestructible || ud?.noBatch ||
                             cur.name === 'headlights' || cur.name === 'brake_light_left' ||
                             cur.name === 'brake_light_right' || cur.name === 'siren_blue' ||
                             cur.name === 'siren_red' || cur.name.startsWith('s3_')
@@ -441,30 +455,52 @@ export class GameSessionSetup {
                 chunkBuckets.forEach((bucket) => {
                     if (bucket.meshes.length < 2) return;
                     const geos: THREE.BufferGeometry[] = [];
+                    const validMeshes: THREE.Mesh[] = [];
                     let hasColorAttr = true;
+                    let colorItemSize = 3;
                     for (let i = 0; i < bucket.meshes.length; i++) {
-                        if (!bucket.meshes[i].geometry.attributes.color) {
+                        const cAttr = bucket.meshes[i].geometry.attributes.color;
+                        if (!cAttr) {
+                            hasColorAttr = false;
+                            break;
+                        }
+                        if (i === 0) colorItemSize = cAttr.itemSize;
+                        else if (cAttr.itemSize !== colorItemSize) {
                             hasColorAttr = false;
                             break;
                         }
                     }
                     for (let i = 0; i < bucket.meshes.length; i++) {
                         const m = bucket.meshes[i];
-                        const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+                        const src = m.geometry;
+                        if (!src || !src.attributes?.position) continue;
+                        const g = src.index ? src.toNonIndexed() : src.clone();
+                        // Strip any exotic/mismatched attributes so mergeGeometries never returns null
+                        for (const attrName in g.attributes) {
+                            if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv' && !(hasColorAttr && attrName === 'color')) {
+                                g.deleteAttribute(attrName);
+                            }
+                        }
+                        g.morphAttributes = {};
                         if (!g.attributes.normal) g.computeVertexNormals();
                         if (!g.attributes.uv) {
                             g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
                         }
-                        if (!hasColorAttr && g.attributes.color) g.deleteAttribute('color');
-                        if (g.attributes.uv1) g.deleteAttribute('uv1');
-                        if (g.attributes.tangent) g.deleteAttribute('tangent');
                         g.applyMatrix4(m.matrixWorld);
                         geos.push(g);
-                        m.parent?.remove(m);
+                        validMeshes.push(m);
+                    }
+                    if (geos.length < 2) {
+                        for (let i = 0; i < geos.length; i++) geos[i].dispose();
+                        return;
                     }
                     const merged = BufferGeometryUtils.mergeGeometries(geos, false);
                     for (let i = 0; i < geos.length; i++) geos[i].dispose();
                     if (merged) {
+                        // CRITICAL: Only remove originals AFTER mergeGeometries succeeds!
+                        for (let i = 0; i < validMeshes.length; i++) {
+                            validMeshes[i].parent?.remove(validMeshes[i]);
+                        }
                         merged.computeBoundingSphere();
                         const mesh = new THREE.Mesh(merged, bucket.mat);
                         mesh.castShadow = bucket.cast;
@@ -472,7 +508,7 @@ export class GameSessionSetup {
                         mesh.matrixAutoUpdate = false;
                         mesh.updateMatrix();
                         batchGroup.add(mesh);
-                        mergedMeshCount += bucket.meshes.length;
+                        mergedMeshCount += validMeshes.length;
                         batchCount++;
                     }
                 });
@@ -1367,7 +1403,8 @@ export class GameSessionSetup {
                 ud?.isPlayer || ud?.isEnemy || ud?.isProjectile || ud?.vehicleDef ||
                 ud?.isFamilyMember || ud?.isBody || ud?.isCorpse || ud?.dynamic ||
                 ud?.isDynamic || ud?.isInteractable || ud?.isSystemic || ud?.isPersistent ||
-                ud?.isFlashlight || ud?.isRing || ud?.rig
+                ud?.isFlashlight || ud?.isRing || ud?.rig || ud?.isNpc || ud?.isWildlife ||
+                ud?.isChest || ud?.isCollectible || ud?.isDestructible || ud?.noBatch
             ) {
                 // Keep the entire dynamic subtree live (hips, torso, head, legs, knees, arms, weapons, chains, etc.)
                 obj.traverse((child) => { child.matrixAutoUpdate = true; });

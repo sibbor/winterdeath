@@ -36,6 +36,8 @@ import { DiscoverySystem } from './DiscoverySystem';
 import { EnemySystem } from './EnemySystem';
 import { EnemyWaveSystem } from './EnemyWaveSystem';
 import { DeathSystem } from './DeathSystem';
+import { WildlifeSystem } from './WildlifeSystem';
+import { NpcSystem } from './NpcSystem';
 import { CampEffectsSystem, CampFamilyAnimationSystem, CampChatterSystem } from '../components/camp/CampSystems';
 
 export class SystemRegistry {
@@ -88,4 +90,6 @@ export class SystemRegistry {
     public campFamilyAnimation: CampFamilyAnimationSystem | null = null;
     public discovery: DiscoverySystem | null = null;
     public playerManager: PlayerManager | null = null;
+    public wildlife: WildlifeSystem | null = null;
+    public npc: NpcSystem | null = null;
 }

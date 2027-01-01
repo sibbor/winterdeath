@@ -358,13 +358,22 @@ export class DialogueSystem implements System {
             VoiceSounds.playDialogueBeep(speakerId);
         }
 
-        // --- ZERO-GC ANIMATOR & GAZE SYNC ---
+        // --- ZERO-GC ANIMATOR, GROUP TIGHTENING & GAZE SYNC ---
         const currentSpeakerId = cinematic.currentSpeakerId;
+        const playerRoot: THREE.Object3D | null = this.playerMeshRef.current?.parent || this.playerMeshRef.current;
 
-        // Resolve speaker mesh and primary conversation partner so speakers automatically face each other
+        // Compute tight conversation hub between Robert and primary target (or Robert himself)
+        const hubX = (cinematic.target && cinematic.target !== playerRoot && cinematic.target !== this.playerMeshRef.current && cinematic.target.visible)
+            ? (playerPos.x + cinematic.target.position.x) * 0.5
+            : playerPos.x;
+        const hubZ = (cinematic.target && cinematic.target !== playerRoot && cinematic.target !== this.playerMeshRef.current && cinematic.target.visible)
+            ? (playerPos.z + cinematic.target.position.z) * 0.5
+            : playerPos.z;
+
+        // Resolve speaker mesh and primary conversation partner so speakers & listeners naturally look at each other
         let speakerMesh: THREE.Object3D | null = null;
         if (currentSpeakerId === FamilyMemberID.ROBERT) {
-            speakerMesh = this.playerMeshRef.current;
+            speakerMesh = playerRoot;
         } else {
             for (let i = 0; i < familyMembers.length; i++) {
                 if (familyMembers[i]?.id === currentSpeakerId && familyMembers[i]?.mesh?.visible) {
@@ -375,51 +384,78 @@ export class DialogueSystem implements System {
         }
 
         // Listener for the speaker to look at: if Robert speaks, look at dialogue target or nearest visible family member;
-        // if a family member speaks, look at Robert (playerMesh).
+        // if a family member speaks, look at Robert.
         let listenerMesh: THREE.Object3D | null = null;
         if (currentSpeakerId === FamilyMemberID.ROBERT) {
-            if (cinematic.target && cinematic.target !== this.playerMeshRef.current && cinematic.target.visible) {
+            if (cinematic.target && cinematic.target !== playerRoot && cinematic.target !== this.playerMeshRef.current && cinematic.target.visible) {
                 listenerMesh = cinematic.target;
             } else {
                 let bestDistSq = Infinity;
-                const pPos = this.playerMeshRef.current?.position;
                 for (let i = 0; i < familyMembers.length; i++) {
                     const fm = familyMembers[i];
                     if (!fm?.mesh || !fm.mesh.visible) continue;
-                    if (pPos) {
-                        const dx = fm.mesh.position.x - pPos.x;
-                        const dz = fm.mesh.position.z - pPos.z;
-                        const dSq = dx * dx + dz * dz;
-                        if (dSq < bestDistSq) {
-                            bestDistSq = dSq;
-                            listenerMesh = fm.mesh;
-                        }
-                    } else {
+                    const dx = fm.mesh.position.x - playerPos.x;
+                    const dz = fm.mesh.position.z - playerPos.z;
+                    const dSq = dx * dx + dz * dz;
+                    if (dSq < bestDistSq) {
+                        bestDistSq = dSq;
                         listenerMesh = fm.mesh;
-                        break;
                     }
                 }
             }
         } else {
-            listenerMesh = this.playerMeshRef.current;
+            listenerMesh = playerRoot;
         }
 
         const turnAlpha = Math.min(1.0, delta * 7.5);
+        const headAlpha = Math.min(1.0, delta * 10.0);
 
+        // Count following family members to arrange them in a tight conversational semicircle
+        let gatherSlot = 0;
         for (let i = -1; i < familyMembers.length; i++) {
-            const mesh = i === -1 ? this.playerMeshRef.current : familyMembers[i]?.mesh;
-            const memberId = i === -1 ? FamilyMemberID.ROBERT : familyMembers[i]?.id;
+            const fm = i === -1 ? null : familyMembers[i];
+            const mesh = i === -1 ? playerRoot : fm?.mesh;
+            const memberId = i === -1 ? FamilyMemberID.ROBERT : fm?.id;
 
             if (!mesh || !mesh.visible) continue;
 
-            // Automatically turn participants toward each other while speaking
+            // Tighten following family members into a closer group around the conversation hub
+            let isSteppingCloser = false;
+            if (fm && fm.following && mesh !== cinematic.target) {
+                const slotAngle = (gatherSlot * 1.15) - 0.85 + (playerRoot ? playerRoot.rotation.y : 0);
+                gatherSlot++;
+                const desiredR = 1.95;
+                const gx = hubX + Math.sin(slotAngle) * desiredR;
+                const gz = hubZ + Math.cos(slotAngle) * desiredR;
+                const mdx = gx - mesh.position.x;
+                const mdz = gz - mesh.position.z;
+                const mDist = Math.hypot(mdx, mdz);
+                // Only gather if reasonably nearby (don't teleport members from far away) and outside 0.45m tolerance
+                if (mDist > 0.45 && mDist < 16.0) {
+                    const step = Math.min(mDist, 3.2 * delta);
+                    mesh.position.x += (mdx / mDist) * step;
+                    mesh.position.z += (mdz / mDist) * step;
+                    isSteppingCloser = true;
+                }
+            }
+
+            // Determine gaze target: listeners look at speaker; speaker looks at listener
             const lookTarget = (mesh === speakerMesh) ? listenerMesh : speakerMesh;
+            let desiredHeadYaw = 0;
             if (lookTarget && lookTarget !== mesh) {
                 const dx = lookTarget.position.x - mesh.position.x;
                 const dz = lookTarget.position.z - mesh.position.z;
                 if (dx * dx + dz * dz > 0.04) {
                     const targetYaw = Math.atan2(dx, dz);
-                    mesh.rotation.y += shortestAngleDelta(mesh.rotation.y, targetYaw) * turnAlpha;
+                    const yawDelta = shortestAngleDelta(mesh.rotation.y, targetYaw);
+                    // Large angle (> ~30 deg): turn body AND head toward speaker; small angle: mainly turn head + gentle body ease
+                    if (Math.abs(yawDelta) > 0.52 || isSteppingCloser) {
+                        mesh.rotation.y += yawDelta * turnAlpha;
+                        desiredHeadYaw = THREE.MathUtils.clamp(shortestAngleDelta(mesh.rotation.y, targetYaw), -0.75, 0.75);
+                    } else {
+                        mesh.rotation.y += yawDelta * (turnAlpha * 0.25);
+                        desiredHeadYaw = THREE.MathUtils.clamp(yawDelta, -0.75, 0.75);
+                    }
                 }
             }
 
@@ -442,6 +478,7 @@ export class DialogueSystem implements System {
             }
 
             if (body) {
+                _animState.isMoving = isSteppingCloser;
                 _animState.isSpeaking = isSpeaking;
                 _animState.isThinking = isThinking;
                 _animState.seed = mesh.userData.seed || 0;
@@ -449,6 +486,13 @@ export class DialogueSystem implements System {
                 _animState.simTime = now;
 
                 PlayerAnimator.update(body as THREE.Mesh, _animState, now, delta);
+                _animState.isMoving = false;
+
+                // Apply speaker-tracking head yaw on top of animator so everyone visibly looks at whoever is talking
+                const head = body.userData?.rig?.head as THREE.Object3D | undefined;
+                if (head) {
+                    head.rotation.y += (desiredHeadYaw - head.rotation.y) * headAlpha;
+                }
             }
         }
 

@@ -2361,8 +2361,8 @@ export const PoiGenerator = {
             { type: ColliderType.BOX, size: new THREE.Vector3(22, 8, 13) },
             { type: ColliderType.BOX, size: new THREE.Vector3(3.0, 2.2, 2.6), offset: new THREE.Vector3(kX, 0, -2.5) }
         ];
-        // Actively burning farmhouse roof (rendered in both Gameplay & Model Viewer!)
-        group.userData.effects = [{ type: EffectType.FIRE, smoke: true, intensity: 85, distance: 40, onRoof: true }];
+        // Actively burning farmhouse roof (seated directly on the sloped roof tiles, not above the chimney!)
+        group.userData.effects = [{ type: EffectType.FIRE, smoke: true, intensity: 85, distance: 40, onRoof: false, offset: new THREE.Vector3(-0.6, 6.2, 0), area: new THREE.Vector3(10.5, 0.8, 7.5) }];
         return group;
     },
 

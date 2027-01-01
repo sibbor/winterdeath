@@ -19,6 +19,9 @@ const _tmpLook = new THREE.Vector3();
 const _dlgV1 = new THREE.Vector3();
 const _dlgV2 = new THREE.Vector3();
 const _dlgV3 = new THREE.Vector3();
+const _poiBox = new THREE.Box3();
+const _poiSize = new THREE.Vector3();
+const _poiCenter = new THREE.Vector3();
 
 export interface PoiOverlaySnapshot {
     active: boolean;
@@ -167,9 +170,45 @@ class CutsceneCameraController {
         this.preset = profile.preset;
         this.heroAngle = profile.heroYaw;
         this.focusHeight = profile.focusHeight;
-        this.orbitRadius = profile.orbitRadius;
-        this.droneHeight = profile.droneHeight;
-        this.topHeight = profile.topHeight ?? profile.droneHeight;
+
+        // Measure actual POI bounding size in scene so large POIs always fit comfortably in frame!
+        let measuredRadius = 0;
+        let measuredHeight = 0;
+        const sceneChildren = engine.scene?.children;
+        if (sceneChildren) {
+            for (let i = 0; i < sceneChildren.length; i++) {
+                const ch = sceneChildren[i];
+                if (!ch || !ch.visible || ch.name === 'StaticWorldBatches' || ch.name === 'GROUND') continue;
+                const ud = ch.userData;
+                if (ud?.isPlayer || ud?.isEnemy || ud?.isFamilyMember || ud?.isNpc || ud?.isWildlife || ud?.isWater || ud?.isEngineStatic) continue;
+                const dx = ch.position.x - worldPos.x;
+                const dz = ch.position.z - worldPos.z;
+                if (dx * dx + dz * dz < 14 * 14) {
+                    _poiBox.setFromObject(ch);
+                    if (!_poiBox.isEmpty()) {
+                        _poiBox.getSize(_poiSize);
+                        if (_poiSize.x < 90 && _poiSize.z < 90) {
+                            const horizR = Math.hypot(_poiSize.x, _poiSize.z) * 0.5;
+                            if (horizR > measuredRadius) measuredRadius = horizR;
+                            if (_poiSize.y > measuredHeight) measuredHeight = _poiSize.y;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Generous zoom-out: factor in POI bounding size + 1.45x profile radius so entire POI stays framed
+        const baseOrbit = profile.orbitRadius * 1.45;
+        const sizeOrbit = measuredRadius > 0 ? measuredRadius * 2.25 + 8.0 : 0;
+        this.orbitRadius = Math.max(baseOrbit, sizeOrbit);
+
+        const baseDroneH = profile.droneHeight * 1.32;
+        const sizeDroneH = measuredHeight > 0 ? measuredHeight * 0.95 + 7.5 : 0;
+        this.droneHeight = Math.max(baseDroneH, sizeDroneH);
+        this.topHeight = Math.max((profile.topHeight ?? profile.droneHeight) * 1.15, measuredHeight + 6.0);
+        if (measuredHeight > 0 && profile.preset !== PoiCameraPreset.TALL_TOWER) {
+            this.focusHeight = Math.max(profile.focusHeight, measuredHeight * 0.42);
+        }
         this.onPoiCompleteCallback = onComplete || null;
 
         this.shoulderDur = 1500;

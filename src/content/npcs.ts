@@ -326,12 +326,12 @@ export const SECTOR_NPC_CONFIGS: Record<number, SectorNpcConfig> = {
                 requiresGeneratorLight: true
             },
             {
-                // Medical crates spilled south of the overturned train in PoiType.TRAIN_TUNNEL
+                // Medical crates spilled south of the overturned train in PoiType.TRAIN_TUNNEL (165, -55 -> crates at 151, -55)
                 id: 's1_train_med_crates',
                 type: UpgradeStationType.SKILLS,
-                x: -42,
-                z: -74,
-                radius: 4.2,
+                x: 151,
+                z: -55,
+                radius: 5.5,
                 label: { sv: 'TÅGETS SJUKVÅRDSLÅDOR', en: 'TRAIN MEDICAL CRATES' }
             }
         ],
@@ -411,8 +411,8 @@ export const SECTOR_NPC_CONFIGS: Record<number, SectorNpcConfig> = {
                         action: 'REVEAL_TIP',
                         waypoint: {
                             id: 'wp_s1_train_crates',
-                            x: -42,
-                            z: -74,
+                            x: 151,
+                            z: -55,
                             label: { sv: 'Välta tågets sjukvårdslådor', en: 'Train Medical Crates' },
                             color: 'gold'
                         }

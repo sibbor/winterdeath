@@ -25,6 +25,7 @@ import { audioEngine } from '../../utils/audio/AudioEngine';
 import { AudioSnapshot } from '../../utils/audio/AudioTypes';
 import { HudStore } from '../../store/HudStore';
 import { DiscoveryType } from '../../components/ui/hud/game/HudTypes';
+import { DataResolver } from '../../core/data/DataResolver';
 
 const LOCATIONS = {
     SPAWN: {
@@ -38,8 +39,9 @@ const LOCATIONS = {
         LOOK_AT: { x: 0, y: 2, z: 0 }
     },
     COLLECTIBLES: {
-        C1: { x: 275, z: -180 },
-        C2: { x: 215, z: -25 }
+        // Placed in clear open ground south of buildings so both are immediately visible in the default camera angle
+        C1: { x: 268, z: -158 },
+        C2: { x: 204, z: -9 }
     },
     TRIGGERS: {
         FOREST_AMBIENT: { x: 20, z: -18 },
@@ -49,7 +51,7 @@ const LOCATIONS = {
     POIS: {
         FARM: { x: 150, z: -120 },
         EGG_FARM: { x: 275, z: -175 },
-        BARN: { x: 305, z: -150 },
+        BARN: { x: 318, z: -136 },
         MAST: { x: 215, z: -25 },
     },
     PATHS: {
@@ -285,7 +287,7 @@ const esmeraldaMissionEvent: SectorEvent = {
 
                 const session = (ctx as any).session || (ctx.ctx as any)?.session;
                 if (ctx.handleDiscovery) {
-                    ctx.handleDiscovery(DiscoveryType.POI, PoiID.S2_MAST, PoiID.S2_MAST);
+                    (ctx.handleDiscovery as any)(DiscoveryType.POI, PoiID.S2_MAST, 'ui.discovered_poi', DataResolver.getPoiName(PoiID.S2_MAST));
                 }
 
                 const startLokeDialogue = () => {
@@ -619,8 +621,8 @@ export const Sector2: SectorDef = {
         await yieldIfBudgetExceeded();
 
         // --- 2. BUILDINGS & PROPS ---
-        // POI 1 - Farm (Falu-red farmhouse + grain silo + double garage door)
-        await SectorBuilder.spawnPoi(ctx, PoiType.FARM, LOCATIONS.POIS.FARM.x, LOCATIONS.POIS.FARM.z, (3 * Math.PI) / 4);
+        // POI 1 - Farm (Front facing Southeast: rotY = Math.PI / 4)
+        await SectorBuilder.spawnPoi(ctx, PoiType.FARM, LOCATIONS.POIS.FARM.x, LOCATIONS.POIS.FARM.z, Math.PI / 4);
         await yieldIfBudgetExceeded();
 
         await SectorBuilder.spawnDeadBody(ctx, LOCATIONS.POIS.FARM.x + 5, LOCATIONS.POIS.FARM.z + 5, EnemyType.WALKER, Math.random() * Math.PI);
@@ -634,22 +636,23 @@ export const Sector2: SectorDef = {
         await SectorBuilder.spawnHaybale(ctx, LOCATIONS.POIS.FARM.x + 4, LOCATIONS.POIS.FARM.z - 8, Math.random() * Math.PI, 1.0);
         await yieldIfBudgetExceeded();
 
-        // Timberpiles + timbertruck
-        await SectorBuilder.spawnTimberPile(ctx, LOCATIONS.POIS.FARM.x - 15, LOCATIONS.POIS.FARM.z + 10, Math.PI / 4, 1.2);
-        await SectorBuilder.spawnTimberPile(ctx, LOCATIONS.POIS.FARM.x - 12, LOCATIONS.POIS.FARM.z + 14, Math.PI / 3, 1.0);
-        await SectorBuilder.spawnDriveableVehicle(ctx, 136, -92, -Math.PI / 3, VehicleID.TIMBER_TRUCK, 0x334433);
+        // Timber piles + timber truck relocated north of the stone wall (~170, -173), spread naturally
+        await SectorBuilder.spawnTimberPile(ctx, 163, -171, 0.42, 1.2);
+        await SectorBuilder.spawnTimberPile(ctx, 169, -178, -0.35, 1.05);
+        await SectorBuilder.spawnTimberPile(ctx, 184, -172, 0.85, 1.1);
+        await SectorBuilder.spawnDriveableVehicle(ctx, 177, -180, -Math.PI / 5, VehicleID.TIMBER_TRUCK, 0x334433);
         await yieldIfBudgetExceeded();
 
-        // POI 2 - Egg farm (Industrial poultry hall + corrugated roll-up door + chicken pen & crates)
-        await SectorBuilder.spawnPoi(ctx, PoiType.EGG_FARM, LOCATIONS.POIS.EGG_FARM.x, LOCATIONS.POIS.EGG_FARM.z, (3 * Math.PI) / 4);
+        // POI 2 - Egg farm (Rotated 180 degrees from previous 3*PI/4 -> -PI/4)
+        await SectorBuilder.spawnPoi(ctx, PoiType.EGG_FARM, LOCATIONS.POIS.EGG_FARM.x, LOCATIONS.POIS.EGG_FARM.z, -Math.PI / 4);
         await SectorBuilder.spawnChest(ctx, LOCATIONS.POIS.EGG_FARM.x - 14, LOCATIONS.POIS.EGG_FARM.z + 12, ChestType.STANDARD);
         await SectorBuilder.spawnHaybale(ctx, LOCATIONS.POIS.EGG_FARM.x + 16, LOCATIONS.POIS.EGG_FARM.z - 8, 0.5, 1.1);
         await SectorBuilder.spawnBarrel(ctx, LOCATIONS.POIS.EGG_FARM.x + 12, LOCATIONS.POIS.EGG_FARM.z + 10, false);
         await SectorBuilder.spawnBarrel(ctx, LOCATIONS.POIS.EGG_FARM.x + 13.4, LOCATIONS.POIS.EGG_FARM.z + 10.6, false);
         await yieldIfBudgetExceeded();
 
-        // POI 3 - Burning Barn + Tractor parked beside it + shootable explosive oil barrels!
-        await SectorBuilder.spawnPoi(ctx, PoiType.BARN, LOCATIONS.POIS.BARN.x, LOCATIONS.POIS.BARN.z, (3 * Math.PI) / 4);
+        // POI 3 - Old Barn (Rotated 180 degrees -> -PI/4, shifted slightly further southeast)
+        await SectorBuilder.spawnPoi(ctx, PoiType.BARN, LOCATIONS.POIS.BARN.x, LOCATIONS.POIS.BARN.z, -Math.PI / 4);
         await SectorBuilder.spawnDriveableVehicle(ctx, LOCATIONS.POIS.BARN.x - 16, LOCATIONS.POIS.BARN.z + 10, Math.PI * 0.75, VehicleID.TRACTOR);
         await SectorBuilder.spawnChest(ctx, LOCATIONS.POIS.BARN.x + 14, LOCATIONS.POIS.BARN.z + 8, ChestType.STANDARD);
         await SectorBuilder.spawnHaybale(ctx, LOCATIONS.POIS.BARN.x + 16, LOCATIONS.POIS.BARN.z - 6, 0.3, 1.25);
@@ -950,6 +953,8 @@ export const Sector2: SectorDef = {
 
         // --- 6.1 DESTROYABLE COMPOUND GATE ---
         const gateGroup = new THREE.Group();
+        gateGroup.userData.isDestructible = true;
+        gateGroup.userData.noBatch = true;
         gateGroup.position.set(mastPos.x, 0, mastPos.z - 30);
 
         const postGeo = new THREE.BoxGeometry(0.2, 2.5, 0.2);

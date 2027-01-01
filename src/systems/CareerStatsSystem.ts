@@ -58,7 +58,7 @@ export class CareerStatsSystem implements System {
         isBoss: boolean = false
     ) {
         if (!session || !session.state || session.state.world.isPlayground) return;
-        if (this.isTechnical(sourceId)) return;
+        if (amount <= 0) return;
 
         const state = session.state;
         const stats = state.sessionStats;

@@ -250,13 +250,14 @@ const ScreenSectorReport: React.FC<ScreenSectorReportProps> = ({ stats, playerSt
                         </div>
                         <div className="space-y-6 max-h-[450px] overflow-y-auto pr-2 custom-scrollbar">
                             {(() => {
-                                const incomingCategories = ['ui.enemy', 'weapon', 'ability', 'vehicle', 'environment'];
+                                const incomingCategories = ['ui.enemy', 'ui.boss', 'weapon', 'ability', 'vehicle', 'ui.environmental'];
                                 const incomingLabels: Record<string, string> = {
                                     'ui.enemy': 'ui.enemies',
+                                    'ui.boss': 'ui.boss',
                                     'weapon': 'ui.category_weapons',
                                     'ability': 'ui.category_tactics',
                                     'vehicle': 'ui.transport',
-                                    'environment': 'ui.environmental'
+                                    'ui.environmental': 'ui.environmental'
                                 };
 
                                 return incomingCategories.map(catKey => {
@@ -266,7 +267,8 @@ const ScreenSectorReport: React.FC<ScreenSectorReportProps> = ({ stats, playerSt
                                         if (sourceTotal <= 0) continue;
 
                                         const sourceInfo = DataResolver.resolveIncomingSource(sourceId);
-                                        if (sourceInfo.category === catKey) {
+                                        const normalizedCat = sourceInfo.category === 'environment' ? 'ui.environmental' : sourceInfo.category;
+                                        if (normalizedCat === catKey) {
                                             sourceItems.push({ id: sourceId, info: sourceInfo, total: sourceTotal });
                                         }
                                     }

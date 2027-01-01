@@ -30,6 +30,16 @@ export interface LogicalLight {
 
 const _shadowLights: LogicalLight[] = [];
 const _normalLights: LogicalLight[] = [];
+const _effectLightPool: LogicalLight[] = Array.from({ length: 64 }, () => ({
+    isLogicalLight: true,
+    color: 0xffffff,
+    intensity: 0,
+    distance: 15,
+    decay: 1.5,
+    flickerRate: 0,
+    _sqDist: 0,
+    _worldPos: new THREE.Vector3()
+}));
 const _c1 = new THREE.Color();
 const _v1 = new THREE.Vector3();
 let _lastLightSource: (THREE.PointLight | LogicalLight)[] | null = null;
@@ -170,6 +180,70 @@ export class LightSystem implements System {
             }
         }
 
+        // 4b. Collect EffectPool Lights (burning cars, fires, explosions) into the SAME distance-sorted pool!
+        // Previously EffectPool ran AFTER static lights filled all proxy slots, starving nearby burning-car lights!
+        let effSlotIdx = 0;
+        const effectCount = EffectPool.activeCount;
+        for (let i = 0; i < effectCount && effSlotIdx < _effectLightPool.length; i++) {
+            if (EffectPool.type[i] !== SubEffectType.LIGHT) continue;
+
+            const target = EffectPool.target[i];
+            if (!target || !target.visible) continue;
+
+            const tx = target.position.x + EffectPool.offsetX[i];
+            const ty = target.position.y + EffectPool.offsetY[i];
+            const tz = target.position.z + EffectPool.offsetZ[i];
+
+            const dx = tx - cullingCenter.x;
+            const dz = tz - cullingCenter.z;
+            const distSq = dx * dx + dz * dz;
+
+            const lightDist = EffectPool.distance[i];
+            const cullRange = 60 + lightDist;
+            const cullThreshold = cullRange * cullRange;
+            if (distSq > cullThreshold) continue;
+
+            let intensity = EffectPool.intensity[i];
+            // Soft edge fade in outer 30% of range to prevent hard pop-off
+            const fadeStart = cullThreshold * 0.70;
+            if (distSq > fadeStart) {
+                intensity *= Math.max(0, 1.0 - (distSq - fadeStart) / (cullThreshold - fadeStart));
+            }
+            if (EffectPool.flicker[i] > 0) {
+                // Smooth deterministic-ish flicker (no jarring 50% drops)
+                const flick = 0.86 + 0.14 * Math.sin(renderTime * 0.015 + i * 2.17) + 0.06 * Math.sin(renderTime * 0.037 + i * 4.1);
+                intensity *= flick;
+            }
+            if (intensity <= 0.01) continue;
+
+            const el = _effectLightPool[effSlotIdx++];
+            el._worldPos!.set(tx, ty, tz);
+            el.color = EffectPool.color[i];
+            el.intensity = intensity;
+            el.distance = lightDist;
+            el.decay = 1.25;
+            el.flickerSpeed = undefined;
+            el.flickerRate = 0;
+            // Prioritize active fire/explosion lights slightly over distant static lamps at similar distance
+            el._sqDist = distSq * 0.65;
+            (el as any)._isEffectLight = true;
+            _normalLights.push(el);
+        }
+
+        // --- 4c. ZERO-GC INSERTION SORT BY DISTANCE TO CAMERA TARGET ---
+        // Guarantees the closest lights in view (including nearby burning cars!) ALWAYS get proxy slots.
+        const nLen = _normalLights.length;
+        for (let i = 1; i < nLen; i++) {
+            const key = _normalLights[i];
+            const keyDist = key._sqDist ?? Infinity;
+            let j = i - 1;
+            while (j >= 0 && (_normalLights[j]._sqDist ?? Infinity) > keyDist) {
+                _normalLights[j + 1] = _normalLights[j];
+                j--;
+            }
+            _normalLights[j + 1] = key;
+        }
+
         // --- 5. MAP TO PROXIES (Zero-GC Closest Shadow Selection with Hysteresis) ---
         let proxyIdx = 0;
         const prevShadowLight = this._activeShadowLight;
@@ -250,63 +324,19 @@ export class LightSystem implements System {
             }
         }
 
-        // Priority 2: Standard lights (filling remainder)
+        // Priority 2: Closest standard + EffectPool lights (sorted ascending by distance!)
         for (let i = 0; i < _normalLights.length && proxyIdx < this.maxProxies; i++) {
             const proxy = this.proxyPool[proxyIdx];
             const l = _normalLights[i];
-            this.mapToProxy(proxy, l, renderTime);
-            proxyIdx++;
-        }
-
-
-        // Phase 6: Map EffectPool Lights
-        // These are handled separately to avoid object allocation in Phase 5
-        const effectCount = EffectPool.activeCount;
-        for (let i = 0; i < effectCount && proxyIdx < this.maxProxies; i++) {
-            if (EffectPool.type[i] !== SubEffectType.LIGHT) continue;
-
-            const target = EffectPool.target[i];
-            if (!target || !target.visible) continue;
-
-            const offX = EffectPool.offsetX[i];
-            const offY = EffectPool.offsetY[i];
-            const offZ = EffectPool.offsetZ[i];
-
-            // LOD Check
-            const tx = target.position.x + offX;
-            const ty = target.position.y + offY;
-            const tz = target.position.z + offZ;
-
-            const dx = tx - cullingCenter.x;
-            const dz = tz - cullingCenter.z;
-            const distSq = dx * dx + dz * dz;
-
-            const lightDist = EffectPool.distance[i];
-            // Base culling: 60m (3600). Extend by the light's own range (so a 25m range fire
-            // remains visible up to 85m from camera, a 50m range fire up to 110m from camera).
-            const cullThreshold = (60 + lightDist) * (60 + lightDist);
-            if (distSq > cullThreshold) continue;
-
-            const proxy = this.proxyPool[proxyIdx];
-            proxy.position.set(tx, ty, tz);
-            proxy.color.setHex(EffectPool.color[i]);
-            proxy.distance = lightDist;
-
-            let intensity = EffectPool.intensity[i];
-
-            // Soft fade in the outer band (last 25% of range) to prevent hard pop-off
-            const fadeStart = cullThreshold * 0.75;
-            if (distSq > fadeStart) {
-                intensity *= 1.0 - (distSq - fadeStart) / (cullThreshold - fadeStart);
+            if ((l as any)._isEffectLight) {
+                proxy.position.copy(l._worldPos!);
+                proxy.color.setHex(l.color);
+                proxy.distance = l.distance;
+                proxy.decay = l.decay ?? 1.25;
+                proxy.intensity = l.intensity;
+            } else {
+                this.mapToProxy(proxy, l, renderTime);
             }
-
-            // EffectPool Flicker Logic (Simplified for fire/muzzle flashes)
-            if (EffectPool.flicker[i] > 0) {
-                intensity *= (0.8 + Math.random() * 0.4);
-                if (Math.random() > 0.9) intensity *= 0.5; // Random dip
-            }
-
-            proxy.intensity = intensity;
             proxyIdx++;
         }
 
@@ -364,11 +394,10 @@ export class LightSystem implements System {
         let currentIntensity = logicLight.intensity;
 
         // --- EDGE PROTECTION: SOFT CULLING FADE (Prevents popping) ---
-        // Fading starts at 50 units (2500 sqDist) and reaches zero at 60 units (3600 sqDist)
+        // Fading starts at 42 units (1764 sqDist) and reaches zero at 60 units (3600 sqDist)
         const sqDist = logicLight._sqDist || 0;
-        if (sqDist > 2500) {
-            const fadeFactor = 1.0 - (sqDist - 2500) / (3600 - 2500);
-            // Force the factor to stay strictly between 0.0 and 1.0 without if-statements
+        if (sqDist > 1764) {
+            const fadeFactor = 1.0 - (sqDist - 1764) / (3600 - 1764);
             currentIntensity *= (fadeFactor < 0.0 ? 0.0 : (fadeFactor > 1.0 ? 1.0 : fadeFactor));
         }
 

@@ -600,8 +600,8 @@ export const SectorBuilder = {
         if (opts?.onRoof && !targetOffset) {
             const absoluteRoofY = _box_sg.max.y;
             const rawRoofY = absoluteRoofY - object.position.y;
-            // Seat car flames slightly into the hood/cabin roof instead of floating above it
-            const relativeRoofY = isCompactVehicle ? Math.max(0.55, rawRoofY - 0.35) : rawRoofY;
+            // Seat flames right onto the roof/hood instead of floating at chimney/antenna peak
+            const relativeRoofY = isCompactVehicle ? Math.max(0.55, rawRoofY - 0.35) : Math.max(2.0, rawRoofY - 2.2);
             targetOffset = new THREE.Vector3(0, relativeRoofY, 0);
         }
 
@@ -1586,7 +1586,7 @@ export const SectorBuilder = {
                 const fx = ud.effects[i];
                 if (fx.type === EffectType.FIRE) {
                     const target = fx.target ? poi.getObjectByName(fx.target) || poi : poi;
-                    SectorBuilder.setOnFire(ctx, target, { smoke: fx.smoke, intensity: fx.intensity, distance: fx.distance, onRoof: fx.onRoof });
+                    SectorBuilder.setOnFire(ctx, target, { smoke: fx.smoke, intensity: fx.intensity, distance: fx.distance, onRoof: fx.onRoof, offset: fx.offset, area: fx.area });
                 }
             }
         }

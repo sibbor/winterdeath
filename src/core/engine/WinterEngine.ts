@@ -1177,6 +1177,8 @@ export class WinterEngine {
             case SystemID.CAMP_CHATTER: this.systems.campChatter = sys; break;
             case SystemID.CAMP_FAMILY_ANIMATION: this.systems.campFamilyAnimation = sys; break;
             case SystemID.DISCOVERY_SYSTEM: this.systems.discovery = sys; break;
+            case SystemID.WILDLIFE: this.systems.wildlife = sys; break;
+            case SystemID.NPC: this.systems.npc = sys; break;
         }
     }
 
@@ -1231,6 +1233,8 @@ export class WinterEngine {
             case SystemID.CAMP_CHATTER: return this.systems.campChatter;
             case SystemID.CAMP_FAMILY_ANIMATION: return this.systems.campFamilyAnimation;
             case SystemID.DISCOVERY_SYSTEM: return this.systems.discovery;
+            case SystemID.WILDLIFE: return this.systems.wildlife;
+            case SystemID.NPC: return this.systems.npc;
             default: return null;
         }
     }

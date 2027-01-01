@@ -368,9 +368,9 @@ function updateArticulatedLimbs(
                 const u = (1.0 - localT) / 0.22;
                 poseBlend = u * u * (3.0 - 2.0 * u);
             }
-            // Deterministic hash -> 0: relaxed glance, 1: lean on hip, 2: arms crossed, 3: hands on hips, 4: stretch
+            // Deterministic hash -> 0: relaxed glance, 1: lean on hip, 2: arms crossed, 3: hands on hips
             const h = Math.abs(Math.sin(slot * 12.9898 + seed * 78.233) * 43758.5453);
-            const poseId = Math.floor((h - Math.floor(h)) * 5.0);
+            const poseId = Math.floor((h - Math.floor(h)) * 4.0);
             const hipSide = (Math.floor(h * 10.0) % 2 === 0) ? 1 : -1;
 
             lHipZ = 0.055;
@@ -409,11 +409,6 @@ function updateArticulatedLimbs(
                 lHipZ = 0.055 + 0.05 * poseBlend;
                 rHipZ = -0.055 - 0.05 * poseBlend;
                 headY = Math.sin(localT * Math.PI * 2.0) * 0.14 * poseBlend;
-            } else if (poseId === 4) {
-                // Stretch back gently
-                torsoX = -0.16 * poseBlend;
-                headX = -0.18 * poseBlend;
-                hipBobY = breathe * 0.01 + 0.025 * poseBlend;
             } else {
                 // Calm relaxed standing with gentle look around
                 headY = Math.sin(localT * Math.PI * 2.0) * 0.22 * poseBlend;
@@ -727,7 +722,7 @@ function updateArticulatedLimbs(
                 poseBlend = u * u * (3.0 - 2.0 * u);
             }
             const h = Math.abs(Math.sin(slot * 12.9898 + seed * 78.233) * 43758.5453);
-            const poseId = Math.floor((h - Math.floor(h)) * 5.0);
+            const poseId = Math.floor((h - Math.floor(h)) * 4.0);
 
             // Base calm relaxed arms
             let baseLShX = -0.05 + breathe * 0.02;
@@ -757,14 +752,6 @@ function updateArticulatedLimbs(
                 rShZ = baseRShZ + (-0.58 - baseRShZ) * poseBlend;
                 lElbX = baseLElbX + (-1.34 - baseLElbX) * poseBlend;
                 rElbX = baseRElbX + (-1.34 - baseRElbX) * poseBlend;
-            } else if (poseId === 4) {
-                // Big overhead stretch ("sträcka på sig")
-                lShX = baseLShX + (-2.72 - baseLShX) * poseBlend;
-                rShX = baseRShX + (-2.72 - baseRShX) * poseBlend;
-                lShZ = baseLShZ + (0.24 - baseLShZ) * poseBlend;
-                rShZ = baseRShZ + (-0.24 - baseRShZ) * poseBlend;
-                lElbX = baseLElbX + (-0.26 - baseLElbX) * poseBlend;
-                rElbX = baseRElbX + (-0.26 - baseRElbX) * poseBlend;
             } else {
                 lShX = baseLShX;
                 rShX = baseRShX;

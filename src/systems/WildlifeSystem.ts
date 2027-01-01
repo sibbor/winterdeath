@@ -301,6 +301,8 @@ export class WildlifeSystem implements System {
         ) => {
             const spec = WILDLIFE_SPECS[species];
             const mesh = createWildlifeModel(species, variant);
+            mesh.userData.isWildlife = true;
+            mesh.userData.isDynamic = true;
             const gY = ground ? ground.getGroundHeight(x, z, session) : 0;
             const y = species === WildlifeSpecies.FISH
                 ? getWaterLevel(x, z) - 0.16
