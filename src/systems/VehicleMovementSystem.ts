@@ -176,8 +176,15 @@ export class VehicleMovementSystem implements System {
             if (acts[InputAction.RIGHT]) steer += 1;
             if (acts[InputAction.DODGE]) handbrake = true;
 
-            if (input.joystickMove) throttle += input.joystickMove.y * -1;
-            if (input.joystickAim) steer += input.joystickAim.x;
+            // Mobile dual-stick driving: LEFT stick = gas/brake (Y), RIGHT stick = steering wheel (X)
+            if (input.joystickMove) {
+                throttle += input.joystickMove.y * -1;
+            }
+            if (input.joystickAim) {
+                steer += input.joystickAim.x;
+            }
+            throttle = Math.max(-1, Math.min(1, throttle));
+            steer = Math.max(-1, Math.min(1, steer));
 
             if (isBoat && session.engine.systems.ground) {
                 // Route through GroundSystem SSoT (cache + Y-height + proximity gate).

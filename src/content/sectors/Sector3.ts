@@ -948,6 +948,8 @@ export const Sector3: SectorDef = {
         await SectorBuilder.spawnPoi(ctx, PoiType.DEALERSHIP, -100, -200, 0);
         // Magnetic Scrap Crane & Workshop Byscha (Weapon Workbench POI)
         await SectorBuilder.spawnPoi(ctx, PoiType.SCRAP_CRANE, 34, -16, 0);
+        // Parked ambulance beside Sara (Paramedic Skills NPC at -36, -24)
+        await SectorBuilder.spawnVehicle(ctx, -39.5, -24, 0.45, VehicleID.AMBULANCE, undefined, false);
         await yieldIfBudgetExceeded();
 
         // Reward Chest at boss spawn (next to Dealership POI)

@@ -89,6 +89,8 @@ export class PlayerMovementSystem implements System {
 
         if (state.vehicle.active) {
             state.player.isMoving = false;
+            state.player.isSwimming = false;
+            state.player.isWading = false;
             state.player.velocity.set(0, 0, 0);
             return;
         }

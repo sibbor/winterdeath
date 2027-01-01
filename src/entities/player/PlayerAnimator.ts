@@ -15,6 +15,7 @@ export interface AnimState {
     deathStartTime?: number;
     isSpeaking: boolean;
     isThinking: boolean;
+    isDialogue?: boolean;      // Lowers weapon respectfully during family dialogues (never aims at family!)
     isIdleLong: boolean;
     isCampfire?: boolean;      // Relaxed campfire stance + warming hands by the fire
     isCelebrating?: boolean;   // Jump+cheer phase
@@ -101,9 +102,11 @@ function updateArticulatedLimbs(
     let rShX = 0, rShY = 0, rShZ = -0.08, rElbX = -0.15, rHandZ = 0;
 
     const isCombatWeapon =
-        holdStyle === WeaponHoldStyle.TWO_HAND_RIFLE ||
-        holdStyle === WeaponHoldStyle.ONE_HAND_PISTOL ||
-        holdStyle === WeaponHoldStyle.HEAVY_UNDERSLUNG;
+        !animState.isDialogue && (
+            holdStyle === WeaponHoldStyle.TWO_HAND_RIFLE ||
+            holdStyle === WeaponHoldStyle.ONE_HAND_PISTOL ||
+            holdStyle === WeaponHoldStyle.HEAVY_UNDERSLUNG
+        );
 
     // --- 1. CONTINUOUS GAIT PHASE & LOWER BODY LOCOMOTION ---
     let gaitPhase = animState.stridePhase || 0;

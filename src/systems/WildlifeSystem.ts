@@ -471,6 +471,7 @@ export class WildlifeSystem implements System {
         const rSq = Math.max(radius * radius, 256);
         for (let i = 0; i < inst.entities.length; i++) {
             const e = inst.entities[i];
+            if (e.species === WildlifeSpecies.CAT || e.species === WildlifeSpecies.DOG) continue; // Tame pets don't bolt from ambient noise
             if (e.state === WildlifeState.DEAD || e.state === WildlifeState.LOOTED || e.state === WildlifeState.FLEE || e.state === WildlifeState.FLY_AWAY) continue;
             const dx = e.x - x;
             const dz = e.z - z;
@@ -1245,12 +1246,58 @@ export class WildlifeSystem implements System {
             }
 
             // --- LAND ANIMALS (Deer, Moose, Lynx, Cat, Dog, Chicken) ---
+            const isTame = e.species === WildlifeSpecies.CAT || e.species === WildlifeSpecies.DOG;
             let isWalking = false;
+            let boundHopY = 0;
+
             if (e.state === WildlifeState.FLEE) {
                 e.stateTimer -= stepDelta;
                 const spd = spec.fleeSpeed;
-                const nx = e.x + Math.sin(e.rotY) * spd * stepDelta;
-                const nz = e.z + Math.cos(e.rotY) * spd * stepDelta;
+
+                // Zig-zag evasive weaving + periodic jukes so wild prey don't flee in a boring straight line!
+                // Chickens run in panicked circles away from the player while staying within a 10m radius of their spawn area!
+                const awayAngle = Math.atan2(e.x - px, e.z - pz);
+                let desiredFleeRot: number;
+                if (e.species === WildlifeSpecies.CHICKEN) {
+                    const dxS = e.x - e.spawnX;
+                    const dzS = e.z - e.spawnZ;
+                    const distSpawn = Math.hypot(dxS, dzS);
+                    const orbitDir = (e.id % 2 === 0) ? 1 : -1;
+                    // Tangent around spawn + push away from player + rapid erratic flapping weave
+                    const radialOut = Math.atan2(dxS, dzS);
+                    const tangent = radialOut + orbitDir * (Math.PI * 0.5);
+                    if (distSpawn > 7.5) {
+                        // Curve smoothly inward along the 10m perimeter circle
+                        const inward = Math.atan2(-dxS, -dzS);
+                        const blend = Math.min(1.0, (distSpawn - 7.5) / 2.5);
+                        desiredFleeRot = tangent + Math.atan2(Math.sin(inward - tangent), Math.cos(inward - tangent)) * (0.45 + blend * 0.45);
+                    } else {
+                        // Circle away from player with jittery chicken turns
+                        desiredFleeRot = awayAngle + orbitDir * 0.85 + Math.sin(tSec * 4.5 + e.id * 2.1) * 0.55;
+                    }
+                } else {
+                    const zigFreq = 2.3;
+                    const zigAmp = 0.68;
+                    const juke = Math.sin(tSec * 0.85 + e.id * 3.1) * 0.35;
+                    desiredFleeRot = awayAngle + Math.sin(tSec * zigFreq + e.id * 2.13) * zigAmp + juke;
+                }
+                let rotDiff = (desiredFleeRot - e.rotY) % (Math.PI * 2);
+                if (rotDiff > Math.PI) rotDiff -= Math.PI * 2;
+                if (rotDiff < -Math.PI) rotDiff += Math.PI * 2;
+                e.rotY += rotDiff * Math.min(1, stepDelta * (e.species === WildlifeSpecies.CHICKEN ? 9.0 : 6.5));
+
+                let nx = e.x + Math.sin(e.rotY) * spd * stepDelta;
+                let nz = e.z + Math.cos(e.rotY) * spd * stepDelta;
+                // Strictly tether fleeing chickens within 10m radius of their spawn area
+                if (e.species === WildlifeSpecies.CHICKEN) {
+                    const cdx = nx - e.spawnX;
+                    const cdz = nz - e.spawnZ;
+                    const cDist = Math.hypot(cdx, cdz);
+                    if (cDist > 10.0) {
+                        nx = e.spawnX + (cdx / cDist) * 10.0;
+                        nz = e.spawnZ + (cdz / cDist) * 10.0;
+                    }
+                }
                 if (!water || !water.sampleWaterStatic(nx, nz)) {
                     e.x = nx;
                     e.z = nz;
@@ -1258,10 +1305,16 @@ export class WildlifeSystem implements System {
                     e.rotY += 1.4;
                 }
                 const gY = ground ? ground.getGroundHeight(e.x, e.z, session) : 0;
-                e.y = gY;
 
-                // Snow puffs kicked up while fleeing
-                if (Math.random() < stepDelta * 6.0) {
+                // Bounding leaps for deer, moose & lynx while fleeing through snow!
+                if (e.species === WildlifeSpecies.DEER || e.species === WildlifeSpecies.MOOSE || e.species === WildlifeSpecies.LYNX) {
+                    const hopHeight = e.species === WildlifeSpecies.DEER ? 0.65 : (e.species === WildlifeSpecies.LYNX ? 0.45 : 0.38);
+                    boundHopY = Math.pow(Math.abs(Math.sin(e.animPhase * 0.5)), 1.35) * hopHeight;
+                }
+                e.y = gY + boundHopY;
+
+                // Snow puffs kicked up while fleeing (when hooves touch down)
+                if (boundHopY < 0.12 && Math.random() < stepDelta * 6.0) {
                     FXSystem.spawnParticle(session.engine.scene, session.state.combat.particles, e.x, gY + 0.1, e.z, FXParticleType.SNOW_PUFF, 1, undefined, undefined, 0xe8f2fa, 0.35);
                 }
                 // Extra panicked cluck for fleeing chickens
@@ -1278,47 +1331,90 @@ export class WildlifeSystem implements System {
                 // Look directly at player with lifted head
                 e.targetRotY = Math.atan2(px - e.x, pz - e.z);
                 e.rotY += (e.targetRotY - e.rotY) * Math.min(1, stepDelta * 5);
-                if (distSq < spec.fleeRadius * spec.fleeRadius || e.stateTimer <= 0) {
+                if (isTame) {
+                    // Tame cats & dogs stay calm instead of bolting!
+                    if (e.stateTimer <= 0 || distSq > 64) {
+                        e.state = WildlifeState.IDLE;
+                        e.stateTimer = 2.5 + Math.random() * 3.0;
+                    }
+                } else if (distSq < spec.fleeRadius * spec.fleeRadius || e.stateTimer <= 0) {
                     this.startleGroup(e, px, pz);
                 }
                 e.y = ground ? ground.getGroundHeight(e.x, e.z, session) : 0;
             } else {
                 // IDLE / WALK / GRAZE / PROWL wandering
                 e.stateTimer -= stepDelta;
-                if (distSq < spec.fleeRadius * spec.fleeRadius) {
+                if (!isTame && distSq < spec.fleeRadius * spec.fleeRadius) {
                     this.startleGroup(e, px, pz);
-                } else if (distSq < spec.alertRadius * spec.alertRadius) {
+                } else if (!isTame && distSq < spec.alertRadius * spec.alertRadius) {
                     e.state = WildlifeState.ALERT;
                     e.stateTimer = 1.4;
                 } else {
-                    if (e.stateTimer <= 0) {
-                        e.state = e.state === WildlifeState.GRAZE ? WildlifeState.IDLE : WildlifeState.GRAZE;
-                        e.stateTimer = 2.8 + Math.random() * 4.2;
-                        // Gentle meander around spawn area
-                        const homeAngle = Math.atan2(e.spawnX - e.x, e.spawnZ - e.z);
-                        e.targetRotY = homeAngle + (Math.random() - 0.5) * 2.4;
-                    }
-                    if (e.state === WildlifeState.IDLE) {
-                        isWalking = true;
-                        e.rotY += (e.targetRotY - e.rotY) * Math.min(1, stepDelta * 2.5);
-                        const nx = e.x + Math.sin(e.rotY) * spec.walkSpeed * stepDelta;
-                        const nz = e.z + Math.cos(e.rotY) * spec.walkSpeed * stepDelta;
-                        if (!water || !water.sampleWaterStatic(nx, nz)) {
-                            e.x = nx;
-                            e.z = nz;
+                    if (isTame && distSq < 36) {
+                        // Tame pets look curiously toward player without running away
+                        e.targetRotY = Math.atan2(px - e.x, pz - e.z);
+                        e.rotY += (e.targetRotY - e.rotY) * Math.min(1, stepDelta * 2.2);
+                        if (distSq > 9 && e.state === WildlifeState.IDLE) {
+                            isWalking = true;
+                            const nx = e.x + Math.sin(e.rotY) * (spec.walkSpeed * 0.55) * stepDelta;
+                            const nz = e.z + Math.cos(e.rotY) * (spec.walkSpeed * 0.55) * stepDelta;
+                            if (!water || !water.sampleWaterStatic(nx, nz)) {
+                                e.x = nx;
+                                e.z = nz;
+                            }
                         }
-                    } else if (e.species === WildlifeSpecies.LYNX || e.species === WildlifeSpecies.CAT || e.species === WildlifeSpecies.DOG) {
-                        // Predators / stray pets prowl slowly forward while sniffing
-                        e.rotY += (e.targetRotY - e.rotY) * Math.min(1, stepDelta * 1.8);
-                        const nx = e.x + Math.sin(e.rotY) * (spec.walkSpeed * 0.45) * stepDelta;
-                        const nz = e.z + Math.cos(e.rotY) * (spec.walkSpeed * 0.45) * stepDelta;
-                        if (!water || !water.sampleWaterStatic(nx, nz)) {
-                            e.x = nx;
-                            e.z = nz;
+                    } else {
+                        if (e.stateTimer <= 0) {
+                            e.state = e.state === WildlifeState.GRAZE ? WildlifeState.IDLE : WildlifeState.GRAZE;
+                            e.stateTimer = 2.8 + Math.random() * 4.2;
+                            // Gentle meander around spawn area
+                            const homeAngle = Math.atan2(e.spawnX - e.x, e.spawnZ - e.z);
+                            e.targetRotY = homeAngle + (Math.random() - 0.5) * 2.4;
+                        }
+                        if (e.state === WildlifeState.IDLE) {
+                            isWalking = true;
+                            e.rotY += (e.targetRotY - e.rotY) * Math.min(1, stepDelta * 2.5);
+                            const nx = e.x + Math.sin(e.rotY) * spec.walkSpeed * stepDelta;
+                            const nz = e.z + Math.cos(e.rotY) * spec.walkSpeed * stepDelta;
+                            if (!water || !water.sampleWaterStatic(nx, nz)) {
+                                e.x = nx;
+                                e.z = nz;
+                            }
+                        } else if (e.species === WildlifeSpecies.LYNX || isTame) {
+                            // Predators / stray pets prowl slowly forward while sniffing
+                            e.rotY += (e.targetRotY - e.rotY) * Math.min(1, stepDelta * 1.8);
+                            const nx = e.x + Math.sin(e.rotY) * (spec.walkSpeed * 0.45) * stepDelta;
+                            const nz = e.z + Math.cos(e.rotY) * (spec.walkSpeed * 0.45) * stepDelta;
+                            if (!water || !water.sampleWaterStatic(nx, nz)) {
+                                e.x = nx;
+                                e.z = nz;
+                            }
                         }
                     }
                 }
                 e.y = ground ? ground.getGroundHeight(e.x, e.z, session) : 0;
+            }
+
+            // Pairwise animal-animal separation (Zero-GC: prevents animals from running through each other!)
+            const rA = Math.max(0.55, spec.hitRadius * 1.1);
+            for (let j = i + 1; j < this.entities.length; j++) {
+                const other = this.entities[j];
+                if (other.state === WildlifeState.DEAD || other.state === WildlifeState.LOOTED || other.species === WildlifeSpecies.FISH || other.species === WildlifeSpecies.CROW) continue;
+                const rB = Math.max(0.55, WILDLIFE_SPECS[other.species].hitRadius * 1.1);
+                const minDist = rA + rB;
+                const sdx = e.x - other.x;
+                const sdz = e.z - other.z;
+                const d2 = sdx * sdx + sdz * sdz;
+                if (d2 > 0.0001 && d2 < minDist * minDist) {
+                    const dist = Math.sqrt(d2);
+                    const overlap = (minDist - dist) * 0.52;
+                    const nxSep = sdx / dist;
+                    const nzSep = sdz / dist;
+                    e.x += nxSep * overlap;
+                    e.z += nzSep * overlap;
+                    other.x -= nxSep * overlap;
+                    other.z -= nzSep * overlap;
+                }
             }
 
             // 1:1 SSoT WildlifeAnimator (exact same animations as Model Viewer!)

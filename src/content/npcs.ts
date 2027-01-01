@@ -39,7 +39,7 @@ export const SECTOR_NPC_CONFIGS: Record<number, SectorNpcConfig> = {
         npcs: [
             {
                 id: 's0_doctor_ica',
-                name: { sv: 'Dr. Karin Lind', en: 'Dr. Karin Lind' },
+                name: { sv: 'Skolsyster Karin', en: 'School Nurse Karin' },
                 role: NpcRole.DOCTOR,
                 behavior: NpcBehavior.HIDING,
                 x: 170,
@@ -51,8 +51,8 @@ export const SECTOR_NPC_CONFIGS: Record<number, SectorNpcConfig> = {
                 hp: 90,
                 stationService: UpgradeStationType.SKILLS,
                 greeting: {
-                    sv: 'Schh! Kom in bakom containern... Jag hann ta med mig fältväskan från vårdcentralen innan allt rasade. Behöver du vård eller stimulanser?',
-                    en: 'Shh! Get behind the container... I grabbed the trauma kit from the clinic before it all collapsed. Need treatment or field stims?'
+                    sv: 'Schh! Kom in bakom containern... Jag är skolsyster på Gånghesterskolan och hann få med mig akutväskan innan allt rasade. Behöver du vård eller förstärkning?',
+                    en: 'Shh! Get behind the container... I\'m the school nurse from Gånghesterskolan and grabbed the emergency kit before everything collapsed. Need treatment or field stims?'
                 },
                 activeQuestGreeting: {
                     sv: 'Har du hittat något färskt kött eller fisk? Jag har inte ätit på tre dygn och händerna skakar...',
@@ -69,10 +69,10 @@ export const SECTOR_NPC_CONFIGS: Record<number, SectorNpcConfig> = {
                 quest: {
                     id: 's0_quest_food',
                     type: NpcQuestType.QUEST_FOOD,
-                    title: { sv: 'Mat till läkaren', en: 'Food for the Doctor' },
+                    title: { sv: 'Mat till skolsystern', en: 'Food for the School Nurse' },
                     description: {
-                        sv: 'Jaga ett djur eller fiska och ge 1 matration till Dr. Karin bakom ICA.',
-                        en: 'Hunt wildlife or fish and bring 1 food ration to Dr. Karin behind ICA.'
+                        sv: 'Jaga ett djur eller fiska och ge 1 matration till Skolsyster Karin bakom ICA.',
+                        en: 'Hunt wildlife or fish and bring 1 food ration to School Nurse Karin behind ICA.'
                     },
                     requiredFood: 1,
                     rewardScrap: 120,
@@ -442,13 +442,14 @@ export const SECTOR_NPC_CONFIGS: Record<number, SectorNpcConfig> = {
         sectorIndex: 2,
         stations: [
             {
-                // Farmer's tool bench by barn / machine shed
+                // Farmer's tool bench beside the Old Barn (318, -136)
                 id: 's2_farmer_workbench',
                 type: UpgradeStationType.WEAPONS,
-                x: 42,
-                z: 28,
-                radius: 4.0,
-                label: { sv: 'BONDENS VERKSTADSBÄNK', en: 'FARMER\'S WORKBENCH' }
+                x: 324,
+                z: -120,
+                radius: 4.5,
+                label: { sv: 'BONDENS VERKSTADSBÄNK', en: 'FARMER\'S WORKBENCH' },
+                spawnWorkbenchVisual: true
             },
             {
                 // Egg Farm chicken coop emergency supply cache (Skills)
@@ -474,8 +475,8 @@ export const SECTOR_NPC_CONFIGS: Record<number, SectorNpcConfig> = {
                 name: { sv: 'Gunnar (Gårdsägare)', en: 'Gunnar (Farmer)' },
                 role: NpcRole.FARMER,
                 behavior: NpcBehavior.HIDING,
-                x: 34,
-                z: 22,
+                x: 320,
+                z: -118,
                 rotY: 2.2,
                 gender: 'male',
                 ageGroup: 'elderly',
@@ -570,8 +571,8 @@ export const SECTOR_NPC_CONFIGS: Record<number, SectorNpcConfig> = {
                 role: NpcRole.DOG,
                 behavior: NpcBehavior.HIDING,
                 isDog: true,
-                x: 24,
-                z: 18,
+                x: 316,
+                z: -116,
                 rotY: -0.8,
                 gender: 'male',
                 ageGroup: 'adult',

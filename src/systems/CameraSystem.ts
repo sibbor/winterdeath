@@ -49,6 +49,14 @@ export class CameraSystem implements System {
     private _targetAngle = 0;
     private _targetHeightMod = 0;
 
+    // Velocity-based subtle look-ahead & directional tilt (Zero-GC)
+    private _prevFollowX = 0;
+    private _prevFollowZ = 0;
+    private _hasPrevFollow = false;
+    private _leadX = 0;
+    private _leadZ = 0;
+    private _moveTiltAngle = 0;
+
     public enabled = true;
     public persistent = true;
 
@@ -191,28 +199,60 @@ export class CameraSystem implements System {
 
         // 1. Follow Target Position Logic
         if (!this._isCinematic && this._followTarget) {
+            // Compute player movement velocity (Zero-GC) for subtle directional camera lead & micro-angle
+            let targetLeadX = 0;
+            let targetLeadZ = 0;
+            let targetTiltAngle = 0;
+
+            if (this._hasPrevFollow && delta > 0.0001) {
+                const vx = (this._followTarget.x - this._prevFollowX) / delta;
+                const vz = (this._followTarget.z - this._prevFollowZ) / delta;
+                const speed = Math.hypot(vx, vz);
+                // Ignore teleports/respawns (> 60 m/s)
+                if (speed > 0.35 && speed < 60.0) {
+                    const speedFactor = Math.min(1.0, speed / 12.0);
+                    const nx = vx / speed;
+                    const nz = vz / speed;
+                    // Look-ahead lead up to 3.6m in movement direction so player sees more of the world ahead!
+                    const leadDist = 3.6 * speedFactor;
+                    targetLeadX = nx * leadDist;
+                    targetLeadZ = nz * leadDist;
+                    // Very subtle horizontal camera angle tilt (±0.075 rad ≈ ±4.3°) when moving East/West
+                    const rightDot = nx * Math.cos(this._followAngle) - nz * Math.sin(this._followAngle);
+                    targetTiltAngle = -rightDot * 0.075 * speedFactor;
+                }
+            }
+            this._prevFollowX = this._followTarget.x;
+            this._prevFollowZ = this._followTarget.z;
+            this._hasPrevFollow = true;
+
+            const leadLerp = 1.0 - Math.exp(-3.2 * delta);
+            this._leadX += (targetLeadX - this._leadX) * leadLerp;
+            this._leadZ += (targetLeadZ - this._leadZ) * leadLerp;
+            this._moveTiltAngle += (targetTiltAngle - this._moveTiltAngle) * leadLerp;
+
             // Smooth interpolation of rotation/pitch
             const angleLerp = 1.0 - Math.exp(-8.0 * delta);
             this._followAngle += (this._targetAngle - this._followAngle) * angleLerp;
             this._followHeightMod += (this._targetHeightMod - this._followHeightMod) * angleLerp;
 
-            const offsetX = this._followOffsetZ * Math.sin(this._followAngle);
-            const offsetZRotated = this._followOffsetZ * Math.cos(this._followAngle);
+            const effectiveAngle = this._followAngle + this._moveTiltAngle;
+            const offsetX = this._followOffsetZ * Math.sin(effectiveAngle);
+            const offsetZRotated = this._followOffsetZ * Math.cos(effectiveAngle);
 
-            const targetX = this._followTarget.x + offsetX;
+            const targetX = this._followTarget.x + offsetX + this._leadX * 0.65;
             const targetY = Math.max(10.0, this._baseHeight + this._followHeightMod);
-            const targetZ = this._followTarget.z + offsetZRotated;
+            const targetZ = this._followTarget.z + offsetZRotated + this._leadZ * 0.65;
 
             if (this.instantReact.follow) {
-                // During gameplay, camera uses 'follow' (no lerp) for position
+                // During gameplay, camera uses 'follow' (no lerp) for position + smooth velocity lead
                 this._idealPos.x = targetX;
                 this._idealPos.y = targetY;
                 this._idealPos.z = targetZ;
 
-                // During gameplay, camera also uses 'follow' (no lerp) for lookAt
-                this._currentLookAt.x = this._followTarget.x;
+                this._currentLookAt.x = this._followTarget.x + this._leadX;
                 this._currentLookAt.y = this._followTarget.y;
-                this._currentLookAt.z = this._followTarget.z;
+                this._currentLookAt.z = this._followTarget.z + this._leadZ;
             } else {
                 // Smooth follow (e.g. for specific modes or transitions)
                 const lerpFactor = 1.0 - Math.exp(-this._moveSpeed * delta);
@@ -222,9 +262,9 @@ export class CameraSystem implements System {
             }
 
             // Always update ideal for consistency
-            this._idealLookAt.x = this._followTarget.x;
+            this._idealLookAt.x = this._followTarget.x + this._leadX;
             this._idealLookAt.y = this._followTarget.y;
-            this._idealLookAt.z = this._followTarget.z;
+            this._idealLookAt.z = this._followTarget.z + this._leadZ;
         }
 
         // 2. LookAt Logic (Independent of FollowTarget / Cinematic Lerp)
@@ -275,6 +315,10 @@ export class CameraSystem implements System {
         this._followHeightMod = 0;
         this._targetAngle = 0;
         this._targetHeightMod = 0;
+        this._hasPrevFollow = false;
+        this._leadX = 0;
+        this._leadZ = 0;
+        this._moveTiltAngle = 0;
         this._isCinematic = false;
         this._shakeOffset.set(0, 0, 0);
     }

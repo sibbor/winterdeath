@@ -397,9 +397,9 @@ export function buildMountainVaultModel(liveCaveMode: boolean = false): THREE.Gr
     });
     const ironMat = new THREE.MeshStandardMaterial({ color: 0x22201f, roughness: 0.65, metalness: 0.78 });
 
-    const doorW = 3.05;
+    const doorW = 3.16;
     const doorH = 4.95;
-    const doorGap = 0.22;
+    const doorGap = 0.0;
     const boltRadius = 0.085;
     const halfW = doorW * 0.5 - 0.18;
     const doorCenterY = 0.35 + doorH * 0.5;

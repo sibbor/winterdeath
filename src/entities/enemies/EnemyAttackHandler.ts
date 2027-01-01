@@ -585,6 +585,12 @@ export const EnemyAttackHandler = {
                 }
 
                 callbacks.playSound(SoundID.ZOMBIE_DEATH_EXPLODE);
+                {
+                    const dCam = Math.hypot(playerPos.x - pos.x, playerPos.z - pos.z);
+                    if (dCam < 38) {
+                        WinterEngine.getInstance().camera?.shake(3.2 * (1.0 - dCam / 38));
+                    }
+                }
 
                 // AOE EXPLOSION: Damage surrounding enemies
                 if (callbacks.queryEnemies && callbacks.handleEnemyHit) {
@@ -634,7 +640,7 @@ export const EnemyAttackHandler = {
                     }
                 }
                 EnemyAttackHandler.spawnSmashImpactFX(WinterEngine.getInstance().scene, pos.x, pos.y, pos.z, effectiveRange, callbacks.spawnParticle);
-                WinterEngine.getInstance().camera?.shake(0.32);
+                WinterEngine.getInstance().camera?.shake(2.6);
                 callbacks.playSound(SoundID.ZOMBIE_ATTACK_SMASH);
                 return true;
 
@@ -653,16 +659,19 @@ export const EnemyAttackHandler = {
                 }
                 audioEngine.duckMix(0.55, 0.25, 0.6);
                 audioEngine.playSpatialSound(SoundID.BOSS_ATTACK_SCREECH, pos, 0.92, 85);
+                WinterEngine.getInstance().camera?.shake(2.2);
                 return true;
 
             case EnemyAttackType.ELECTRIC_BEAM:
                 if (inRange) callbacks.handlePlayerHit(att.damage, e, DamageType.ELECTRIC, DamageID.ELECTRIC, false, att.effect, att.effectDuration, att.effectDamage, att.type);
                 audioEngine.duckMix(0.60, 0.2, 0.5);
                 audioEngine.playSpatialSound(SoundID.BOSS_ATTACK_ELECTRIC_BEAM, pos, 0.90, 85);
+                WinterEngine.getInstance().camera?.shake(1.8);
                 return true;
             case EnemyAttackType.MAGNETIC_CHAIN:
                 if (inRange) callbacks.handlePlayerHit(att.damage, e, DamageType.ELECTRIC, DamageID.ELECTRIC, false, att.effect, att.effectDuration, att.effectDamage, att.type);
                 audioEngine.playSpatialSound(SoundID.BOSS_ATTACK_MAGNETIC_CHAIN, pos, 0.90, 80);
+                WinterEngine.getInstance().camera?.shake(1.8);
                 break;
         }
 
@@ -698,7 +707,7 @@ export const EnemyAttackHandler = {
                     (e as any)._freezeJumpLanded = true;
                     const rad = att.radius || 5.0;
                     const engine = WinterEngine.getInstance();
-                    engine.camera?.shake(0.48);
+                    engine.camera?.shake(4.2);
                     audioEngine.duckMix(0.52, 0.16, 0.5);
                     audioEngine.playSpatialSound(SoundID.BOSS_ATTACK_FREEZE_JUMP, pos, 0.95, 95);
 
@@ -726,6 +735,7 @@ export const EnemyAttackHandler = {
                     if (callbacks.spawnParticle) {
                         callbacks.spawnParticle(pos.x, 0.08, pos.z, FXParticleType.SCREECH_WAVE, 1, undefined, undefined, col, rad, 0.72);
                     }
+                    WinterEngine.getInstance().camera?.shake(1.1);
                 } else {
                     (e as any)._screechRingTimer = ringTimer;
                 }

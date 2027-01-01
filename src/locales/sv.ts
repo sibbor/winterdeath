@@ -34,6 +34,12 @@ export const sv = {
         mv_zombies: "Zombies",
         mv_bosses: "Bossar",
         mv_weapons: "Vapen",
+        mv_vehicles: "Fordon",
+        mv_vehicle_start: "Starta",
+        mv_vehicle_gas: "Gasa",
+        mv_vehicle_brake: "Bromsa",
+        mv_vehicle_horn: "Tuta",
+        mv_vehicle_seat: "Sätt dig",
         mv_pois: "POI",
         mv_collectibles: "Samlarobjekt",
         mv_auto_rotate: "Auto-rotera",
@@ -1357,5 +1363,15 @@ export const sv = {
         "3_28": "Vi klarade det, Robert. Alla är här.",
         "3_29": "Kör bara, pappa! Titta inte bakåt.",
         "3_30": "Vi ska hitta en ny morgondag. Tillsammans."
+    },
+    vehicles: {
+        station_wagon: "Kombi",
+        sedan: "Sedan",
+        police: "Polisbil",
+        ambulance: "Ambulans",
+        bus: "Buss",
+        tractor: "Traktor",
+        timber_truck: "Timmerbil",
+        boat: "Båt"
     },
 };

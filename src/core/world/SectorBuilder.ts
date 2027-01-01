@@ -35,6 +35,9 @@ import { PhysicsGroup, ColliderType } from './CollisionResolution';
 import { warmupProceduralTextures, isProceduralTexturesReady } from '../../utils/assets/procedural';
 import { GroundType } from '../engine/EnvironmentalTypes';
 import { SoundID } from '../../utils/audio/AudioTypes';
+import { StatusEffectID } from '../../types/StatusEffects';
+import { NpcSystem } from '../../systems/NpcSystem';
+import { WildlifeSystem } from '../../systems/WildlifeSystem';
 
 // --- PERFORMANCE SCRATCHPADS (Zero-GC) ---
 const _v1_sg = new THREE.Vector3();
@@ -1271,44 +1274,60 @@ export const SectorBuilder = {
     spawnBarrel: (ctx: SectorBuildContext, x: number, z: number, explosive: boolean = false, logicId?: number) => {
         const barrel = ObjectGenerator.createBarrel(explosive);
         barrel.position.set(x, 0, z);
+        barrel.userData.isDestructible = true;
+        barrel.userData.noBatch = true;
         GeneratorUtils.freeze(barrel);
         ctx.scene.add(barrel);
         const obstacle: any = {
             mesh: barrel,
             position: barrel.position,
             collider: { type: ColliderType.SPHERE, radius: 0.6 },
+            materialId: MaterialType.METAL,
             logicId: logicId
         };
         if (explosive) {
             obstacle.durability = 25;
             obstacle.maxDurability = 25;
+            obstacle.isExplosive = true;
+            obstacle.fuseDuration = 2.0;
             obstacle.excludedWeapons = [];
             obstacle.onDestroyObject = (session: any, obs: any) => {
                 const bx = obs.position.x;
                 const bz = obs.position.z;
+                const BLAST_RADIUS = 5.0;
+                const blastRadiusSq = BLAST_RADIUS * BLAST_RADIUS;
+
                 // Fiery explosion visuals + scorch decal
                 if (session.spawnParticle) {
-                    session.spawnParticle(bx, 0.8, bz, FXParticleType.CAMPFIRE_FLAME, 18);
-                    session.spawnParticle(bx, 1.0, bz, FXParticleType.SPARK, 22);
-                    session.spawnParticle(bx, 1.2, bz, FXParticleType.SMOKE, 10);
-                    session.spawnParticle(bx, 0.5, bz, FXParticleType.DEBRIS, 14);
+                    session.spawnParticle(bx, 0.8, bz, FXParticleType.CAMPFIRE_FLAME, 22);
+                    session.spawnParticle(bx, 1.0, bz, FXParticleType.SPARK, 26);
+                    session.spawnParticle(bx, 1.2, bz, FXParticleType.SMOKE, 12);
+                    session.spawnParticle(bx, 0.5, bz, FXParticleType.DEBRIS, 16);
                 }
                 if (session.spawnDecal) {
                     session.spawnDecal(bx, bz, 3.8, undefined, 'scorch');
                 }
-                if (session.callbacks?.cameraShake) {
-                    session.callbacks.cameraShake(0.9);
+                // Punchy distance-attenuated camera shake
+                const pPos = session.state?.player?.position;
+                if (pPos) {
+                    const dCam = Math.hypot(pPos.x - bx, pPos.z - bz);
+                    if (dCam < 45) {
+                        session.engine?.camera?.shake(4.5 * (1.0 - dCam / 45));
+                    }
+                } else {
+                    session.engine?.camera?.shake(4.0);
                 }
                 if (session.callbacks?.playSound) {
                     session.callbacks.playSound(SoundID.EXPLOSION);
                 }
                 if (session.systems?.weaponFX?.spawnDynamicLight) {
-                    session.systems.weaponFX.spawnDynamicLight(bx, 1.6, bz, 0xff6611, 22, 18, 450);
+                    session.systems.weaponFX.spawnDynamicLight(bx, 1.6, bz, 0xff6611, 24, 20, 480);
                 }
-                // AoE 2D XZ blast damage to enemies (8.5m radius)
+
+                // 1. AoE 5m blast damage to ZOMBIES
                 const enemies = session.state?.enemies?.pool;
-                if (enemies && session.callbacks?.handleEnemyHit) {
-                    const blastRadiusSq = 8.5 * 8.5;
+                const hitEnemy = session.state?.handleEnemyHit || session.callbacks?.handleEnemyHit;
+                if (enemies && hitEnemy) {
                     for (let i = 0; i < enemies.length; i++) {
                         const enemy = enemies[i];
                         if (!enemy || enemy.hp <= 0 || !enemy.mesh) continue;
@@ -1316,11 +1335,27 @@ export const SectorBuilder = {
                         const dz = enemy.mesh.position.z - bz;
                         const dSq = dx * dx + dz * dz;
                         if (dSq < blastRadiusSq) {
-                            const falloff = 1.0 - (Math.sqrt(dSq) / 8.5) * 0.5;
-                            session.callbacks.handleEnemyHit(enemy, Math.round(220 * falloff), DamageType.EXPLOSION, DamageID.GRENADE, true);
+                            const falloff = 1.0 - (Math.sqrt(dSq) / BLAST_RADIUS) * 0.45;
+                            hitEnemy(enemy, Math.round(220 * falloff), DamageType.EXPLOSION, DamageID.EXPLOSION, true);
                         }
                     }
                 }
+
+                // 2. AoE 5m blast damage to PLAYER
+                const hitPlayer = session.callbacks?.handlePlayerHit || session.state?.callbacks?.handlePlayerHit;
+                if (pPos && hitPlayer) {
+                    const dx = pPos.x - bx;
+                    const dz = pPos.z - bz;
+                    const dSq = dx * dx + dz * dz;
+                    if (dSq < blastRadiusSq) {
+                        const falloff = 1.0 - (Math.sqrt(dSq) / BLAST_RADIUS) * 0.5;
+                        hitPlayer(Math.round(55 * falloff), null, DamageType.EXPLOSION, DamageID.EXPLOSION, false, StatusEffectID.BURNING, 3500, 1.0);
+                    }
+                }
+
+                // 3. AoE 5m blast damage to NPCs & Wildlife
+                NpcSystem.hitPoint(session, bx, bz, BLAST_RADIUS, 95);
+                WildlifeSystem.hitPoint(session, bx, bz, BLAST_RADIUS, 95);
             };
         }
         SectorBuilder.addObstacle(ctx, obstacle);

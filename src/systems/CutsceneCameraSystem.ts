@@ -171,9 +171,11 @@ class CutsceneCameraController {
         this.heroAngle = profile.heroYaw;
         this.focusHeight = profile.focusHeight;
 
-        // Measure actual POI bounding size in scene so large POIs always fit comfortably in frame!
+        // Measure actual POI bounding size & world rotation in scene so large/rotated POIs always frame their exact FRONT!
         let measuredRadius = 0;
         let measuredHeight = 0;
+        let measuredWorldYaw = 0;
+        let bestPoiDistSq = Infinity;
         const sceneChildren = engine.scene?.children;
         if (sceneChildren) {
             for (let i = 0; i < sceneChildren.length; i++) {
@@ -183,7 +185,8 @@ class CutsceneCameraController {
                 if (ud?.isPlayer || ud?.isEnemy || ud?.isFamilyMember || ud?.isNpc || ud?.isWildlife || ud?.isWater || ud?.isEngineStatic) continue;
                 const dx = ch.position.x - worldPos.x;
                 const dz = ch.position.z - worldPos.z;
-                if (dx * dx + dz * dz < 14 * 14) {
+                const dSq = dx * dx + dz * dz;
+                if (dSq < 14 * 14) {
                     _poiBox.setFromObject(ch);
                     if (!_poiBox.isEmpty()) {
                         _poiBox.getSize(_poiSize);
@@ -191,11 +194,16 @@ class CutsceneCameraController {
                             const horizR = Math.hypot(_poiSize.x, _poiSize.z) * 0.5;
                             if (horizR > measuredRadius) measuredRadius = horizR;
                             if (_poiSize.y > measuredHeight) measuredHeight = _poiSize.y;
+                            if (dSq < bestPoiDistSq && horizR > 2.5) {
+                                bestPoiDistSq = dSq;
+                                measuredWorldYaw = ch.rotation.y || 0;
+                            }
                         }
                     }
                 }
             }
         }
+        this.heroAngle = profile.heroYaw + measuredWorldYaw;
 
         // Generous zoom-out: factor in POI bounding size + 1.45x profile radius so entire POI stays framed
         const baseOrbit = profile.orbitRadius * 1.45;

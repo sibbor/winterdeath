@@ -32,6 +32,396 @@ let cachedBoatGeo: THREE.BufferGeometry | null = null;
 let cachedBoatMat: THREE.MeshStandardMaterial | null = null;
 const vehicleBodyCache: Record<number, THREE.MeshStandardMaterial> = {};
 
+// --- PROCEDURAL VEHICLE TEXTURE & BUMP MAP CACHE (Zero-GC, created once) ---
+let _roadTireMat: THREE.MeshStandardMaterial | null = null;
+let _offroadTireMat: THREE.MeshStandardMaterial | null = null;
+let _offroadMetalBumpTex: THREE.CanvasTexture | null = null;
+let _alloyRimMat: THREE.MeshStandardMaterial | null = null;
+let _tractorRimMat: THREE.MeshStandardMaterial | null = null;
+let _policeSideMat: THREE.MeshStandardMaterial | null = null;
+let _policeHoodMat: THREE.MeshStandardMaterial | null = null;
+let _ambulanceSideMat: THREE.MeshStandardMaterial | null = null;
+let _ambulanceHoodMat: THREE.MeshStandardMaterial | null = null;
+const _plateMatCache: Record<string, THREE.MeshStandardMaterial> = {};
+
+function getOffroadMetalBumpTex(): THREE.CanvasTexture | null {
+    if (_offroadMetalBumpTex) return _offroadMetalBumpTex;
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas');
+    c.width = 256; c.height = 256;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, 256, 256);
+    // Subtle industrial panel seams, rivets & weathered mud/paint grain
+    for (let i = 0; i < 1600; i++) {
+        const x = (i * 73) % 256;
+        const y = (i * 137) % 256;
+        const v = 105 + ((i * 29) % 48);
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(x, y, 2 + (i % 3), 2 + ((i >> 1) % 3));
+    }
+    ctx.strokeStyle = '#505050';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(8, 8, 240, 240);
+    ctx.beginPath();
+    ctx.moveTo(8, 128); ctx.lineTo(248, 128);
+    ctx.stroke();
+    // Rivet dots
+    ctx.fillStyle = '#c8c8c8';
+    for (let rx = 20; rx <= 236; rx += 24) {
+        ctx.beginPath(); ctx.arc(rx, 18, 2.5, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(rx, 120, 2.5, 0, Math.PI * 2); ctx.fill();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(2, 2);
+    tex.userData.isSharedAsset = true;
+    _offroadMetalBumpTex = tex;
+    return tex;
+}
+
+function getTireMaterial(offroad: boolean = false): THREE.MeshStandardMaterial {
+    if (offroad && _offroadTireMat) return _offroadTireMat;
+    if (!offroad && _roadTireMat) return _roadTireMat;
+    if (typeof document === 'undefined') return MATERIALS.vehicleTire as THREE.MeshStandardMaterial;
+
+    const c = document.createElement('canvas');
+    c.width = 256; c.height = 128;
+    const ctx = c.getContext('2d')!;
+    const b = document.createElement('canvas');
+    b.width = 256; b.height = 128;
+    const bctx = b.getContext('2d')!;
+
+    ctx.fillStyle = '#1b1d20';
+    ctx.fillRect(0, 0, 256, 128);
+    bctx.fillStyle = '#303030';
+    bctx.fillRect(0, 0, 256, 128);
+
+    if (offroad) {
+        // Deep agricultural / off-road chevron V-lugs for Tractor & Timber Truck!
+        ctx.fillStyle = '#2a2c30';
+        bctx.fillStyle = '#f0f0f0';
+        for (let x = -32; x < 288; x += 26) {
+            ctx.beginPath();
+            ctx.moveTo(x, 6); ctx.lineTo(x + 14, 6); ctx.lineTo(x + 28, 62); ctx.lineTo(x + 14, 62);
+            ctx.closePath(); ctx.fill();
+            ctx.beginPath();
+            ctx.moveTo(x + 13, 122); ctx.lineTo(x + 27, 122); ctx.lineTo(x + 41, 66); ctx.lineTo(x + 27, 66);
+            ctx.closePath(); ctx.fill();
+
+            bctx.beginPath();
+            bctx.moveTo(x, 6); bctx.lineTo(x + 14, 6); bctx.lineTo(x + 28, 62); bctx.lineTo(x + 14, 62);
+            bctx.closePath(); bctx.fill();
+            bctx.beginPath();
+            bctx.moveTo(x + 13, 122); bctx.lineTo(x + 27, 122); bctx.lineTo(x + 41, 66); bctx.lineTo(x + 27, 66);
+            bctx.closePath(); bctx.fill();
+        }
+    } else {
+        // Road winter tire circumferential channels + snow sipes
+        ctx.fillStyle = '#26292e';
+        bctx.fillStyle = '#c0c0c0';
+        for (const ry of [12, 42, 72, 102]) {
+            ctx.fillRect(0, ry, 256, 18);
+            bctx.fillRect(0, ry, 256, 18);
+        }
+        ctx.fillStyle = '#111316';
+        bctx.fillStyle = '#202020';
+        for (let x = 0; x < 256; x += 16) {
+            ctx.fillRect(x, 0, 3, 128);
+            bctx.fillRect(x, 0, 3, 128);
+        }
+    }
+
+    const colTex = new THREE.CanvasTexture(c);
+    colTex.wrapS = THREE.RepeatWrapping; colTex.wrapT = THREE.RepeatWrapping;
+    colTex.repeat.set(offroad ? 2 : 3, 1);
+    colTex.userData.isSharedAsset = true;
+
+    const bumpTex = new THREE.CanvasTexture(b);
+    bumpTex.wrapS = THREE.RepeatWrapping; bumpTex.wrapT = THREE.RepeatWrapping;
+    bumpTex.repeat.set(offroad ? 2 : 3, 1);
+    bumpTex.userData.isSharedAsset = true;
+
+    const mat = new THREE.MeshStandardMaterial({
+        map: colTex,
+        bumpMap: bumpTex,
+        bumpScale: offroad ? 0.14 : 0.045,
+        roughness: 0.90,
+        metalness: 0.05
+    });
+    mat.userData.isSharedAsset = true;
+    if (offroad) _offroadTireMat = mat;
+    else _roadTireMat = mat;
+    return mat;
+}
+
+function getRimMaterial(tractorYellow: boolean = false): THREE.MeshStandardMaterial {
+    if (tractorYellow) {
+        if (!_tractorRimMat) {
+            _tractorRimMat = new THREE.MeshStandardMaterial({ color: 0xd9a726, roughness: 0.52, metalness: 0.35 });
+            _tractorRimMat.userData.isSharedAsset = true;
+        }
+        return _tractorRimMat;
+    }
+    if (!_alloyRimMat) {
+        _alloyRimMat = new THREE.MeshStandardMaterial({ color: 0xbec5ce, roughness: 0.32, metalness: 0.78 });
+        _alloyRimMat.userData.isSharedAsset = true;
+    }
+    return _alloyRimMat;
+}
+
+function getSwedishPlateMaterial(reg: string): THREE.MeshStandardMaterial {
+    if (_plateMatCache[reg]) return _plateMatCache[reg];
+    const c = document.createElement('canvas');
+    c.width = 256; c.height = 64;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#f4f6f8';
+    ctx.fillRect(0, 0, 256, 64);
+    ctx.strokeStyle = '#18181b';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(2, 2, 252, 60);
+    // Blue Swedish EU band on left
+    ctx.fillStyle = '#003399';
+    ctx.fillRect(4, 4, 34, 56);
+    ctx.fillStyle = '#ffcc00';
+    ctx.beginPath(); ctx.arc(21, 20, 7, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 20px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('S', 21, 52);
+    // Registration letters
+    ctx.fillStyle = '#111111';
+    ctx.font = '900 38px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(reg, 146, 35);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.userData.isSharedAsset = true;
+    const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45, metalness: 0.1 });
+    mat.userData.isSharedAsset = true;
+    _plateMatCache[reg] = mat;
+    return mat;
+}
+
+/**
+ * Extrudes a 2D side-profile polygon [(z, y), ...] along the X axis (centered at x = 0),
+ * with subtle bevels for crisp automotive body highlights!
+ * Local +Z = vehicle forward, +Y = up.
+ */
+function createSculptedProfileGeo(pts: Array<[number, number]>, width: number, bevel = 0.04 * S): THREE.BufferGeometry {
+    const shape = new THREE.Shape();
+    shape.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) {
+        shape.lineTo(pts[i][0], pts[i][1]);
+    }
+    shape.closePath();
+
+    const innerW = Math.max(0.1, width - bevel * 2);
+    const geo = new THREE.ExtrudeGeometry(shape, {
+        depth: innerW,
+        bevelEnabled: bevel > 0,
+        bevelThickness: bevel,
+        bevelSize: bevel,
+        bevelSegments: 1,
+        curveSegments: 1
+    });
+    // Map ExtrudeGeometry (shapeX=z, shapeY=y, extrudeZ=x) -> vehicle space (+Z forward, +Y up, centered X)
+    geo.translate(0, 0, -innerW * 0.5);
+    geo.rotateY(-Math.PI / 2);
+    geo.computeVertexNormals();
+    return geo;
+}
+
+/**
+ * Places a flush angled glass pane spanning between two (z, y) endpoints along the vehicle centerline.
+ */
+function addSlopedWindow(
+    chassis: THREE.Group,
+    width: number,
+    zBottom: number, yBottom: number,
+    zTop: number, yTop: number,
+    outwardNormalSign: 1 | -1
+) {
+    const dz = zTop - zBottom;
+    const dy = yTop - yBottom;
+    const len = Math.hypot(dz, dy);
+    const midZ = (zBottom + zTop) * 0.5;
+    const midY = (yBottom + yTop) * 0.5;
+    const angleX = Math.atan2(dz, dy); // tilt from vertical
+
+    const pane = new THREE.Mesh(SHARED_GEOMETRIES.box, MATERIALS.vehicleWindow);
+    pane.scale.set(width, len, 0.04 * S);
+    // Offset slightly outward along the surface normal so it sits crisp & flush with zero z-fighting
+    const nx = 0;
+    const ny = (dz / len) * outwardNormalSign * 0.025 * S;
+    const nz = (-dy / len) * outwardNormalSign * 0.025 * S;
+    pane.position.set(nx, midY + Math.abs(ny), midZ + (outwardNormalSign > 0 ? Math.abs(nz) : -Math.abs(nz)));
+    pane.rotation.x = angleX;
+    chassis.add(pane);
+    return pane;
+}
+
+function getSwedishPoliceSideMat(): THREE.MeshStandardMaterial {
+    if (_policeSideMat) return _policeSideMat;
+    const c = document.createElement('canvas');
+    c.width = 512; c.height = 128;
+    const ctx = c.getContext('2d')!;
+    // Authentic Volvo V90CC Swedish Police livery (ref #2): white body, bold blue & neon-yellow lower blocks, crest + POLIS
+    ctx.fillStyle = '#f4f6f8';
+    ctx.fillRect(0, 0, 512, 128);
+    // Large alternating navy-blue & fluorescent-yellow blocks along lower doors
+    const blocks: Array<[number, number, string]> = [
+        [0, 96, '#003d8f'], [96, 108, '#d7eb1c'], [204, 114, '#003d8f'], [318, 102, '#d7eb1c'], [420, 92, '#003d8f']
+    ];
+    for (const [bx, bw, col] of blocks) {
+        ctx.fillStyle = col;
+        ctx.fillRect(bx, 74, bw, 46);
+    }
+    // Neon-yellow beltline accent on front & rear fender shoulder
+    ctx.fillStyle = '#d7eb1c';
+    ctx.fillRect(0, 54, 72, 20);
+    ctx.fillRect(422, 54, 90, 20);
+    // Swedish Police crest emblem (blue shield + gold crown)
+    ctx.fillStyle = '#003875';
+    ctx.beginPath(); ctx.arc(138, 42, 22, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(126, 33, 24, 16);
+    // Bold blue POLIS lettering
+    ctx.fillStyle = '#003d8f';
+    ctx.font = '900 48px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('POLIS', 176, 44);
+    // Small call sign 39-7990
+    ctx.fillStyle = '#003d8f';
+    ctx.font = 'bold 18px monospace';
+    ctx.fillText('39-7990', 362, 46);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.userData.isSharedAsset = true;
+    _policeSideMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.32, metalness: 0.16 });
+    _policeSideMat.userData.isSharedAsset = true;
+    return _policeSideMat;
+}
+
+function getSwedishPoliceHoodMat(): THREE.MeshStandardMaterial {
+    if (_policeHoodMat) return _policeHoodMat;
+    const c = document.createElement('canvas');
+    c.width = 256; c.height = 128;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#f4f6f8';
+    ctx.fillRect(0, 0, 256, 128);
+    ctx.fillStyle = '#003d8f';
+    ctx.fillRect(0, 0, 28, 128);
+    ctx.fillRect(228, 0, 28, 128);
+    ctx.fillStyle = '#d7eb1c';
+    ctx.fillRect(28, 0, 12, 128);
+    ctx.fillRect(216, 0, 12, 128);
+    ctx.fillStyle = '#003d8f';
+    ctx.font = '900 50px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('POLIS', 128, 66);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.userData.isSharedAsset = true;
+    _policeHoodMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.32, metalness: 0.16 });
+    _policeHoodMat.userData.isSharedAsset = true;
+    return _policeHoodMat;
+}
+
+function getSwedishAmbulanceSideMat(): THREE.MeshStandardMaterial {
+    if (_ambulanceSideMat) return _ambulanceSideMat;
+    const c = document.createElement('canvas');
+    c.width = 512; c.height = 256;
+    const ctx = c.getContext('2d')!;
+    // Authentic VGR Swedish Sprinter Ambulance (ref #1): bright yellow, red-orange stripes, green/yellow Battenburg, blue Star of Life + AMBULANS
+    ctx.fillStyle = '#ece41e';
+    ctx.fillRect(0, 0, 512, 256);
+    // Upper red roof-line stripe
+    ctx.fillStyle = '#e63222';
+    ctx.fillRect(0, 8, 512, 12);
+    // Blue Star of Life (6-bar asterisk) + bold blue AMBULANS on rear panel
+    const cx = 110, cy = 72;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.fillStyle = '#0066cc';
+    for (let a = 0; a < 3; a++) {
+        ctx.save();
+        ctx.rotate((a * Math.PI) / 3);
+        ctx.fillRect(-7, -28, 14, 56);
+        ctx.restore();
+    }
+    ctx.restore();
+    ctx.fillStyle = '#0066cc';
+    ctx.font = '900 34px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('AMBULANS', 110, 128);
+    // Mid red-orange horizontal stripe
+    ctx.fillStyle = '#f03e24';
+    ctx.fillRect(0, 142, 512, 18);
+    // Green & yellow Battenburg checkerboard
+    const cols = ['#00843d', '#ece41e'];
+    const cw = 32;
+    for (let i = 0; i < 16; i++) {
+        ctx.fillStyle = cols[i % 2];
+        ctx.fillRect(i * cw, 166, cw, 20);
+        ctx.fillStyle = cols[(i + 1) % 2];
+        ctx.fillRect(i * cw, 186, cw, 20);
+    }
+    // Dark charcoal lower band + bottom red-orange reflector bar
+    ctx.fillStyle = '#26292e';
+    ctx.fillRect(0, 210, 512, 22);
+    ctx.fillStyle = '#f03e24';
+    ctx.fillRect(88, 234, 320, 16);
+    // Call sign 3 51 9330 near front
+    ctx.fillStyle = '#111111';
+    ctx.font = 'bold 18px monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText('3 51 9330', 488, 157);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.userData.isSharedAsset = true;
+    _ambulanceSideMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35, metalness: 0.12 });
+    _ambulanceSideMat.userData.isSharedAsset = true;
+    return _ambulanceSideMat;
+}
+
+function getSwedishAmbulanceHoodMat(): THREE.MeshStandardMaterial {
+    if (_ambulanceHoodMat) return _ambulanceHoodMat;
+    const c = document.createElement('canvas');
+    c.width = 256; c.height = 128;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#ece41e';
+    ctx.fillRect(0, 0, 256, 128);
+    // Twin red-orange hood stripes flanking blue Star of Life (ref #1!)
+    ctx.fillStyle = '#f03e24';
+    ctx.fillRect(28, 12, 34, 92);
+    ctx.fillRect(194, 12, 34, 92);
+    ctx.save();
+    ctx.translate(128, 56);
+    ctx.fillStyle = '#0066cc';
+    for (let a = 0; a < 3; a++) {
+        ctx.save();
+        ctx.rotate((a * Math.PI) / 3);
+        ctx.fillRect(-6, -24, 12, 48);
+        ctx.restore();
+    }
+    ctx.restore();
+    ctx.fillStyle = '#111111';
+    ctx.font = 'bold 18px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('3 51 9330', 128, 118);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.userData.isSharedAsset = true;
+    _ambulanceHoodMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35, metalness: 0.12 });
+    _ambulanceHoodMat.userData.isSharedAsset = true;
+    return _ambulanceHoodMat;
+}
+
 let _vasttrafikTexCache: {
     frontLed: THREE.CanvasTexture;
     sideLed: THREE.CanvasTexture;
@@ -336,8 +726,7 @@ export const VehicleGenerator = {
             hullGeo.computeVertexNormals();
             parts.push(hullGeo);
 
-            // External keel timber + vertical bow stem post
-            addBox(0.12, 0.14, 5.4, 0, -0.17, -0.05, COL_GUNWALE);
+            // Vertical bow stem post (no protruding keel beam underneath the curved hull)
             addBox(0.12, 0.85, 0.16, 0, 0.56, 3.08, COL_GUNWALE, 0.24, 0, 0);
 
             // Interior duckboard floor planks (durkplankor)
@@ -386,33 +775,64 @@ export const VehicleGenerator = {
         root.add(chassis);
         root.userData.chassis = chassis;
 
-        const mat = VehicleGenerator._getVehicleMaterial(colorOverride ?? 0x7c2e2e);
+        // Modern European Estate / Kombi (ref #4: sleek sculpted hood, raked windshield, long roofline, angled tailgate!)
+        const mat = VehicleGenerator._getVehicleMaterial(colorOverride ?? 0x4f636e);
+        const cW = 1.88 * S; const cD = 4.72 * S;
+        const chassisY = 0.66 * S;
 
-        const cW = 1.8 * S; const cH = 0.7 * S; const cD = 4.6 * S;
-        const groundClearance = 0.3 * S;
-        const chassisY = groundClearance + (cH / 2);
+        // Sculpted lower body + estate greenhouse silhouette (1 smooth extruded mesh!)
+        const bodyGeo = createSculptedProfileGeo([
+            [-2.32 * S, 0.34 * S], // Rear lower bumper
+            [ 2.34 * S, 0.32 * S], // Front lower bumper
+            [ 2.38 * S, 0.72 * S], // Front grille nose
+            [ 2.15 * S, 0.96 * S], // Hood leading edge
+            [ 1.05 * S, 1.04 * S], // Base of raked windshield
+            [ 0.42 * S, 1.54 * S], // Top of windshield / roof front
+            [-1.62 * S, 1.52 * S], // Roof rear spoiler lip
+            [-2.24 * S, 1.04 * S], // Base of angled rear tailgate glass
+            [-2.36 * S, 0.76 * S], // Rear bumper upper
+        ], cW);
+        const bodyMesh = new THREE.Mesh(bodyGeo, mat);
+        bodyMesh.castShadow = true; bodyMesh.receiveShadow = true;
+        chassis.add(bodyMesh);
 
-        VehicleGenerator._addPart(chassis, cW, cH, cD, 0, chassisY, 0, mat);
-        // Front & rear dark metallic bumpers + front grille
-        VehicleGenerator._addPart(chassis, cW * 1.03, 0.24 * S, 0.22 * S, 0, groundClearance + 0.14 * S, cD * 0.5 + 0.04 * S, MATERIALS.blackMetal);
-        VehicleGenerator._addPart(chassis, cW * 1.03, 0.24 * S, 0.22 * S, 0, groundClearance + 0.14 * S, -cD * 0.5 - 0.04 * S, MATERIALS.blackMetal);
-        VehicleGenerator._addPart(chassis, cW * 0.62, 0.24 * S, 0.06 * S, 0, chassisY + 0.02 * S, cD * 0.5 + 0.02 * S, MATERIALS.blackMetal);
-        VehicleGenerator._addPart(chassis, 1.6 * S, 0.65 * S, 2.8 * S, 0, chassisY + (cH / 2) + 0.325 * S, -0.4 * S, mat);
+        // Dark rocker skirts, front grille, front/rear lower diffusers & rear exhaust
+        VehicleGenerator._addPart(chassis, cW * 1.01, 0.12 * S, 4.42 * S, 0, 0.36 * S, 0, MATERIALS.blackMetal);
+        VehicleGenerator._addPart(chassis, cW * 0.56, 0.28 * S, 0.08 * S, 0, 0.68 * S, 2.37 * S, MATERIALS.blackMetal);
+        VehicleGenerator._addPart(chassis, 0.10 * S, 0.08 * S, 0.30 * S, -0.58 * S, 0.35 * S, -2.35 * S, MATERIALS.steel || MATERIALS.blackMetal);
 
-        const cabY = chassisY + (cH / 2) + 0.325 * S;
+        // Flush silver roof rails + shark-fin antenna
+        const silverMat = getRimMaterial(false);
+        VehicleGenerator._addPart(chassis, 0.05 * S, 0.06 * S, 1.92 * S, 0.74 * S, 1.57 * S, -0.58 * S, silverMat);
+        VehicleGenerator._addPart(chassis, 0.05 * S, 0.06 * S, 1.92 * S, -0.74 * S, 1.57 * S, -0.58 * S, silverMat);
+        VehicleGenerator._addPart(chassis, 0.05 * S, 0.11 * S, 0.22 * S, 0, 1.58 * S, -1.32 * S, MATERIALS.blackMetal);
 
-        VehicleGenerator._addWindow(chassis, 1.4 * S, 0.5 * S, 0.05 * S, 0, cabY, 1.4 * S);
-        VehicleGenerator._addWindow(chassis, 0.05 * S, 0.45 * S, 1.2 * S, 0.81 * S, cabY, 0.2 * S);
-        VehicleGenerator._addWindow(chassis, 0.05 * S, 0.45 * S, 1.2 * S, -0.81 * S, cabY, 0.2 * S);
-        VehicleGenerator._addWindow(chassis, 0.05 * S, 0.45 * S, 1.0 * S, 0.81 * S, cabY, -1.0 * S);
-        VehicleGenerator._addWindow(chassis, 0.05 * S, 0.45 * S, 1.0 * S, -0.81 * S, cabY, -1.0 * S);
-        VehicleGenerator._addWindow(chassis, 1.4 * S, 0.5 * S, 0.05 * S, 0, cabY, -1.4 * S);
+        // Sculpted side mirrors
+        VehicleGenerator._addPart(chassis, 0.22 * S, 0.12 * S, 0.15 * S, cW * 0.5 + 0.10 * S, 1.08 * S, 0.74 * S, mat);
+        VehicleGenerator._addPart(chassis, 0.22 * S, 0.12 * S, 0.15 * S, -cW * 0.5 - 0.10 * S, 1.08 * S, 0.74 * S, mat);
 
-        VehicleGenerator._addTires(root, 4, 0.35 * S, 0.4 * S, 0.95 * S, 1.5 * S, -1.5 * S);
-        VehicleGenerator._addLights(chassis, root, cW, cH, cD, chassisY);
-        VehicleGenerator._addBrakeLights(chassis, root, cW, cH, cD, chassisY);
+        // Raked flush windshield & angled rear tailgate window (100% attached to body!)
+        addSlopedWindow(chassis, cW * 0.84, 1.04 * S, 1.05 * S, 0.44 * S, 1.52 * S, 1);
+        addSlopedWindow(chassis, cW * 0.82, -2.20 * S, 1.05 * S, -1.64 * S, 1.50 * S, -1);
 
-        if (addSnow) VehicleGenerator._addSnow(chassis, cW, 0.1 * S, cD, 0, chassisY + (cH / 2), -0.4 * S);
+        // 3-pane side greenhouse windows (flush along both flanks)
+        for (const sx of [-1, 1]) {
+            const wx = sx * (cW * 0.5 + 0.005 * S);
+            VehicleGenerator._addWindow(chassis, 0.03 * S, 0.36 * S, 0.92 * S, wx, 1.26 * S, 0.22 * S);
+            VehicleGenerator._addWindow(chassis, 0.03 * S, 0.36 * S, 0.84 * S, wx, 1.26 * S, -0.72 * S);
+            VehicleGenerator._addWindow(chassis, 0.03 * S, 0.32 * S, 0.58 * S, wx, 1.25 * S, -1.52 * S);
+        }
+
+        // Swedish plates
+        const plateMat = getSwedishPlateMaterial('VOL 245');
+        VehicleGenerator._addPart(chassis, 0.56 * S, 0.14 * S, 0.03 * S, 0, 0.46 * S, 2.38 * S, plateMat);
+        VehicleGenerator._addPart(chassis, 0.56 * S, 0.14 * S, 0.03 * S, 0, 0.76 * S, -2.37 * S, plateMat);
+
+        VehicleGenerator._addTires(root, 4, 0.38 * S, 0.34 * S, 0.95 * S, 1.48 * S, -1.42 * S);
+        VehicleGenerator._addLights(chassis, root, cW, 0.52 * S, cD, chassisY);
+        VehicleGenerator._addBrakeLights(chassis, root, cW, 0.52 * S, cD, chassisY + 0.08 * S);
+
+        if (addSnow) VehicleGenerator._addSnow(chassis, 1.48 * S, 0.06 * S, 1.9 * S, 0, 1.56 * S, -0.58 * S);
 
         return VehicleGenerator._finalize(root);
     },
@@ -423,31 +843,58 @@ export const VehicleGenerator = {
         root.add(chassis);
         root.userData.chassis = chassis;
 
-        const mat = VehicleGenerator._getVehicleMaterial(colorOverride ?? 0x3e4c5e);
+        // Sleek Modern Fastback Sedan (ref #3: low sporty nose, arched coupe roofline sweeping to short trunk lip!)
+        const mat = VehicleGenerator._getVehicleMaterial(colorOverride ?? 0xb81f24);
+        const cW = 1.86 * S; const cD = 4.64 * S;
+        const chassisY = 0.62 * S;
 
-        const cW = 1.8 * S; const cH = 0.7 * S; const cD = 4.5 * S;
-        const groundClearance = 0.3 * S;
-        const chassisY = groundClearance + (cH / 2);
+        const bodyGeo = createSculptedProfileGeo([
+            [-2.28 * S, 0.32 * S], // Rear lower bumper
+            [ 2.30 * S, 0.30 * S], // Front sporty splitter
+            [ 2.34 * S, 0.64 * S], // Low grille nose
+            [ 2.02 * S, 0.88 * S], // Sleek hood slope
+            [ 0.98 * S, 0.98 * S], // Base of raked windshield
+            [ 0.25 * S, 1.46 * S], // Roof peak
+            [-0.72 * S, 1.44 * S], // Fastback roof rear
+            [-1.78 * S, 1.02 * S], // Trunk deck rear
+            [-2.28 * S, 0.94 * S], // Subtle ducktail lip
+            [-2.32 * S, 0.68 * S], // Rear bumper
+        ], cW);
+        const bodyMesh = new THREE.Mesh(bodyGeo, mat);
+        bodyMesh.castShadow = true; bodyMesh.receiveShadow = true;
+        chassis.add(bodyMesh);
 
-        VehicleGenerator._addPart(chassis, cW, cH, cD, 0, chassisY, 0, mat);
-        // Front & rear bumpers + grille
-        VehicleGenerator._addPart(chassis, cW * 1.03, 0.24 * S, 0.22 * S, 0, groundClearance + 0.14 * S, cD * 0.5 + 0.04 * S, MATERIALS.blackMetal);
-        VehicleGenerator._addPart(chassis, cW * 1.03, 0.24 * S, 0.22 * S, 0, groundClearance + 0.14 * S, -cD * 0.5 - 0.04 * S, MATERIALS.blackMetal);
-        VehicleGenerator._addPart(chassis, cW * 0.62, 0.24 * S, 0.06 * S, 0, chassisY + 0.02 * S, cD * 0.5 + 0.02 * S, MATERIALS.blackMetal);
-        VehicleGenerator._addPart(chassis, 1.6 * S, 0.65 * S, 2.2 * S, 0, chassisY + (cH / 2) + 0.325 * S, -0.1 * S, mat);
+        // Sporty dark rocker skirts, mesh grille & twin exhaust tips
+        VehicleGenerator._addPart(chassis, cW * 1.01, 0.11 * S, 4.35 * S, 0, 0.34 * S, 0, MATERIALS.blackMetal);
+        VehicleGenerator._addPart(chassis, cW * 0.60, 0.26 * S, 0.08 * S, 0, 0.56 * S, 2.33 * S, MATERIALS.blackMetal);
+        VehicleGenerator._addPart(chassis, 0.09 * S, 0.08 * S, 0.26 * S, -0.56 * S, 0.34 * S, -2.30 * S, MATERIALS.steel || MATERIALS.blackMetal);
+        VehicleGenerator._addPart(chassis, 0.09 * S, 0.08 * S, 0.26 * S, 0.56 * S, 0.34 * S, -2.30 * S, MATERIALS.steel || MATERIALS.blackMetal);
 
-        const cabY = chassisY + (cH / 2) + 0.325 * S;
+        // Side mirrors
+        VehicleGenerator._addPart(chassis, 0.21 * S, 0.11 * S, 0.14 * S, cW * 0.5 + 0.09 * S, 1.02 * S, 0.72 * S, mat);
+        VehicleGenerator._addPart(chassis, 0.21 * S, 0.11 * S, 0.14 * S, -cW * 0.5 - 0.09 * S, 1.02 * S, 0.72 * S, mat);
 
-        VehicleGenerator._addWindow(chassis, 1.4 * S, 0.5 * S, 0.05 * S, 0, cabY, 1.1 * S);
-        VehicleGenerator._addWindow(chassis, 0.05 * S, 0.45 * S, 1.0 * S, 0.81 * S, cabY, 0.1 * S);
-        VehicleGenerator._addWindow(chassis, 0.05 * S, 0.45 * S, 1.0 * S, -0.81 * S, cabY, 0.1 * S);
-        VehicleGenerator._addWindow(chassis, 1.4 * S, 0.5 * S, 0.05 * S, 0, cabY, -1.2 * S);
+        // Sleek raked windshield & sweeping fastback rear glass
+        addSlopedWindow(chassis, cW * 0.82, 0.96 * S, 0.99 * S, 0.27 * S, 1.44 * S, 1);
+        addSlopedWindow(chassis, cW * 0.80, -1.72 * S, 1.03 * S, -0.74 * S, 1.42 * S, -1);
 
-        VehicleGenerator._addTires(root, 4, 0.35 * S, 0.4 * S, 0.95 * S, 1.4 * S, -1.4 * S);
-        VehicleGenerator._addLights(chassis, root, cW, cH, cD, chassisY);
-        VehicleGenerator._addBrakeLights(chassis, root, cW, cH, cD, chassisY);
+        // Sleek side windows
+        for (const sx of [-1, 1]) {
+            const wx = sx * (cW * 0.5 + 0.005 * S);
+            VehicleGenerator._addWindow(chassis, 0.03 * S, 0.33 * S, 0.86 * S, wx, 1.20 * S, 0.06 * S);
+            VehicleGenerator._addWindow(chassis, 0.03 * S, 0.30 * S, 0.82 * S, wx, 1.19 * S, -0.82 * S);
+        }
 
-        if (addSnow) VehicleGenerator._addSnow(chassis, cW, 0.1 * S, cD, 0, chassisY + (cH / 2), -0.1 * S);
+        // Swedish plates
+        const plateMat = getSwedishPlateMaterial('SAA 900');
+        VehicleGenerator._addPart(chassis, 0.56 * S, 0.14 * S, 0.03 * S, 0, 0.44 * S, 2.34 * S, plateMat);
+        VehicleGenerator._addPart(chassis, 0.56 * S, 0.14 * S, 0.03 * S, 0, 0.68 * S, -2.33 * S, plateMat);
+
+        VehicleGenerator._addTires(root, 4, 0.37 * S, 0.33 * S, 0.94 * S, 1.44 * S, -1.38 * S);
+        VehicleGenerator._addLights(chassis, root, cW, 0.46 * S, cD, chassisY);
+        VehicleGenerator._addBrakeLights(chassis, root, cW, 0.46 * S, cD, chassisY + 0.12 * S);
+
+        if (addSnow) VehicleGenerator._addSnow(chassis, 1.38 * S, 0.06 * S, 1.1 * S, 0, 1.48 * S, -0.22 * S);
 
         return VehicleGenerator._finalize(root);
     },
@@ -458,45 +905,85 @@ export const VehicleGenerator = {
         root.add(chassis);
         root.userData.chassis = chassis;
 
-        const mat = VehicleGenerator._getVehicleMaterial(0xffffff);
+        // Authentic Swedish Police Volvo V90 Cross Country (ref #2!)
+        const mat = VehicleGenerator._getVehicleMaterial(0xf4f6f8);
+        const cW = 1.92 * S; const cD = 4.92 * S;
+        const chassisY = 0.70 * S;
 
-        const cW = 1.8 * S; const cH = 0.7 * S; const cD = 4.6 * S;
-        const groundClearance = 0.3 * S;
-        const chassisY = groundClearance + (cH / 2);
+        // Sculpted Volvo V90CC silhouette: long stately hood, raked windshield, long estate roof, sporty angled rear glass
+        const bodyGeo = createSculptedProfileGeo([
+            [-2.42 * S, 0.38 * S], // Rear Cross Country skid plate
+            [ 2.42 * S, 0.36 * S], // Front Cross Country skid plate
+            [ 2.46 * S, 0.84 * S], // Upright Volvo front grille
+            [ 2.32 * S, 0.98 * S], // Hood nose
+            [ 1.02 * S, 1.08 * S], // Base of windshield
+            [ 0.36 * S, 1.58 * S], // Roof front
+            [-1.72 * S, 1.55 * S], // Estate roof spoiler
+            [-2.34 * S, 1.06 * S], // Rear tailgate beltline
+            [-2.46 * S, 0.78 * S], // Rear bumper
+        ], cW);
+        const bodyMesh = new THREE.Mesh(bodyGeo, mat);
+        bodyMesh.castShadow = true; bodyMesh.receiveShadow = true;
+        chassis.add(bodyMesh);
 
-        VehicleGenerator._addPart(chassis, cW, cH, cD, 0, chassisY, 0, mat);
-        // Front & rear dark metallic bumpers + front grille
-        VehicleGenerator._addPart(chassis, cW * 1.03, 0.24 * S, 0.22 * S, 0, groundClearance + 0.14 * S, cD * 0.5 + 0.04 * S, MATERIALS.blackMetal);
-        VehicleGenerator._addPart(chassis, cW * 1.03, 0.24 * S, 0.22 * S, 0, groundClearance + 0.14 * S, -cD * 0.5 - 0.04 * S, MATERIALS.blackMetal);
-        VehicleGenerator._addPart(chassis, cW * 0.62, 0.24 * S, 0.06 * S, 0, chassisY + 0.02 * S, cD * 0.5 + 0.02 * S, MATERIALS.blackMetal);
-        VehicleGenerator._addPart(chassis, 1.6 * S, 0.65 * S, 2.8 * S, 0, chassisY + (cH / 2) + 0.325 * S, -0.4 * S, mat);
+        // Cross Country matte-black lower cladding, upright Volvo grille + chrome diagonal slash, LED bar in lower bumper
+        const silverMat = getRimMaterial(false);
+        VehicleGenerator._addPart(chassis, cW * 1.02, 0.14 * S, 4.65 * S, 0, 0.40 * S, 0, MATERIALS.blackMetal);
+        VehicleGenerator._addPart(chassis, cW * 0.56, 0.34 * S, 0.08 * S, 0, 0.70 * S, 2.46 * S, MATERIALS.blackMetal);
+        // Iconic Volvo diagonal chrome grille bar
+        const slash = new THREE.Mesh(SHARED_GEOMETRIES.box, silverMat);
+        slash.scale.set(0.06 * S, 0.44 * S, 0.05 * S);
+        slash.position.set(0, 0.70 * S, 2.49 * S);
+        slash.rotation.z = -0.68;
+        chassis.add(slash);
+        // Front bumper auxiliary LED light bar (ref #2!)
+        VehicleGenerator._addPart(chassis, 0.62 * S, 0.07 * S, 0.08 * S, 0, 0.44 * S, 2.46 * S, MATERIALS.vehicleHeadlight);
 
-        const cabY = chassisY + (cH / 2) + 0.325 * S;
+        // Side mirrors (white/yellow) + roof rails
+        VehicleGenerator._addPart(chassis, 0.22 * S, 0.13 * S, 0.15 * S, cW * 0.5 + 0.10 * S, 1.12 * S, 0.78 * S, mat);
+        VehicleGenerator._addPart(chassis, 0.22 * S, 0.13 * S, 0.15 * S, -cW * 0.5 - 0.10 * S, 1.12 * S, 0.78 * S, mat);
+        VehicleGenerator._addPart(chassis, 0.05 * S, 0.06 * S, 2.02 * S, 0.76 * S, 1.60 * S, -0.66 * S, silverMat);
+        VehicleGenerator._addPart(chassis, 0.05 * S, 0.06 * S, 2.02 * S, -0.76 * S, 1.60 * S, -0.66 * S, silverMat);
 
-        const signPolis = createSignMesh("POLIS", 1.8 * S, 0.4 * S, '#000000', '#ffff00');
-        signPolis.position.set(-0.91 * S, chassisY, 0);
-        signPolis.rotation.y = -Math.PI / 2;
-        chassis.add(signPolis);
+        // Authentic V90CC Swedish Police side liveries (large blue/yellow blocks + crest + POLIS + 39-7990)
+        const policeSideMat = getSwedishPoliceSideMat();
+        const liveryL = new THREE.Mesh(new THREE.PlaneGeometry(4.45 * S, 0.66 * S), policeSideMat);
+        liveryL.position.set(-cW * 0.5 - 0.012 * S, 0.74 * S, -0.02 * S);
+        liveryL.rotation.y = -Math.PI / 2;
+        chassis.add(liveryL);
 
-        const signPolisR = new THREE.Mesh(signPolis.geometry, signPolis.material);
-        signPolisR.position.x = 0.91 * S;
-        signPolisR.rotation.y = Math.PI / 2;
-        chassis.add(signPolisR);
+        const liveryR = new THREE.Mesh(new THREE.PlaneGeometry(4.45 * S, 0.66 * S), policeSideMat);
+        liveryR.position.set(cW * 0.5 + 0.012 * S, 0.74 * S, -0.02 * S);
+        liveryR.rotation.y = Math.PI / 2;
+        chassis.add(liveryR);
 
-        VehicleGenerator._addWindow(chassis, 1.4 * S, 0.5 * S, 0.05 * S, 0, cabY, 1.0 * S);
-        VehicleGenerator._addWindow(chassis, 0.05 * S, 0.45 * S, 1.2 * S, 0.81 * S, cabY, 0.2 * S);
-        VehicleGenerator._addWindow(chassis, 0.05 * S, 0.45 * S, 1.2 * S, -0.81 * S, cabY, 0.2 * S);
-        VehicleGenerator._addWindow(chassis, 1.4 * S, 0.5 * S, 0.05 * S, 0, cabY, -1.8 * S);
+        // Hood POLIS decal
+        const hoodDecal = new THREE.Mesh(new THREE.PlaneGeometry(1.48 * S, 0.88 * S), getSwedishPoliceHoodMat());
+        hoodDecal.rotation.x = -Math.PI / 2 + 0.07;
+        hoodDecal.position.set(0, 1.04 * S, 1.68 * S);
+        chassis.add(hoodDecal);
 
-        VehicleGenerator._addTires(root, 4, 0.35 * S, 0.4 * S, 0.95 * S, 1.5 * S, -1.5 * S);
+        // Flush raked windshield, rear tailgate window & 3-pane side windows
+        addSlopedWindow(chassis, cW * 0.84, 1.02 * S, 1.09 * S, 0.38 * S, 1.56 * S, 1);
+        addSlopedWindow(chassis, cW * 0.82, -2.30 * S, 1.07 * S, -1.74 * S, 1.53 * S, -1);
+        for (const sx of [-1, 1]) {
+            const wx = sx * (cW * 0.5 + 0.005 * S);
+            VehicleGenerator._addWindow(chassis, 0.03 * S, 0.36 * S, 0.94 * S, wx, 1.30 * S, 0.22 * S);
+            VehicleGenerator._addWindow(chassis, 0.03 * S, 0.36 * S, 0.88 * S, wx, 1.30 * S, -0.74 * S);
+            VehicleGenerator._addWindow(chassis, 0.03 * S, 0.32 * S, 0.64 * S, wx, 1.29 * S, -1.58 * S);
+        }
 
-        const roofY = cabY + (0.65 * S / 2);
-        VehicleGenerator._addSirens(chassis, root, 0, roofY, -0.4 * S, true);
+        // Swedish police plates (MLB 090 from ref #2!)
+        const plateMat = getSwedishPlateMaterial('MLB 090');
+        VehicleGenerator._addPart(chassis, 0.56 * S, 0.14 * S, 0.03 * S, 0, 0.50 * S, 2.48 * S, plateMat);
+        VehicleGenerator._addPart(chassis, 0.56 * S, 0.14 * S, 0.03 * S, 0, 0.78 * S, -2.47 * S, plateMat);
 
-        VehicleGenerator._addLights(chassis, root, cW, cH, cD, chassisY);
-        VehicleGenerator._addBrakeLights(chassis, root, cW, cH, cD, chassisY);
+        VehicleGenerator._addTires(root, 4, 0.40 * S, 0.35 * S, 0.97 * S, 1.54 * S, -1.48 * S);
+        VehicleGenerator._addSirens(chassis, root, 0, 1.58 * S, -0.18 * S, true);
+        VehicleGenerator._addLights(chassis, root, cW, 0.52 * S, cD, chassisY);
+        VehicleGenerator._addBrakeLights(chassis, root, cW, 0.52 * S, cD, chassisY + 0.10 * S);
 
-        if (addSnow) VehicleGenerator._addSnow(chassis, cW, 0.1 * S, cD, 0, chassisY + (cH / 2), -0.4 * S);
+        if (addSnow) VehicleGenerator._addSnow(chassis, 1.52 * S, 0.06 * S, 1.85 * S, 0, 1.60 * S, -0.75 * S);
 
         return VehicleGenerator._finalize(root);
     },
@@ -507,45 +994,86 @@ export const VehicleGenerator = {
         root.add(chassis);
         root.userData.chassis = chassis;
 
+        // Authentic Swedish VGR Mercedes Sprinter Ambulance (ref #1!)
         const mat = MATERIALS.vehicleAmbulanceYellow;
+        const darkBumper = MATERIALS.blackMetal;
+        const silverMat = getRimMaterial(false);
+        const cW = 2.18 * S; const cD = 5.56 * S;
+        const chassisY = 0.88 * S;
 
-        const cW = 2.2 * S; const cH = 1.0 * S; const cD = 5.2 * S;
-        const groundClearance = 0.4 * S;
-        const chassisY = groundClearance + (cH / 2);
+        // Sculpted high-roof Sprinter van silhouette: short sloped hood, tall raked windshield, high aero roof, vertical rear doors!
+        const bodyGeo = createSculptedProfileGeo([
+            [-2.74 * S, 0.44 * S], // Rear lower step
+            [ 2.74 * S, 0.42 * S], // Front matte bumper bottom
+            [ 2.80 * S, 0.98 * S], // Upright Sprinter grille
+            [ 2.52 * S, 1.24 * S], // Short hood nose
+            [ 1.72 * S, 1.38 * S], // Base of steep Sprinter windshield
+            [ 1.05 * S, 2.38 * S], // Top of windshield / integrated blue lightbar visor
+            [-2.62 * S, 2.42 * S], // High roof rear edge
+            [-2.76 * S, 2.26 * S], // Rear roof corner
+            [-2.78 * S, 0.60 * S], // Rear vertical doors
+        ], cW);
+        const bodyMesh = new THREE.Mesh(bodyGeo, mat);
+        bodyMesh.castShadow = true; bodyMesh.receiveShadow = true;
+        chassis.add(bodyMesh);
 
-        VehicleGenerator._addPart(chassis, cW, cH, cD, 0, chassisY, 0, mat);
+        // Matte charcoal Sprinter front bumper + grille + bumper LED extraljus bar + silver side step boards!
+        VehicleGenerator._addPart(chassis, cW * 1.03, 0.42 * S, 0.34 * S, 0, 0.62 * S, 2.66 * S, darkBumper);
+        VehicleGenerator._addPart(chassis, cW * 0.64, 0.38 * S, 0.10 * S, 0, 0.98 * S, 2.78 * S, darkBumper);
+        VehicleGenerator._addPart(chassis, 0.68 * S, 0.09 * S, 0.10 * S, 0, 0.78 * S, 2.84 * S, MATERIALS.vehicleHeadlight);
+        // Silver side running boards + rear step bumper
+        VehicleGenerator._addPart(chassis, 0.18 * S, 0.08 * S, 2.75 * S, cW * 0.5 + 0.06 * S, 0.44 * S, -0.35 * S, silverMat);
+        VehicleGenerator._addPart(chassis, 0.18 * S, 0.08 * S, 2.75 * S, -cW * 0.5 - 0.06 * S, 0.44 * S, -0.35 * S, silverMat);
+        VehicleGenerator._addPart(chassis, cW * 1.02, 0.24 * S, 0.36 * S, 0, 0.52 * S, -2.82 * S, darkBumper);
 
-        const cabH = 1.4 * S; const cabD = 3.8 * S;
-        const cabY = chassisY + (cH / 2) + (cabH / 2);
+        // Tall Sprinter side mirrors
+        VehicleGenerator._addPart(chassis, 0.24 * S, 0.34 * S, 0.16 * S, cW * 0.5 + 0.12 * S, 1.56 * S, 1.48 * S, darkBumper);
+        VehicleGenerator._addPart(chassis, 0.24 * S, 0.34 * S, 0.16 * S, -cW * 0.5 - 0.12 * S, 1.56 * S, 1.48 * S, darkBumper);
 
-        // Calculate roofY early for both the cross and the sirens
-        const roofY = cabY + (cabH / 2);
+        // Authentic VGR Swedish Ambulance full-flank livery (red-orange stripes + green/yellow Battenburg + blue Star of Life + AMBULANS)
+        const ambSideMat = getSwedishAmbulanceSideMat();
+        const ambSideL = new THREE.Mesh(new THREE.PlaneGeometry(4.45 * S, 1.82 * S), ambSideMat);
+        ambSideL.position.set(-cW * 0.5 - 0.012 * S, 1.44 * S, -0.42 * S);
+        ambSideL.rotation.y = -Math.PI / 2;
+        chassis.add(ambSideL);
 
-        VehicleGenerator._addPart(chassis, 2.0 * S, cabH, cabD, 0, cabY, -0.7 * S, mat);
+        const ambSideR = new THREE.Mesh(new THREE.PlaneGeometry(4.45 * S, 1.82 * S), ambSideMat);
+        ambSideR.position.set(cW * 0.5 + 0.012 * S, 1.44 * S, -0.42 * S);
+        ambSideR.rotation.y = Math.PI / 2;
+        chassis.add(ambSideR);
 
-        // Create a single, larger cross for the roof (Square aspect ratio handled by ui.ts)
-        const cross = createSignMesh("✚", 1.8 * S, 1.8 * S, '#ff0000', '#ffffff');
+        // Hood twin red stripes + blue Star of Life + 3 51 9330 (ref #1!)
+        const ambHood = new THREE.Mesh(new THREE.PlaneGeometry(1.75 * S, 0.82 * S), getSwedishAmbulanceHoodMat());
+        ambHood.rotation.x = -Math.PI / 2 + 0.18;
+        ambHood.position.set(0, 1.33 * S, 2.12 * S);
+        chassis.add(ambHood);
 
-        // Center on the cab roof (-0.7 * S is the cab center)
-        cross.position.set(0, roofY + 0.01 * S, -0.7 * S);
+        // Roof red cross
+        const cross = createSignMesh("✚", 1.75 * S, 1.75 * S, '#dc2626', '#ffffff');
+        cross.position.set(0, 2.43 * S, -0.95 * S);
         cross.rotation.x = -Math.PI / 2;
         chassis.add(cross);
 
-        VehicleGenerator._addWindow(chassis, 1.8 * S, 0.7 * S, 0.05 * S, 0, cabY, 1.2 * S);
-        VehicleGenerator._addWindow(chassis, 0.05 * S, 0.6 * S, 1.0 * S, 1.01 * S, cabY, 0.5 * S);
-        VehicleGenerator._addWindow(chassis, 0.05 * S, 0.6 * S, 1.0 * S, -1.01 * S, cabY, 0.5 * S);
-        VehicleGenerator._addWindow(chassis, 0.05 * S, 0.8 * S, 1.5 * S, 1.01 * S, cabY, -1.5 * S);
-        VehicleGenerator._addWindow(chassis, 0.05 * S, 0.8 * S, 1.5 * S, -1.01 * S, cabY, -1.5 * S);
+        // Flush raked Sprinter windshield + front cab door windows + rear twin door windows
+        addSlopedWindow(chassis, cW * 0.86, 1.70 * S, 1.40 * S, 1.07 * S, 2.34 * S, 1);
+        for (const sx of [-1, 1]) {
+            const wx = sx * (cW * 0.5 + 0.008 * S);
+            VehicleGenerator._addWindow(chassis, 0.03 * S, 0.72 * S, 0.92 * S, wx, 1.82 * S, 1.10 * S);
+        }
+        VehicleGenerator._addWindow(chassis, 0.80 * S, 0.68 * S, 0.05 * S, 0.48 * S, 1.86 * S, -2.79 * S);
+        VehicleGenerator._addWindow(chassis, 0.80 * S, 0.68 * S, 0.05 * S, -0.48 * S, 1.86 * S, -2.79 * S);
+        VehicleGenerator._addPart(chassis, 0.06 * S, 1.75 * S, 0.05 * S, 0, 1.45 * S, -2.79 * S, darkBumper);
 
-        VehicleGenerator._addPart(chassis, 0.95 * S, 1.2 * S, 0.05 * S, 0.5 * S, cabY, -2.6 * S, mat);
-        VehicleGenerator._addPart(chassis, 0.95 * S, 1.2 * S, 0.05 * S, -0.5 * S, cabY, -2.6 * S, mat);
+        // Swedish plate XOL 61P (ref #1!)
+        const plateMat = getSwedishPlateMaterial('XOL 61P');
+        VehicleGenerator._addPart(chassis, 0.58 * S, 0.15 * S, 0.03 * S, 0, 0.56 * S, 2.84 * S, plateMat);
+        VehicleGenerator._addPart(chassis, 0.58 * S, 0.15 * S, 0.03 * S, 0, 0.88 * S, -2.80 * S, plateMat);
 
-        VehicleGenerator._addTires(root, 4, 0.45 * S, 0.5 * S, 1.15 * S, 1.6 * S, -1.8 * S);
-
-        VehicleGenerator._addSirens(chassis, root, 0, roofY, 0.8 * S, true);
-
-        VehicleGenerator._addLights(chassis, root, cW, cH, cD, chassisY);
-        VehicleGenerator._addBrakeLights(chassis, root, cW, cH, cD, chassisY);
+        VehicleGenerator._addTires(root, 4, 0.44 * S, 0.40 * S, 1.10 * S, 1.74 * S, -1.68 * S);
+        // Integrated aero blue/red roof lightbar at front brow of Sprinter roof!
+        VehicleGenerator._addSirens(chassis, root, 0, 2.38 * S, 0.85 * S, true);
+        VehicleGenerator._addLights(chassis, root, cW, 0.62 * S, cD, chassisY + 0.12 * S);
+        VehicleGenerator._addBrakeLights(chassis, root, cW, 0.62 * S, cD, chassisY + 0.12 * S);
 
         return VehicleGenerator._finalize(root);
     },
@@ -876,38 +1404,92 @@ export const VehicleGenerator = {
         root.add(chassis);
         root.userData.chassis = chassis;
 
-        const mat = VehicleGenerator._getVehicleMaterial(colorOverride ?? 0xcc2222);
+        // Weathered bumped red agricultural tractor enamel (Volvo BM / Massey-style!)
+        const mat = VehicleGenerator._getVehicleMaterial(colorOverride ?? 0xb8221e, true);
+        const darkMetal = MATERIALS.blackMetal;
 
-        const cW = 1.4 * S; const cH = 0.8 * S; const cD = 1.5 * S;
-        const groundClearance = 0.6 * S;
-        const bonnetY = groundClearance + (cH / 2);
+        // Heavy lower iron engine block / axle beam frame
+        VehicleGenerator._addPart(chassis, 0.95 * S, 0.48 * S, 2.75 * S, 0, 0.68 * S, 0.25 * S, darkMetal);
+        // Front bumper counterweight
+        VehicleGenerator._addPart(chassis, 1.18 * S, 0.34 * S, 0.32 * S, 0, 0.72 * S, 1.72 * S, darkMetal);
 
-        VehicleGenerator._addPart(chassis, cW, cH, cD, 0, bonnetY, 0.5 * S, mat);
+        // Long sculpted red engine hood + radiator grille + side louver vents
+        const cW = 1.18 * S; const cH = 0.82 * S; const cD = 1.75 * S;
+        const bonnetY = 1.26 * S;
+        VehicleGenerator._addPart(chassis, cW, cH, cD, 0, bonnetY, 0.72 * S, mat);
+        VehicleGenerator._addPart(chassis, cW * 0.82, cH * 0.72, 0.08 * S, 0, bonnetY, 1.61 * S, darkMetal);
+        // Side cooling vents
+        VehicleGenerator._addPart(chassis, 0.05 * S, 0.34 * S, 1.05 * S, cW * 0.5 + 0.01 * S, bonnetY, 0.78 * S, darkMetal);
+        VehicleGenerator._addPart(chassis, 0.05 * S, 0.34 * S, 1.05 * S, -cW * 0.5 - 0.01 * S, bonnetY, 0.78 * S, darkMetal);
 
-        const cabH = 1.8 * S;
-        const cabY = groundClearance + (cabH / 2) + 0.2 * S;
-        VehicleGenerator._addPart(chassis, 1.8 * S, cabH, 1.2 * S, 0, cabY, -0.65 * S, mat);
+        // Vertical black exhaust stack + angled rain cap on right side of hood
+        const stack = new THREE.Mesh(SHARED_GEOMETRIES.tire12, darkMetal);
+        stack.scale.set(0.065 * S, 1.15 * S, 0.065 * S);
+        stack.position.set(0.58 * S, 2.12 * S, 0.95 * S);
+        stack.castShadow = true;
+        chassis.add(stack);
 
-        VehicleGenerator._addWindow(chassis, 1.6 * S, 1.0 * S, 0.05 * S, 0, cabY, -0.05 * S);
-        VehicleGenerator._addWindow(chassis, 0.05 * S, 1.0 * S, 0.8 * S, 0.9 * S, cabY, -0.65 * S);
-        VehicleGenerator._addWindow(chassis, 0.05 * S, 1.0 * S, 0.8 * S, -0.9 * S, cabY, -0.65 * S);
+        // Glazed 4-post ROPS safety cab with dark roof + amber rotating work beacon
+        const cabH = 1.55 * S;
+        const cabD = 1.38 * S;
+        const cabW = 1.56 * S;
+        const cabZ = -0.68 * S;
+        const cabY = 1.75 * S;
+        VehicleGenerator._addPart(chassis, cabW, 0.42 * S, cabD, 0, 1.18 * S, cabZ, mat); // Lower cab tub
+        VehicleGenerator._addPart(chassis, cabW * 1.06, 0.14 * S, cabD * 1.08, 0, cabY + cabH * 0.5 + 0.06 * S, cabZ, darkMetal); // Roof cap
+        // 4 sturdy ROPS corner pillars
+        for (const px of [-cabW * 0.46, cabW * 0.46]) {
+            for (const pz of [cabZ - cabD * 0.46, cabZ + cabD * 0.46]) {
+                VehicleGenerator._addPart(chassis, 0.11 * S, cabH, 0.11 * S, px, cabY, pz, darkMetal);
+            }
+        }
+        // Flush wrap-around cab glass (front, rear, left, right)
+        VehicleGenerator._addWindow(chassis, cabW * 0.86, 0.98 * S, 0.05 * S, 0, cabY + 0.12 * S, cabZ + cabD * 0.5);
+        VehicleGenerator._addWindow(chassis, cabW * 0.86, 0.98 * S, 0.05 * S, 0, cabY + 0.12 * S, cabZ - cabD * 0.5);
+        VehicleGenerator._addWindow(chassis, 0.05 * S, 0.98 * S, cabD * 0.84, cabW * 0.5, cabY + 0.12 * S, cabZ);
+        VehicleGenerator._addWindow(chassis, 0.05 * S, 0.98 * S, cabD * 0.84, -cabW * 0.5, cabY + 0.12 * S, cabZ);
 
+        // Heavy red rear mudguards / fenders arching over huge rear tires
+        VehicleGenerator._addPart(chassis, 0.62 * S, 0.12 * S, 1.35 * S, 1.08 * S, 1.68 * S, -0.78 * S, mat);
+        VehicleGenerator._addPart(chassis, 0.62 * S, 0.12 * S, 1.35 * S, -1.08 * S, 1.68 * S, -0.78 * S, mat);
+
+        // Rear 3-point hitch arms + license plate
+        VehicleGenerator._addPart(chassis, 0.10 * S, 0.10 * S, 0.65 * S, 0.38 * S, 0.65 * S, -1.52 * S, darkMetal);
+        VehicleGenerator._addPart(chassis, 0.10 * S, 0.10 * S, 0.65 * S, -0.38 * S, 0.65 * S, -1.52 * S, darkMetal);
+        VehicleGenerator._addPart(chassis, 0.50 * S, 0.14 * S, 0.03 * S, 0, 1.18 * S, cabZ - cabD * 0.5 - 0.03 * S, getSwedishPlateMaterial('TRK 404'));
+
+        // Amber roof beacon
+        const beacon = new THREE.Mesh(SHARED_GEOMETRIES.sphere, new THREE.MeshStandardMaterial({ color: 0xffaa00, emissive: 0xff7700, emissiveIntensity: 1.8 }));
+        beacon.scale.setScalar(0.14 * S);
+        beacon.position.set(0, cabY + cabH * 0.5 + 0.22 * S, cabZ);
+        chassis.add(beacon);
+
+        // Deep-chevron off-road bumped tires + yellow agricultural steel rims!
+        const offroadTireMat = getTireMaterial(true);
+        const rimMat = getRimMaterial(true);
         const addT = (isFront: boolean, tx: number, tz: number) => {
             const geo = isFront ? SHARED_GEOMETRIES.tire12 : SHARED_GEOMETRIES.tire16;
-            const m = new THREE.Mesh(geo, MATERIALS.vehicleTire);
+            const r = (isFront ? 0.48 : 0.84) * S;
+            const w = (isFront ? 0.38 : 0.68) * S;
+            const m = new THREE.Mesh(geo, offroadTireMat);
             m.rotation.z = Math.PI / 2;
-            const r = (isFront ? 0.45 : 0.8) * S;
-            const w = (isFront ? 0.45 : 0.7) * S;
             m.scale.set(r, w, r);
             m.position.set(tx * S, r, tz * S);
             m.castShadow = true;
             root.add(m);
+
+            const rim = new THREE.Mesh(SHARED_GEOMETRIES.tire12, rimMat);
+            rim.rotation.z = Math.PI / 2;
+            rim.scale.set(r * 0.56, w * 1.04, r * 0.56);
+            rim.position.set(tx * S, r, tz * S);
+            root.add(rim);
         };
 
-        addT(true, 0.85, 1.4); addT(true, -0.85, 1.4);
-        addT(false, 1.1, -0.8); addT(false, -1.1, -0.8);
+        addT(true, 0.88, 1.32); addT(true, -0.88, 1.32);
+        addT(false, 1.12, -0.78); addT(false, -1.12, -0.78);
 
-        VehicleGenerator._addLights(chassis, root, cW, cH, cD, bonnetY, 0.5 * S);
+        VehicleGenerator._addLights(chassis, root, cW, cH, cD, bonnetY, 0.72 * S);
+        VehicleGenerator._addBrakeLights(chassis, root, 1.56 * S, 0.42 * S, 2.75 * S, 1.18 * S);
 
         return VehicleGenerator._finalize(root);
     },
@@ -918,33 +1500,115 @@ export const VehicleGenerator = {
         root.add(chassis);
         root.userData.chassis = chassis;
 
-        const mat = VehicleGenerator._getVehicleMaterial(colorOverride ?? 0x4a5c4a);
+        const mat = VehicleGenerator._getVehicleMaterial(colorOverride ?? 0x3b4d3b, true);
+        const darkMetal = MATERIALS.blackMetal;
+        const steelMat = MATERIALS.steel || darkMetal;
 
-        const cW = 2.6 * S; const cH = 0.8 * S; const cD = 12.0 * S;
-        const groundClearance = 0.6 * S;
+        const cW = 2.6 * S; const cH = 0.78 * S; const cD = 12.0 * S;
+        const groundClearance = 0.62 * S;
         const chassisY = groundClearance + (cH / 2);
 
-        VehicleGenerator._addPart(chassis, cW, cH, cD, 0, chassisY, 0, mat);
+        // Heavy steel chassis rails + flatbed deck
+        VehicleGenerator._addPart(chassis, cW, cH * 0.65, cD, 0, chassisY, 0, darkMetal);
+        VehicleGenerator._addPart(chassis, cW * 1.04, 0.34 * S, 0.32 * S, 0, groundClearance + 0.18 * S, cD * 0.5 + 0.10 * S, darkMetal);
+        VehicleGenerator._addPart(chassis, cW * 1.02, 0.28 * S, 0.24 * S, 0, groundClearance + 0.16 * S, -cD * 0.5 - 0.08 * S, darkMetal);
 
-        const cabH = 1.8 * S;
-        const cabY = chassisY + (cH / 2) + (cabH / 2);
-        VehicleGenerator._addPart(chassis, 2.4 * S, cabH, 2.5 * S, 0, cabY, 4.7 * S, mat);
+        // Tall Scania/Volvo forestry truck cab
+        const cabH = 1.95 * S;
+        const cabD = 2.6 * S;
+        const cabZ = 4.68 * S;
+        const cabY = chassisY + (cH * 0.325) + (cabH / 2);
+        VehicleGenerator._addPart(chassis, 2.46 * S, cabH, cabD, 0, cabY, cabZ, mat);
+        // Slatted front radiator grille + sun visor above windshield
+        VehicleGenerator._addPart(chassis, 1.92 * S, 0.75 * S, 0.10 * S, 0, chassisY + 0.62 * S, cabZ + cabD * 0.5 + 0.03 * S, darkMetal);
+        VehicleGenerator._addPart(chassis, 2.48 * S, 0.16 * S, 0.34 * S, 0, cabY + cabH * 0.44, cabZ + cabD * 0.5 + 0.16 * S, darkMetal);
+        // Side mirrors
+        VehicleGenerator._addPart(chassis, 0.24 * S, 0.42 * S, 0.14 * S, 1.38 * S, cabY + 0.12 * S, cabZ + 0.85 * S, darkMetal);
+        VehicleGenerator._addPart(chassis, 0.24 * S, 0.42 * S, 0.14 * S, -1.38 * S, cabY + 0.12 * S, cabZ + 0.85 * S, darkMetal);
+        // Twin chrome vertical exhaust stacks behind cab
+        for (const sx of [-1.18 * S, 1.18 * S]) {
+            const stack = new THREE.Mesh(SHARED_GEOMETRIES.tire12, steelMat);
+            stack.scale.set(0.08 * S, 2.2 * S, 0.08 * S);
+            stack.position.set(sx, cabY + 0.35 * S, cabZ - cabD * 0.5 - 0.16 * S);
+            chassis.add(stack);
+        }
 
-        VehicleGenerator._addWindow(chassis, 2.0 * S, 1.0 * S, 0.05 * S, 0, cabY + 0.1 * S, 5.96 * S);
-        VehicleGenerator._addWindow(chassis, 0.05 * S, 1.0 * S, 1.2 * S, 1.21 * S, cabY + 0.1 * S, 4.7 * S);
-        VehicleGenerator._addWindow(chassis, 0.05 * S, 1.0 * S, 1.2 * S, -1.21 * S, cabY + 0.1 * S, 4.7 * S);
+        // Flush cab windows
+        VehicleGenerator._addWindow(chassis, 2.10 * S, 0.88 * S, 0.06 * S, 0, cabY + 0.28 * S, cabZ + cabD * 0.5 + 0.01 * S);
+        VehicleGenerator._addWindow(chassis, 0.06 * S, 0.82 * S, 1.35 * S, 1.24 * S, cabY + 0.28 * S, cabZ + 0.15 * S);
+        VehicleGenerator._addWindow(chassis, 0.06 * S, 0.82 * S, 1.35 * S, -1.24 * S, cabY + 0.28 * S, cabZ + 0.15 * S);
 
-        VehicleGenerator._addTires(root, 6, 0.6 * S, 0.6 * S, 1.3 * S, 4.5 * S, -4.5 * S, -3.0 * S);
+        // 4 heavy steel U-shaped log bunks ("timmerbankar") cradling the timber load!
+        const bunkMat = VehicleGenerator._getVehicleMaterial(0xb42b22, true);
+        for (const bz of [2.4 * S, 0.0, -2.4 * S, -4.8 * S]) {
+            VehicleGenerator._addPart(chassis, cW * 1.02, 0.20 * S, 0.22 * S, 0, chassisY + 0.34 * S, bz, bunkMat);
+            VehicleGenerator._addPart(chassis, 0.14 * S, 1.85 * S, 0.18 * S, cW * 0.50, chassisY + 1.25 * S, bz, bunkMat);
+            VehicleGenerator._addPart(chassis, 0.14 * S, 1.85 * S, 0.18 * S, -cW * 0.50, chassisY + 1.25 * S, bz, bunkMat);
+        }
+
+        // Swedish license plates
+        const plateMat = getSwedishPlateMaterial('LOG 880');
+        VehicleGenerator._addPart(chassis, 0.64 * S, 0.16 * S, 0.03 * S, 0, groundClearance + 0.20 * S, cD * 0.5 + 0.28 * S, plateMat);
+        VehicleGenerator._addPart(chassis, 0.64 * S, 0.16 * S, 0.03 * S, 0, groundClearance + 0.18 * S, -cD * 0.5 - 0.22 * S, plateMat);
+
+        VehicleGenerator._addTires(root, 6, 0.60 * S, 0.52 * S, 1.28 * S, 4.5 * S, -4.5 * S, -3.0 * S, true);
         VehicleGenerator._addLights(chassis, root, cW, cH, cD, chassisY);
         VehicleGenerator._addBrakeLights(chassis, root, cW, cH, cD, chassisY);
 
-        import('./ObjectGenerator').then(({ ObjectGenerator }) => {
-            const logs = ObjectGenerator.createTimberPile(1.0);
-            logs.position.set(0, chassisY + (cH / 2) + 0.2 * S, -1.5 * S);
-            logs.rotation.set(0, Math.PI, 0);
-            logs.scale.set(1.5 * S, 1.5 * S, 1.5 * S);
-            chassis.add(logs);
-        });
+        // Full synchronous stacked pine/spruce timber load resting cleanly inside the 4 red steel log bunks!
+        const barkMat = MATERIALS.treeTrunk || new THREE.MeshStandardMaterial({ color: 0x4b3626, roughness: 0.92 });
+        const cutEndMat = new THREE.MeshStandardMaterial({ color: 0xc9a87c, roughness: 0.85, userData: { isSharedAsset: true } });
+        const logLen = 8.4 * S;
+        const logR = 0.25 * S;
+        const logCenterZ = -1.35 * S;
+        const baseLogY = chassisY + 0.44 * S + logR;
+        const logGeos: THREE.BufferGeometry[] = [];
+        const endGeos: THREE.BufferGeometry[] = [];
+
+        // 3 stacked rows (4 + 4 + 3 = 11 heavy logs) filling the width between the red bunks
+        const rows: Array<{ count: number; yOff: number }> = [
+            { count: 4, yOff: 0 },
+            { count: 4, yOff: logR * 1.82 },
+            { count: 3, yOff: logR * 3.64 }
+        ];
+        for (let r = 0; r < rows.length; r++) {
+            const { count, yOff } = rows[r];
+            const spacing = logR * 2.08;
+            const startX = -((count - 1) * spacing) * 0.5;
+            for (let k = 0; k < count; k++) {
+                const lx = startX + k * spacing;
+                const ly = baseLogY + yOff;
+                const zJitter = ((r * 5 + k * 3) % 5 - 2) * 0.14 * S;
+                const thisLen = logLen + ((k % 3) - 1) * 0.22 * S;
+
+                const cyl = new THREE.CylinderGeometry(logR * 0.94, logR, thisLen, 8);
+                cyl.rotateX(Math.PI / 2);
+                cyl.translate(lx, ly, logCenterZ + zJitter);
+                logGeos.push(cyl);
+
+                // Pale freshly-sawn wood end caps on front & back of each log
+                for (const dir of [-1, 1]) {
+                    const cap = new THREE.CylinderGeometry(logR * 0.86, logR * 0.86, 0.04 * S, 8);
+                    cap.rotateX(Math.PI / 2);
+                    cap.translate(lx, ly, logCenterZ + zJitter + dir * (thisLen * 0.5 + 0.01 * S));
+                    endGeos.push(cap);
+                }
+            }
+        }
+        const mergedLogs = BufferGeometryUtils.mergeGeometries(logGeos, false);
+        for (let i = 0; i < logGeos.length; i++) logGeos[i].dispose();
+        if (mergedLogs) {
+            const logsMesh = new THREE.Mesh(mergedLogs, barkMat);
+            logsMesh.castShadow = true;
+            logsMesh.receiveShadow = true;
+            chassis.add(logsMesh);
+        }
+        const mergedEnds = BufferGeometryUtils.mergeGeometries(endGeos, false);
+        for (let i = 0; i < endGeos.length; i++) endGeos[i].dispose();
+        if (mergedEnds) {
+            const endsMesh = new THREE.Mesh(mergedEnds, cutEndMat);
+            chassis.add(endsMesh);
+        }
 
         return VehicleGenerator._finalize(root);
     },
@@ -961,17 +1625,26 @@ export const VehicleGenerator = {
 
     // --- INTERNAL HELPERS ---
 
-    _getVehicleMaterial: (color: number) => {
-        if (!vehicleBodyCache[color]) {
+    _getVehicleMaterial: (color: number, offroadBump: boolean = false) => {
+        const key = offroadBump ? (color + 0x1000000) : color;
+        if (!vehicleBodyCache[key]) {
             const mat = patchWinterSnowMaterial(
                 (MATERIALS.vehicleBody as THREE.MeshStandardMaterial).clone(),
                 { threshold: 0.65, softness: 0.18, strength: 0.82 }
             );
             mat.color.setHex(color);
+            if (offroadBump) {
+                const bump = getOffroadMetalBumpTex();
+                if (bump) {
+                    mat.bumpMap = bump;
+                    mat.bumpScale = 0.065;
+                    mat.roughness = 0.72;
+                }
+            }
             mat.userData.isSharedAsset = true;
-            vehicleBodyCache[color] = mat;
+            vehicleBodyCache[key] = mat;
         }
-        return vehicleBodyCache[color];
+        return vehicleBodyCache[key];
     },
 
     _addPart: (group: THREE.Group, w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material) => {
@@ -992,14 +1665,23 @@ export const VehicleGenerator = {
         return mesh;
     },
 
-    _addTires: (group: THREE.Group, count: number, radius: number, width: number, x: number, z: number, rearZ: number, midZ?: number) => {
+    _addTires: (group: THREE.Group, count: number, radius: number, width: number, x: number, z: number, rearZ: number, midZ?: number, offroad: boolean = false) => {
+        const tireMat = getTireMaterial(offroad);
+        const rimMat = getRimMaterial(false);
         const addT = (tx: number, tz: number) => {
-            const m = new THREE.Mesh(SHARED_GEOMETRIES.tire16, MATERIALS.vehicleTire);
+            const m = new THREE.Mesh(SHARED_GEOMETRIES.tire16, tireMat);
             m.rotation.z = Math.PI / 2;
             m.scale.set(radius, width, radius);
             m.position.set(tx, radius, tz);
             m.castShadow = true;
             group.add(m);
+
+            // Recessed metallic alloy rim / hubcap
+            const rim = new THREE.Mesh(SHARED_GEOMETRIES.tire12, rimMat);
+            rim.rotation.z = Math.PI / 2;
+            rim.scale.set(radius * 0.56, width * 1.04, radius * 0.56);
+            rim.position.set(tx, radius, tz);
+            group.add(rim);
         };
         addT(x, z); addT(-x, z);
         addT(x, rearZ); addT(-x, rearZ);

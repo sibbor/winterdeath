@@ -48,6 +48,7 @@ const TouchController: React.FC<TouchControllerProps> = React.memo(({ inputState
     // Touch tracking (uses refs to avoid re-renders)
     const leftTouchId = useRef<number | null>(null);
     const rightTouchId = useRef<number | null>(null);
+    const isDrivingRef = useRef<boolean>(false);
 
     // Pre-allocated objects for touch tracking (Zero-GC lazy initialized)
     const leftCenter = useRef<{ x: number; y: number }>();
@@ -71,20 +72,21 @@ const TouchController: React.FC<TouchControllerProps> = React.memo(({ inputState
         let prevVisible: boolean | null = null;
         let prevDriving: boolean | null = null;
 
-        return HudStore.subscribe((state) => {
+        const applyHudState = (state: { hudVisible: boolean; isDriving: boolean }) => {
             const visible = state.hudVisible;
             const driving = state.isDriving;
             if (visible === prevVisible && driving === prevDriving) return;
             prevVisible = visible;
             prevDriving = driving;
+            isDrivingRef.current = driving;
 
             // Opacity on root
             if (rootRef.current) rootRef.current.style.opacity = visible ? '1' : '0';
 
-            // pointer-events on interactive zones (disable right aim/fire zone while driving)
+            // Keep BOTH left (gas/brake) and right (steering wheel) touch zones active while driving!
             const pe = visible ? 'auto' : 'none';
             if (leftZoneRef.current) leftZoneRef.current.style.pointerEvents = pe;
-            if (rightZoneRef.current) rightZoneRef.current.style.pointerEvents = (visible && !driving) ? 'auto' : 'none';
+            if (rightZoneRef.current) rightZoneRef.current.style.pointerEvents = pe;
             if (pauseZoneRef.current) pauseZoneRef.current.style.pointerEvents = pe;
             if (actionZoneRef.current) actionZoneRef.current.style.pointerEvents = pe;
             if (debugCamZoneRef.current) debugCamZoneRef.current.style.pointerEvents = pe;
@@ -94,11 +96,8 @@ const TouchController: React.FC<TouchControllerProps> = React.memo(({ inputState
             if (reloadBtnRef.current) reloadBtnRef.current.style.display = combatBtnDisplay;
             if (dodgeBtnRef.current) dodgeBtnRef.current.style.display = combatBtnDisplay;
 
-            // Reset right stick / firing when entering vehicle or hiding HUD
+            // Stop firing when entering vehicle or hiding HUD (without blocking right stick steering!)
             if (!visible || driving) {
-                rightTouchId.current = null;
-                if (inputState?.joystickAim) inputState.joystickAim.set(0, 0);
-                if (rightStickContainerRef.current) rightStickContainerRef.current.style.display = 'none';
                 const inputManager = (window as any).inputManager;
                 if (inputManager) {
                     inputManager.handleVirtualAction(InputAction.FIRE, false);
@@ -107,13 +106,19 @@ const TouchController: React.FC<TouchControllerProps> = React.memo(({ inputState
                 }
             }
 
-            // Reset left stick when HUD hides
+            // Reset sticks only when HUD hides
             if (!visible) {
                 leftTouchId.current = null;
+                rightTouchId.current = null;
                 if (inputState?.joystickMove) inputState.joystickMove.set(0, 0);
+                if (inputState?.joystickAim) inputState.joystickAim.set(0, 0);
                 if (leftStickContainerRef.current) leftStickContainerRef.current.style.display = 'none';
+                if (rightStickContainerRef.current) rightStickContainerRef.current.style.display = 'none';
             }
-        });
+        };
+
+        applyHudState(HudStore.getState());
+        return HudStore.subscribe(applyHudState);
     }, [inputState]);
 
     /**
@@ -277,12 +282,14 @@ const TouchController: React.FC<TouchControllerProps> = React.memo(({ inputState
                     const ny = dy * invDist;
                     inputState.joystickAim.set(nx * normMag, ny * normMag);
 
-                    // Fire trigger logic synced instantly into engine state pipeline context
-                    const inputManager = (window as any).inputManager;
-                    if (inputManager) {
-                        inputManager.handleVirtualAction(InputAction.FIRE, dist > 8);
-                    } else {
-                        inputState.actions[InputAction.FIRE] = dist > 8 ? 1 : 0;
+                    // Fire trigger logic synced instantly into engine state pipeline context (disabled while driving — right stick steers!)
+                    if (!isDrivingRef.current) {
+                        const inputManager = (window as any).inputManager;
+                        if (inputManager) {
+                            inputManager.handleVirtualAction(InputAction.FIRE, dist > 8);
+                        } else {
+                            inputState.actions[InputAction.FIRE] = dist > 8 ? 1 : 0;
+                        }
                     }
 
                     if (rightStickKnobRef.current) {

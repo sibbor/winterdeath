@@ -891,7 +891,7 @@ export const PoiGenerator = {
         hedgeMesh.receiveShadow = true;
         group.add(hedgeMesh);
 
-        // Built-in "CAFÉ 9:an" signs (courtyard +Z and street -Z)
+        // Built-in "CAFÉ 9:an" sign facing courtyard (+Z only; rear wall sign removed)
         const cafeSignTex = getPoiTextSignTexture('cafe9an', 'CAFÉ 9:an', '#241c18', '#ffbb55', '#b24134', 512, 128, 64);
         const signMat = cafeSignTex
             ? new THREE.MeshStandardMaterial({ map: cafeSignTex, emissive: 0xff9933, emissiveMap: cafeSignTex, emissiveIntensity: 0.4, roughness: 0.4 })
@@ -899,9 +899,6 @@ export const PoiGenerator = {
         const signCourtyard = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.05, 0.22), signMat);
         signCourtyard.position.set(0, 3.85, -0.36);
         group.add(signCourtyard);
-        const signBack = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.05, 0.22), signMat);
-        signBack.position.set(0, 6.9, -6.04);
-        group.add(signBack);
 
         // Merge geometry buckets
         const addBucket = (geos: THREE.BufferGeometry[], mat: THREE.Material, cast = true, receive = true) => {
@@ -1359,20 +1356,18 @@ export const PoiGenerator = {
         tUpperWall.translate(tX, 9.1, 0);
         wallGeos.push(tUpperWall);
 
-        // North rear enclosing wall of stairwell (-Z)
-        const tNorthWall = new THREE.BoxGeometry(tW, 6.3, 0.3);
-        tNorthWall.translate(tX, 4.45, -tD * 0.5 + 0.15);
-        wallGeos.push(tNorthWall);
-
-        // Hollow outer mid-level floor band (so interior staircase remains visible through glass!)
+        // Hollow outer mid-level floor band (east, south & north — so interior staircase is visible through glass on all 3 sides!)
         const tMidEast = new THREE.BoxGeometry(0.24, 0.44, tD + 0.16);
         tMidEast.translate(tRight - 0.04, 4.9, 0);
         wallGeos.push(tMidEast);
         const tMidSouth = new THREE.BoxGeometry(tW + 0.16, 0.44, 0.24);
         tMidSouth.translate(tX, 4.9, tD * 0.5 - 0.04);
         wallGeos.push(tMidSouth);
+        const tMidNorth = new THREE.BoxGeometry(tW + 0.16, 0.44, 0.24);
+        tMidNorth.translate(tX, 4.9, -tD * 0.5 + 0.04);
+        wallGeos.push(tMidNorth);
 
-        // Hollow white lower spandrel panels under ground-floor glass (east & south, clear of entrance door)
+        // Hollow white lower spandrel panels under ground-floor glass (east, south & north)
         const tSpandrelEast = new THREE.BoxGeometry(0.22, 1.15, tD + 0.08);
         tSpandrelEast.translate(tRight - 0.05, 1.88, 0);
         wallGeos.push(tSpandrelEast);
@@ -1380,19 +1375,19 @@ export const PoiGenerator = {
         const tSpandrelSouth = new THREE.BoxGeometry(southSpandrelW, 1.15, 0.22);
         tSpandrelSouth.translate(tRight - southSpandrelW * 0.5 + 0.04, 1.88, tD * 0.5 - 0.05);
         wallGeos.push(tSpandrelSouth);
+        const tSpandrelNorth = new THREE.BoxGeometry(tW + 0.08, 1.15, 0.22);
+        tSpandrelNorth.translate(tX, 1.88, -tD * 0.5 + 0.05);
+        wallGeos.push(tSpandrelNorth);
 
         // Dark flat roof cap over the stairwell
         const tCap = new THREE.BoxGeometry(tW + 0.45, 0.32, tD + 0.45);
         tCap.translate(tX, tH + 0.16, 0);
         metalGeos.push(tCap);
 
-        // Warm lit interior stairwell surfaces (west wall, north wall, ceiling, ground floor)
+        // Warm lit interior stairwell surfaces (west wall, ceiling, ground floor — north wall is now transparent glass!)
         const intWest = new THREE.BoxGeometry(0.14, 6.3, tD - 0.4);
         intWest.translate(tLeft + 0.08, 4.45, 0);
         stairIntGeos.push(intWest);
-        const intNorth = new THREE.BoxGeometry(tW - 0.3, 6.3, 0.14);
-        intNorth.translate(tX, 4.45, -tD * 0.5 + 0.36);
-        stairIntGeos.push(intNorth);
         const intCeiling = new THREE.BoxGeometry(tW - 0.3, 0.14, tD - 0.4);
         intCeiling.translate(tX, 7.56, 0);
         stairIntGeos.push(intCeiling);
@@ -1472,13 +1467,29 @@ export const PoiGenerator = {
         stairPointLight.castShadow = false;
         group.add(stairPointLight);
 
-        // Transparent glazed curtain walls wrapped around +X (east end) and +Z (street side)
+        // Transparent glazed curtain walls wrapped around +X (east end), +Z (street side) AND -Z (rear side)
         const eastGlass = new THREE.BoxGeometry(0.10, 5.15, tD - 0.4);
         eastGlass.translate(tRight - 0.04, 5.02, 0);
         stairGlassGeos.push(eastGlass);
         const southGlass = new THREE.BoxGeometry(tW - 0.4, 5.15, 0.10);
         southGlass.translate(tX, 5.02, tD * 0.5 - 0.04);
         stairGlassGeos.push(southGlass);
+        const northGlass = new THREE.BoxGeometry(tW - 0.4, 5.15, 0.10);
+        northGlass.translate(tX, 5.02, -tD * 0.5 + 0.04);
+        stairGlassGeos.push(northGlass);
+
+        // Red-framed window mullions on rear side (-Z) matching the front stairwell facade
+        const nZ = -tD * 0.5 - 0.08;
+        for (const mx of [tX - tW * 0.5 + 0.3, tX - 1.3, tX + 1.4, tX + tW * 0.5 - 0.3]) {
+            const mv = new THREE.BoxGeometry(0.18, 5.3, 0.16);
+            mv.translate(mx, 5.0, nZ);
+            redGeos.push(mv);
+        }
+        for (const my of [2.45, 3.7, 5.15, 6.4, 7.6]) {
+            const mh = new THREE.BoxGeometry(tW - 0.2, 0.14, 0.16);
+            mh.translate(tX, my, nZ);
+            redGeos.push(mh);
+        }
 
         // Iconic red-framed window mullions on east gable (+X)
         const eX = tX + tW * 0.5 + 0.08;

@@ -261,11 +261,11 @@ export class NpcSystem implements System {
             });
         }
 
-        // 2. Spawn Upgrade Stations (with optional generator-controlled lamp for Sector 1!)
+        // 2. Spawn Upgrade Stations (with optional standalone workbench visual / generator-controlled lamp)
         for (let i = 0; i < cfg.stations.length; i++) {
             const stDef = cfg.stations[i];
             const st: RuntimeStation = { def: stDef };
-            if (stDef.requiresGeneratorLight) {
+            if (stDef.requiresGeneratorLight || stDef.spawnWorkbenchVisual) {
                 const gy = getY(stDef.x, stDef.z);
                 const benchGroup = this.createFieldWorkbenchVisual();
                 benchGroup.userData.isNpc = true;
@@ -275,6 +275,11 @@ export class NpcSystem implements System {
                 st.benchGroup = benchGroup;
                 st.lampLight = benchGroup.userData.lampLight as THREE.PointLight;
                 st.lampBulb = benchGroup.userData.lampBulb as THREE.Mesh;
+                // Standalone field workbenches without generator dependency stay warmly lit
+                if (!stDef.requiresGeneratorLight && st.lampLight && st.lampBulb) {
+                    st.lampLight.intensity = 5.5;
+                    (st.lampBulb.material as THREE.MeshStandardMaterial).emissiveIntensity = 2.4;
+                }
             }
             this.stations.push(st);
         }

@@ -174,6 +174,9 @@ export const VehicleManager = {
         state.vehicle.type = def.type;
         state.vehicle.active = true;
         state.vehicle.engineState = VehicleEngineState.RUNNING;
+        // Never keep swimming/wading state after boarding a boat/vehicle!
+        state.player.isSwimming = false;
+        state.player.isWading = false;
 
         // Link reference values
         state.vehicle.velocity = vState.velocity;

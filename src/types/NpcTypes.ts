@@ -131,6 +131,8 @@ export interface UpgradeStationDef {
     label: LocalizedText;
     /** Sector 1 military workbench lamp: only lights up when generator is running */
     requiresGeneratorLight?: boolean;
+    /** Spawn a standalone 3D field workbench + lamp mesh at this station's coordinates */
+    spawnWorkbenchVisual?: boolean;
 }
 
 export interface SpecialWeaponPickupDef {

@@ -124,6 +124,12 @@ export const en = {
         mv_zombies: "Zombies",
         mv_bosses: "Bosses",
         mv_weapons: "Weapons",
+        mv_vehicles: "Vehicles",
+        mv_vehicle_start: "Start",
+        mv_vehicle_gas: "Accelerate",
+        mv_vehicle_brake: "Brake",
+        mv_vehicle_horn: "Horn",
+        mv_vehicle_seat: "Seat",
         mv_pois: "POI",
         mv_collectibles: "Collectibles",
         mv_auto_rotate: "Auto-Rotate",
@@ -1340,5 +1346,15 @@ export const en = {
         "3_28": "We made it, Robert. Everyone is here.",
         "3_29": "Just drive, Dad! Don't look back.",
         "3_30": "We'll find a new tomorrow. Together."
+    },
+    vehicles: {
+        station_wagon: "Station Wagon",
+        sedan: "Sedan",
+        police: "Police Car",
+        ambulance: "Ambulance",
+        bus: "Bus",
+        tractor: "Tractor",
+        timber_truck: "Timber Truck",
+        boat: "Boat"
     },
 };

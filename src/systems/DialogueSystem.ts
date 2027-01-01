@@ -30,7 +30,7 @@ const _startLookAt = new THREE.Vector3();
 const _animState = {
     isMoving: false, isRushing: false, isDodging: false,
     dodgeStartTime: 0, staminaRatio: 1.0,
-    isSpeaking: false, isThinking: false, isIdleLong: false,
+    isSpeaking: false, isThinking: false, isDialogue: true, isIdleLong: false,
     isSwimming: false, isWading: false,
     seed: 0,
     renderTime: 0,
@@ -148,6 +148,11 @@ export class DialogueSystem implements System {
         this.state.ui.cinematicActive = true;
         this.callbacks.setCinematicActive(true);
 
+        // Hide laser sight during dialogues so Robert never points a laser/weapon at family members!
+        const pRoot = this.playerMeshRef.current?.parent || this.playerMeshRef.current;
+        const laser = pRoot?.getObjectByName('laserSight');
+        if (laser) laser.visible = false;
+
         const startLine = params.lineIndex || 0;
         if (cinematic.script && cinematic.script.length > 0) {
             this.playLine(startLine);
@@ -262,6 +267,11 @@ export class DialogueSystem implements System {
         this.state.ui.cinematicActive = false;
         this.callbacks.setCurrentLine(null);
         this.callbacks.setCinematicActive(false);
+
+        // Restore laser sight after dialogue ends
+        const pRoot = this.playerMeshRef.current?.parent || this.playerMeshRef.current;
+        const laser = pRoot?.getObjectByName('laserSight');
+        if (laser) laser.visible = true;
 
         cinematic.lineIndex = -1;
         cinematic.fadingOut = false;

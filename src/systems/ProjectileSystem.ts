@@ -111,6 +111,264 @@ function applyWhiteFlash(mesh: THREE.Object3D, obs: Obstacle) {
     }
 }
 
+// --- PERSISTENT GROUND DEBRIS & BURNING BARREL FUSES (Zero-GC) ---
+interface GroundDebrisPiece {
+    mesh: THREE.Mesh;
+    vx: number;
+    vy: number;
+    vz: number;
+    rx: number;
+    ry: number;
+    rz: number;
+    groundY: number;
+    settled: boolean;
+}
+
+const _activeDebris: GroundDebrisPiece[] = [];
+const _settledDebrisMeshes: THREE.Mesh[] = [];
+const _burningObstacles: Obstacle[] = [];
+
+let _debrisBarGeo: THREE.CylinderGeometry | null = null;
+let _debrisPlankGeo: THREE.BoxGeometry | null = null;
+let _debrisBarrelGeo: THREE.BoxGeometry | null = null;
+let _debrisMetalMat: THREE.MeshStandardMaterial | null = null;
+let _debrisWoodMat: THREE.MeshStandardMaterial | null = null;
+let _debrisCharredMat: THREE.MeshStandardMaterial | null = null;
+
+function ensureDebrisAssets() {
+    if (!_debrisBarGeo) {
+        _debrisBarGeo = new THREE.CylinderGeometry(0.055, 0.055, 1.85, 6);
+        _debrisBarGeo.userData.isSharedAsset = true;
+    }
+    if (!_debrisPlankGeo) {
+        _debrisPlankGeo = new THREE.BoxGeometry(0.24, 0.08, 1.25);
+        _debrisPlankGeo.userData.isSharedAsset = true;
+    }
+    if (!_debrisBarrelGeo) {
+        _debrisBarrelGeo = new THREE.BoxGeometry(0.38, 0.14, 0.52);
+        _debrisBarrelGeo.userData.isSharedAsset = true;
+    }
+    if (!_debrisMetalMat) {
+        _debrisMetalMat = new THREE.MeshStandardMaterial({ color: 0x1d2024, roughness: 0.55, metalness: 0.78 });
+        _debrisMetalMat.userData.isSharedAsset = true;
+    }
+    if (!_debrisWoodMat) {
+        _debrisWoodMat = new THREE.MeshStandardMaterial({ color: 0x6b4c30, roughness: 0.88, metalness: 0.05 });
+        _debrisWoodMat.userData.isSharedAsset = true;
+    }
+    if (!_debrisCharredMat) {
+        _debrisCharredMat = new THREE.MeshStandardMaterial({ color: 0x3b1816, roughness: 0.82, metalness: 0.45 });
+        _debrisCharredMat.userData.isSharedAsset = true;
+    }
+}
+
+function spawnDestructibleDebris(session: GameSessionLogic, obs: Obstacle) {
+    const scene = session.engine?.scene;
+    if (!scene) return;
+    ensureDebrisAssets();
+
+    const isExplosive = !!(obs as any).isExplosive;
+    const isGateLike = !isExplosive && obs.collider?.size && Math.max(obs.collider.size.x, obs.collider.size.z) >= 4.0;
+    const isMetal = isExplosive || isGateLike || obs.materialId === 3; // MaterialType.METAL = 3
+
+    const geo = isExplosive ? _debrisBarrelGeo! : (isGateLike ? _debrisBarGeo! : (isMetal ? _debrisBarrelGeo! : _debrisPlankGeo!));
+    const mat = isExplosive ? _debrisCharredMat! : (isMetal ? _debrisMetalMat! : _debrisWoodMat!);
+    const count = isGateLike ? 10 : (isExplosive ? 8 : 6);
+    const ground = session.engine.systems.ground;
+    const ox = obs.position.x;
+    const oz = obs.position.z;
+    const spreadSpan = isGateLike ? (obs.collider?.size?.x || 6.0) * 0.42 : 0.45;
+
+    for (let i = 0; i < count; i++) {
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+        mesh.userData.isDynamic = true;
+
+        const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.65;
+        const sx = ox + (isGateLike ? (Math.random() - 0.5) * spreadSpan * 2 : Math.cos(angle) * 0.35);
+        const sz = oz + (isGateLike ? (Math.random() - 0.5) * 0.5 : Math.sin(angle) * 0.35);
+        const sy = 0.5 + Math.random() * (isGateLike ? 1.6 : 0.7);
+        mesh.position.set(sx, sy, sz);
+        mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+        const scaleVar = 0.75 + Math.random() * 0.55;
+        mesh.scale.setScalar(scaleVar);
+
+        scene.add(mesh);
+        const gY = ground ? ground.getGroundHeight(sx, sz, session) : 0;
+        const speed = (isExplosive ? 5.5 : 3.2) + Math.random() * (isExplosive ? 5.0 : 3.0);
+
+        _activeDebris.push({
+            mesh,
+            vx: Math.cos(angle) * speed,
+            vy: (isExplosive ? 4.8 : 2.8) + Math.random() * 3.8,
+            vz: Math.sin(angle) * speed,
+            rx: (Math.random() - 0.5) * 10,
+            ry: (Math.random() - 0.5) * 10,
+            rz: (Math.random() - 0.5) * 10,
+            groundY: gY + (isGateLike ? 0.06 : 0.08),
+            settled: false
+        });
+    }
+}
+
+function updateDestructibleDebris(delta: number) {
+    for (let i = _activeDebris.length - 1; i >= 0; i--) {
+        const d = _activeDebris[i];
+        d.vy -= 22.0 * delta;
+        d.mesh.position.x += d.vx * delta;
+        d.mesh.position.y += d.vy * delta;
+        d.mesh.position.z += d.vz * delta;
+        d.mesh.rotation.x += d.rx * delta;
+        d.mesh.rotation.y += d.ry * delta;
+        d.mesh.rotation.z += d.rz * delta;
+
+        if (d.mesh.position.y <= d.groundY) {
+            d.mesh.position.y = d.groundY;
+            if (Math.abs(d.vy) > 1.4) {
+                d.vy = -d.vy * 0.32;
+                d.vx *= 0.55;
+                d.vz *= 0.55;
+                d.rx *= 0.45;
+                d.ry *= 0.45;
+                d.rz *= 0.45;
+            } else {
+                // Permanently rest flat on the ground at ZERO per-frame CPU cost!
+                d.mesh.rotation.x = Math.PI * 0.5 * (Math.random() > 0.5 ? 1 : -1) * 0.15;
+                d.mesh.rotation.z = (Math.random() - 0.5) * 0.25;
+                d.mesh.updateMatrix();
+                d.mesh.matrixAutoUpdate = false;
+                _settledDebrisMeshes.push(d.mesh);
+                _activeDebris[i] = _activeDebris[_activeDebris.length - 1];
+                _activeDebris.pop();
+            }
+        }
+    }
+}
+
+function clearDestructibleDebris() {
+    for (let i = 0; i < _activeDebris.length; i++) {
+        _activeDebris[i].mesh.parent?.remove(_activeDebris[i].mesh);
+    }
+    _activeDebris.length = 0;
+    for (let i = 0; i < _settledDebrisMeshes.length; i++) {
+        _settledDebrisMeshes[i].parent?.remove(_settledDebrisMeshes[i]);
+    }
+    _settledDebrisMeshes.length = 0;
+    _burningObstacles.length = 0;
+}
+
+function destroyObstacleNow(session: GameSessionLogic, obs: Obstacle) {
+    if (obs.isMutated) return;
+    obs.isMutated = true;
+    obs.durability = 0;
+
+    // Cleanup cached references upon deactivation/mutation (Zero-GC flash tracker auto-purges)
+    if (obs.flashTimer) {
+        restoreObstacleFlash(obs);
+    }
+    obs.flatMeshes = undefined;
+    obs.originalMeshes = undefined;
+    obs.originalMats = undefined;
+
+    const streamer = session.systems.worldStreamer;
+    if (streamer) {
+        if (obs._currentChunkKey !== undefined && obs._currentChunkKey !== -1) {
+            const oldGrid = streamer.getGridByKey(obs._currentChunkKey);
+            if (oldGrid) {
+                const bIdx = obs._bucketIndex!;
+                const count = oldGrid.obstacleCounts[bIdx];
+                const localIdx = obs._internalBucketIdx!;
+                if (localIdx !== undefined && localIdx !== -1 && localIdx < count) {
+                    const last = oldGrid.obstacleBuckets[bIdx][count - 1];
+                    oldGrid.obstacleBuckets[bIdx][localIdx] = last;
+                    if (last) last._internalBucketIdx = localIdx;
+                    oldGrid.obstacleBuckets[bIdx][count - 1] = null;
+                    oldGrid.obstacleCounts[bIdx]--;
+                }
+            }
+        }
+    }
+
+    const x = obs.position.x;
+    const z = obs.position.z;
+    const ix = ChunkManager.getCoordIndex(x);
+    const iz = ChunkManager.getCoordIndex(z);
+    const key = ChunkManager.getSmiKey(ix, iz);
+    if (obs.logicId !== undefined) {
+        worldStateRegistry.setMutation(key, obs.logicId, true);
+    }
+
+    if (obs.mesh) {
+        obs.mesh.visible = false;
+    }
+
+    // Spawn persistent physical debris pieces that burst outward and remain lying on the ground!
+    spawnDestructibleDebris(session, obs);
+
+    const matType = obs.materialId || 0;
+    const fxType = (matType === 2) ? FXParticleType.GLASS : FXParticleType.DEBRIS;
+    session.spawnParticle(x, obs.position.y + 0.5, z, fxType, 12);
+    session.spawnParticle(x, obs.position.y + 0.5, z, FXParticleType.SMOKE, 4);
+
+    GamePlaySounds.playImpact(matType);
+
+    if (obs.onDestroyObject) {
+        obs.onDestroyObject(session, obs);
+    }
+
+    // Chain-ignite nearby explosive barrels within 5m when an explosive barrel detonates!
+    if ((obs as any).isExplosive && streamer) {
+        const pIdx = streamer.getObstaclePool().nextIndex();
+        streamer.getNearbyObstacles(x, z, 5.2, pIdx);
+        const nearby = streamer.getObstaclePool().getPool(pIdx);
+        const nCount = streamer.getObstaclePool().getCount(pIdx);
+        for (let i = 0; i < nCount; i++) {
+            const other = nearby[i] as any;
+            if (!other || other === obs || other.isMutated || !other.isExplosive || other._fuseLit) continue;
+            const dx = other.position.x - x;
+            const dz = other.position.z - z;
+            if (dx * dx + dz * dz <= 25.0) {
+                other._fuseLit = true;
+                other._fuseRemaining = 0.65; // Quick chain-reaction fuse!
+                other._fuseEmitTimer = 0;
+                _burningObstacles.push(other);
+            }
+        }
+    }
+}
+
+function updateBurningObstacles(session: GameSessionLogic, delta: number) {
+    for (let i = _burningObstacles.length - 1; i >= 0; i--) {
+        const obs = _burningObstacles[i] as any;
+        if (!obs || obs.isMutated) {
+            _burningObstacles[i] = _burningObstacles[_burningObstacles.length - 1];
+            _burningObstacles.pop();
+            continue;
+        }
+        obs._fuseRemaining -= delta;
+        obs._fuseEmitTimer = (obs._fuseEmitTimer || 0) + delta;
+
+        // Continuous rising flames, smoke & urgent sparks while barrel burns for 2 seconds
+        if (obs._fuseEmitTimer >= 0.07) {
+            obs._fuseEmitTimer = 0;
+            const bx = obs.position.x;
+            const bz = obs.position.z;
+            session.spawnParticle(bx + (Math.random() - 0.5) * 0.35, 1.05, bz + (Math.random() - 0.5) * 0.35, FXParticleType.CAMPFIRE_FLAME, 2);
+            session.spawnParticle(bx + (Math.random() - 0.5) * 0.3, 1.25, bz + (Math.random() - 0.5) * 0.3, FXParticleType.SMOKE, 1);
+            if (obs._fuseRemaining < 0.8) {
+                session.spawnParticle(bx, 1.1, bz, FXParticleType.SPARK, 3);
+            }
+        }
+
+        if (obs._fuseRemaining <= 0) {
+            _burningObstacles[i] = _burningObstacles[_burningObstacles.length - 1];
+            _burningObstacles.pop();
+            destroyObstacleNow(session, obs);
+        }
+    }
+}
+
 function damageObstacle(session: GameSessionLogic, obs: Obstacle, damage: number, weaponId: number) {
     if (obs.isMutated || obs.durability === undefined || obs.durability <= 0) return;
 
@@ -126,61 +384,25 @@ function damageObstacle(session: GameSessionLogic, obs: Obstacle, damage: number
         if (isExcluded) return;
     }
 
+    // Explosive barrels ignite on the FIRST shot and burn standing for 2 seconds before exploding!
+    if ((obs as any).isExplosive) {
+        if (!(obs as any)._fuseLit) {
+            (obs as any)._fuseLit = true;
+            (obs as any)._fuseRemaining = (obs as any).fuseDuration ?? 2.0;
+            (obs as any)._fuseEmitTimer = 0;
+            _burningObstacles.push(obs);
+            session.spawnParticle(obs.position.x, 1.05, obs.position.z, FXParticleType.CAMPFIRE_FLAME, 6);
+            session.spawnParticle(obs.position.x, 1.15, obs.position.z, FXParticleType.SPARK, 8);
+            GamePlaySounds.playImpact(obs.materialId || 3);
+        }
+        if (obs.mesh) applyWhiteFlash(obs.mesh, obs);
+        return;
+    }
+
     obs.durability = Math.max(0, obs.durability - damage);
 
     if (obs.durability <= 0) {
-        obs.isMutated = true;
-
-        // Cleanup cached references upon deactivation/mutation (Zero-GC flash tracker auto-purges)
-        if (obs.flashTimer) {
-            restoreObstacleFlash(obs);
-        }
-        obs.flatMeshes = undefined;
-        obs.originalMeshes = undefined;
-        obs.originalMats = undefined;
-
-        const streamer = session.systems.worldStreamer;
-        if (streamer) {
-            if (obs._currentChunkKey !== undefined && obs._currentChunkKey !== -1) {
-                const oldGrid = streamer.getGridByKey(obs._currentChunkKey);
-                if (oldGrid) {
-                    const bIdx = obs._bucketIndex!;
-                    const count = oldGrid.obstacleCounts[bIdx];
-                    const localIdx = obs._internalBucketIdx!;
-                    if (localIdx !== undefined && localIdx !== -1 && localIdx < count) {
-                        const last = oldGrid.obstacleBuckets[bIdx][count - 1];
-                        oldGrid.obstacleBuckets[bIdx][localIdx] = last;
-                        if (last) last._internalBucketIdx = localIdx;
-                        oldGrid.obstacleBuckets[bIdx][count - 1] = null;
-                        oldGrid.obstacleCounts[bIdx]--;
-                    }
-                }
-            }
-        }
-
-        const x = obs.position.x;
-        const z = obs.position.z;
-        const ix = ChunkManager.getCoordIndex(x);
-        const iz = ChunkManager.getCoordIndex(z);
-        const key = ChunkManager.getSmiKey(ix, iz);
-        if (obs.logicId !== undefined) {
-            worldStateRegistry.setMutation(key, obs.logicId, true);
-        }
-
-        if (obs.mesh) {
-            obs.mesh.visible = false;
-        }
-
-        const matType = obs.materialId || 0;
-        const fxType = (matType === 2) ? FXParticleType.GLASS : FXParticleType.DEBRIS;
-        session.spawnParticle(x, obs.position.y + 0.5, z, fxType, 12);
-        session.spawnParticle(x, obs.position.y + 0.5, z, FXParticleType.SMOKE, 4);
-
-        GamePlaySounds.playImpact(matType);
-
-        if (obs.onDestroyObject) {
-            obs.onDestroyObject(session, obs);
-        }
+        destroyObstacleNow(session, obs);
     } else {
         if (obs.mesh) {
             applyWhiteFlash(obs.mesh, obs);
@@ -249,10 +471,16 @@ export class ProjectileSystem implements System {
         // Bind Gib Master callbacks once per tick — stable reference, Zero-GC hot path
         _gibSession = session;
 
-        // Synchronize weapon visual effects pools (Lightning/Dynamic Lights) & obstacle hit flashes
+        // Synchronize weapon visual effects pools (Lightning/Dynamic Lights), obstacle hit flashes, burning fuses & debris
         WeaponFX.updateFX(session, delta);
         if (_flashingObstacles.length > 0) {
             updateObstacleFlashes(performance.now());
+        }
+        if (_burningObstacles.length > 0) {
+            updateBurningObstacles(session, delta);
+        }
+        if (_activeDebris.length > 0) {
+            updateDestructibleDebris(delta);
         }
 
         // --- PHASE 1: CONTINUOUS FIRE (DoD Ray-free) ---
@@ -582,6 +810,16 @@ export class ProjectileSystem implements System {
         const damage = pool.damage[idx];
         const px = pool.posX[idx];
         const pz = pool.posZ[idx];
+
+        // Distance-attenuated camera shake for Grenades, Molotovs & Flashbangs!
+        const pPos = this.session.state?.player?.position;
+        if (pPos) {
+            const dCam = Math.hypot(pPos.x - px, pPos.z - pz);
+            if (dCam < 45) {
+                const baseShake = pool.weaponId[idx] === DamageID.GRENADE ? 3.8 : (pool.weaponId[idx] === DamageID.FLASHBANG ? 1.8 : 1.5);
+                this.session.engine?.camera?.shake(baseShake * (1.0 - dCam / 45));
+            }
+        }
 
         let hitCount = 0;
 
@@ -1247,12 +1485,14 @@ export class ProjectileSystem implements System {
     static clear(scene?: THREE.Scene, projectiles?: any[], fireZones?: any[]) {
         ProjectilePoolState.activeCount = 0;
         clearObstacleFlashes();
+        clearDestructibleDebris();
         WeaponFX.clear();
     }
 
     clear() {
         ProjectilePoolState.activeCount = 0;
         clearObstacleFlashes();
+        clearDestructibleDebris();
         WeaponFX.clear();
         this.lastShotgunHitTime = -1;
         _gibSession = null;

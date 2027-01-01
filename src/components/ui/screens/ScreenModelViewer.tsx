@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { t } from '../../../utils/i18n';
 import { DataResolver } from '../../../core/data/DataResolver';
-import { UISounds, WeaponSounds, EnemySounds, VoiceSounds, GamePlaySounds } from '../../../utils/audio/AudioLib';
+import { UISounds, WeaponSounds, EnemySounds, VoiceSounds, GamePlaySounds, VehicleSounds } from '../../../utils/audio/AudioLib';
 import { audioEngine } from '../../../utils/audio/AudioEngine';
 import { SoundID } from '../../../utils/audio/AudioTypes';
 import { CharacterModels } from '../../../utils/assets/models/CharacterModels';
@@ -45,6 +45,10 @@ import { createWildlifeModel } from '../../../utils/assets/models/WildlifeModels
 import { WildlifeAnimator, WildlifeAnimMode, getWildlifeAnimations, getDefaultWildlifeAnim } from '../../../entities/wildlife/WildlifeAnimator';
 import { PixelAnimator, PixelAnimMode, PIXEL_ANIMATIONS } from '../../../entities/pets/PixelAnimator';
 import { FamilyMemberID } from '../../../content/constants';
+import { VEHICLES } from '../../../content/vehicles';
+import { VehicleGenerator } from '../../../core/world/generators/VehicleGenerator';
+import { VehicleID, VehicleCategory } from '../../../entities/vehicles/VehicleTypes';
+import { VehicleManager } from '../../../systems/VehicleManager';
 
 interface ScreenModelViewerProps {
     onClose: () => void;
@@ -53,7 +57,7 @@ interface ScreenModelViewerProps {
 
 const _studioZero = new THREE.Vector3(0, 0, 0);
 
-type ModelCategory = 'characters' | 'zombies' | 'bosses' | 'weapons' | 'pois' | 'collectibles' | 'wildlife';
+type ModelCategory = 'characters' | 'zombies' | 'bosses' | 'weapons' | 'vehicles' | 'pois' | 'collectibles' | 'wildlife';
 type CharAnimMode = 'idle' | 'walk' | 'run' | 'strafe' | 'dodge' | 'swim' | 'campfire';
 type EnemyMoveMode = 'idle' | 'wander' | 'chase' | 'drown';
 
@@ -119,6 +123,7 @@ interface ModelEntry {
     isPlayerCharacter?: boolean;
     isPixel?: boolean;
     wildlifeSpecies?: WildlifeSpecies;
+    vehicleId?: VehicleID;
     zombieType?: EnemyType;
     bossId?: number;
     weaponId?: HoldableID;
@@ -318,8 +323,9 @@ function buildCatalog(): Record<ModelCategory, ModelEntry[]> {
         accentColor: '#eab308',
         meta: [`S${p.sector}`, `R:${p.cameraProfile.orbitRadius}m`],
         sector: p.sector,
+        poiHeroYaw: p.cameraProfile.heroYaw,
         build: () => buildPoiPreviewModel(p.type)
-    }));
+    } as any));
 
     const collectibles: ModelEntry[] = Object.values(COLLECTIBLES).map((c) => {
         const nameKey = DataResolver.getCollectibleName(c.id);
@@ -352,7 +358,29 @@ function buildCatalog(): Record<ModelCategory, ModelEntry[]> {
         build: () => createWildlifeModel(spec.id, 0)
     }));
 
-    return { characters, zombies, bosses, weapons, pois, collectibles, wildlife };
+    const vehicles: ModelEntry[] = Object.values(VEHICLES).map((v) => ({
+        id: `vehicle_${v.type}`,
+        category: 'vehicles' as ModelCategory,
+        vehicleId: v.type,
+        name: t(v.displayName as any) || v.displayName,
+        subtitle: `${v.maxSpeed} km/h • ${v.mass} kg`,
+        accentColor: '#38bdf8',
+        meta: [`${v.maxSpeed} km/h`, `${v.size.z.toFixed(1)}m`],
+        build: () => {
+            if (v.type === VehicleID.BOAT) {
+                const boat = VehicleGenerator.createBoat();
+                const g = new THREE.Group();
+                g.add(boat);
+                g.userData.vehicleDef = v;
+                return g;
+            }
+            const veh = VehicleGenerator.createVehicle(v.type, undefined, false);
+            veh.userData.vehicleDef = v;
+            return veh;
+        }
+    }));
+
+    return { characters, zombies, bosses, weapons, vehicles, pois, collectibles, wildlife };
 }
 
 function computeVisibleBox(root: THREE.Object3D): THREE.Box3 {
@@ -569,13 +597,165 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
 
     const currentItem = items[Math.min(selectedIndex, Math.max(0, items.length - 1))] || items[0];
 
-    // Sync default wildlife animation whenever switching to a new wildlife species
+    // Sync default wildlife animation & reset vehicle studio controls when switching models
+    const [vehicleStarted, setVehicleStarted] = useState(false);
+    const [vehicleGas, setVehicleGas] = useState(false);
+    const [vehicleBrake, setVehicleBrake] = useState(false);
+    const [vehicleSeated, setVehicleSeated] = useState(false);
+    const vehicleStartedRef = useRef(false);
+    const vehicleGasRef = useRef(false);
+    const vehicleBrakeRef = useRef(false);
+    const vehicleSeatedRef = useRef(false);
+    const vehicleHornFlashRef = useRef(0);
+    const vehicleExhaustTimerRef = useRef(0);
+    const vehiclePassengersGroupRef = useRef<THREE.Group | null>(null);
+
+    const toggleVehicleStart = useCallback(() => {
+        UISounds.playClick();
+        setVehicleStarted((prev) => {
+            const next = !prev;
+            vehicleStartedRef.current = next;
+            if (!next) {
+                setVehicleGas(false);
+                vehicleGasRef.current = false;
+            } else {
+                const vid = currentItem?.vehicleId;
+                const def = vid !== undefined ? VEHICLES[vid] : undefined;
+                if (def) VehicleSounds.playEnter(def.category);
+            }
+            return next;
+        });
+    }, [currentItem?.vehicleId]);
+
+    const toggleVehicleGas = useCallback(() => {
+        UISounds.playClick();
+        setVehicleGas((prev) => {
+            const next = !prev;
+            vehicleGasRef.current = next;
+            if (next) {
+                setVehicleStarted(true);
+                vehicleStartedRef.current = true;
+                setVehicleBrake(false);
+                vehicleBrakeRef.current = false;
+            }
+            return next;
+        });
+    }, []);
+
+    const toggleVehicleBrake = useCallback(() => {
+        UISounds.playClick();
+        setVehicleBrake((prev) => {
+            const next = !prev;
+            vehicleBrakeRef.current = next;
+            if (next) {
+                setVehicleGas(false);
+                vehicleGasRef.current = false;
+            }
+            return next;
+        });
+    }, []);
+
+    const triggerVehicleHorn = useCallback(() => {
+        vehicleHornFlashRef.current = 0.45;
+        const vid = currentItem?.vehicleId;
+        const def = vid !== undefined ? VEHICLES[vid] : undefined;
+        try {
+            const ctx = (audioEngine as any).audioContext as AudioContext | undefined;
+            if (ctx && ctx.state === 'running') {
+                const now = ctx.currentTime;
+                const isHeavy = def && (def.category === VehicleCategory.TRUCK || def.category === VehicleCategory.BOAT || def.category === VehicleCategory.AGRICULTURAL);
+                const freqs = isHeavy ? [145, 182] : [415, 520];
+                const dur = isHeavy ? 0.55 : 0.34;
+                for (const f of freqs) {
+                    const osc = ctx.createOscillator();
+                    const g = ctx.createGain();
+                    osc.type = isHeavy ? 'sawtooth' : 'triangle';
+                    osc.frequency.setValueAtTime(f, now);
+                    g.gain.setValueAtTime(0.001, now);
+                    g.gain.linearRampToValueAtTime(0.12, now + 0.02);
+                    g.gain.setValueAtTime(0.12, now + dur - 0.06);
+                    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+                    osc.connect(g);
+                    g.connect((audioEngine as any).sfxUserGain || ctx.destination);
+                    osc.start(now);
+                    osc.stop(now + dur + 0.02);
+                }
+            }
+        } catch {
+            // Audio context not ready
+        }
+    }, [currentItem?.vehicleId]);
+
+    const rebuildVehiclePassengers = useCallback((show: boolean) => {
+        const model = activeModelRef.current;
+        if (vehiclePassengersGroupRef.current) {
+            vehiclePassengersGroupRef.current.parent?.remove(vehiclePassengersGroupRef.current);
+            vehiclePassengersGroupRef.current = null;
+        }
+        if (!show || !model || activeEntryRef.current?.category !== 'vehicles') return;
+        const vid = activeEntryRef.current.vehicleId;
+        const def = vid !== undefined ? VEHICLES[vid] : undefined;
+        if (!def) return;
+
+        const grp = new THREE.Group();
+        grp.name = 'mv_vehicle_passengers';
+        const dX = def.seatOffset?.x ?? 0.6;
+        const dY = def.seatOffset?.y ?? 1.2;
+        const dZ = def.seatOffset?.z ?? -0.5;
+
+        // Driver: Robert
+        const robert = ModelFactory.createPlayer();
+        const laser = robert.getObjectByName('laserSight');
+        if (laser && laser.parent) laser.parent.remove(laser);
+        robert.position.set(dX, dY, dZ);
+        grp.add(robert);
+
+        // All family members seated using the exact FamilySystem seat offsets (i = 0..4)
+        const famList = Object.values(FAMILY_MEMBERS);
+        for (let i = 0; i < famList.length; i++) {
+            const fmData = famList[i];
+            if (!fmData) continue;
+            const fmMesh = ModelFactory.createFamilyMember(fmData);
+            let pX = 0, pY = dY, pZ = dZ;
+            switch (i) {
+                case 0: pX = -dX; pY = dY; pZ = dZ; break;
+                case 1: pX = dX; pY = dY; pZ = dZ - 1.2; break;
+                case 2: pX = 0; pY = dY; pZ = dZ - 1.2; break;
+                case 3: pX = -dX; pY = dY; pZ = dZ - 1.2; break;
+                case 4: pX = dX * 0.8; pY = dY + 0.1; pZ = dZ - 2.2; break;
+                default: pX = -dX * 0.8; pY = dY + 0.1; pZ = dZ - 2.2; break;
+            }
+            fmMesh.position.set(pX, pY, pZ);
+            grp.add(fmMesh);
+        }
+
+        model.add(grp);
+        vehiclePassengersGroupRef.current = grp;
+    }, []);
+
+    const toggleVehicleSeated = useCallback(() => {
+        UISounds.playClick();
+        setVehicleSeated((prev) => {
+            const next = !prev;
+            vehicleSeatedRef.current = next;
+            rebuildVehiclePassengers(next);
+            return next;
+        });
+    }, [rebuildVehiclePassengers]);
+
+    // Sync default wildlife animation & reset vehicle toggles whenever switching models
     useEffect(() => {
         if (currentItem?.category === 'wildlife' && currentItem.wildlifeSpecies !== undefined) {
             const def = getDefaultWildlifeAnim(currentItem.wildlifeSpecies);
             setWildlifeAnimMode(def);
             wildlifeAnimModeRef.current = def;
             wildlifePhaseRef.current = 0;
+        }
+        if (currentItem?.category !== 'vehicles') {
+            setVehicleStarted(false); vehicleStartedRef.current = false;
+            setVehicleGas(false); vehicleGasRef.current = false;
+            setVehicleBrake(false); vehicleBrakeRef.current = false;
+            setVehicleSeated(false); vehicleSeatedRef.current = false;
         }
     }, [currentItem?.id]);
 
@@ -1931,6 +2111,60 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                     if (typeof model.userData?.animateCampfire === 'function') {
                         model.userData.animateCampfire(performance.now());
                     }
+                } else if (entry.category === 'vehicles') {
+                    const baseY = model.userData.viewerBaseY ?? 0;
+                    const started = vehicleStartedRef.current;
+                    const gassing = vehicleGasRef.current;
+                    const braking = vehicleBrakeRef.current;
+                    if (vehicleHornFlashRef.current > 0) {
+                        vehicleHornFlashRef.current = Math.max(0, vehicleHornFlashRef.current - delta);
+                    }
+                    const hornFlash = vehicleHornFlashRef.current > 0;
+
+                    // Discover wheels / lights once
+                    if (!model.userData._mvNodes) {
+                        model.userData._mvNodes = VehicleManager.discoverNodes(model);
+                    }
+                    const vNodes = model.userData._mvNodes;
+
+                    // Engine rumble & acceleration squat / brake nose-dive
+                    const rumbleY = started ? Math.sin(now * (gassing ? 0.065 : 0.032)) * (gassing ? 0.025 : 0.01) : 0;
+                    model.position.y = baseY + rumbleY;
+                    const targetPitch = gassing ? -0.045 : (braking ? 0.055 : 0);
+                    model.rotation.x += (targetPitch - model.rotation.x) * Math.min(1, delta * 10);
+
+                    // Spin wheels when gassing
+                    if (gassing && vNodes?.wheels && vNodes.wheels.length > 0) {
+                        for (let wi = 0; wi < vNodes.wheels.length; wi++) {
+                            vNodes.wheels[wi].rotation.x += delta * 14.0;
+                        }
+                    }
+
+                    // Headlights & brake lights emissive response
+                    model.traverse((child: any) => {
+                        if (!child.isMesh || !child.material) return;
+                        const nm = child.name || '';
+                        if (nm.includes('headlight') && child.material.emissiveIntensity !== undefined) {
+                            child.material.emissiveIntensity = hornFlash ? 6.0 : (started ? (gassing ? 3.2 : 2.0) : 0.15);
+                        } else if (nm.includes('brake') && child.material.emissiveIntensity !== undefined) {
+                            child.material.emissiveIntensity = braking ? 5.0 : (started ? 0.8 : 0.1);
+                        }
+                    });
+
+                    // Exhaust smoke puffs while running / gassing
+                    if (started) {
+                        vehicleExhaustTimerRef.current += delta;
+                        const interval = gassing ? 0.09 : 0.35;
+                        if (vehicleExhaustTimerRef.current >= interval) {
+                            vehicleExhaustTimerRef.current = 0;
+                            const fxCtx = studioFxCtxRef.current;
+                            const vDef = entry.vehicleId !== undefined ? VEHICLES[entry.vehicleId] : undefined;
+                            const rearZ = -(vDef?.size?.z ? vDef.size.z * 0.48 : 3.2);
+                            if (fxCtx) {
+                                fxCtx.spawnParticle(model.position.x - 0.6, baseY + 0.45, model.position.z + rearZ, FXParticleType.SMOKE, gassing ? 2 : 1, undefined, undefined, 0xaaaaaa);
+                            }
+                        }
+                    }
                 } else if (entry.category === 'weapons') {
                     const baseY = model.userData.viewerBaseY ?? 1.25;
                     const wid = entry.weaponId!;
@@ -2146,9 +2380,66 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         }
         model.userData.viewerHeight = size.y;
 
-        // Auto-frame camera nicely for tiny collectibles and massive 68m POIs (like the Mast)
+        // POI & VEHICLE FRONT INDICATOR: Clearly marks the FRONT direction (+Z / heroYaw) on the ground!
+        if (currentItem.category === 'pois' || currentItem.category === 'vehicles') {
+            const heroYaw = currentItem.category === 'pois' ? ((currentItem as any).poiHeroYaw ?? 0) : 0;
+            const frontGroup = new THREE.Group();
+            frontGroup.name = 'poi_front_indicator';
+            const distFromCenter = Math.max(2.6, Math.max(size.x, size.z) * 0.5 + 1.8);
+            const arrowLen = Math.max(1.4, Math.min(3.5, distFromCenter * 0.25));
+
+            // Glowing emerald arrow pointing outward along heroYaw (where the cutscene camera looks from)
+            const arrowMat = new THREE.MeshBasicMaterial({ color: 0x10b981, side: THREE.DoubleSide });
+            const shaft = new THREE.Mesh(new THREE.BoxGeometry(arrowLen * 0.22, 0.08, arrowLen * 0.72), arrowMat);
+            shaft.position.set(0, 0.12, distFromCenter - arrowLen * 0.2);
+            frontGroup.add(shaft);
+
+            const headShape = new THREE.Shape();
+            headShape.moveTo(0, arrowLen * 0.55);
+            headShape.lineTo(-arrowLen * 0.42, -arrowLen * 0.15);
+            headShape.lineTo(arrowLen * 0.42, -arrowLen * 0.15);
+            headShape.closePath();
+            const headGeo = new THREE.ShapeGeometry(headShape);
+            headGeo.rotateX(Math.PI / 2);
+            const headMesh = new THREE.Mesh(headGeo, arrowMat);
+            headMesh.position.set(0, 0.14, distFromCenter + arrowLen * 0.28);
+            frontGroup.add(headMesh);
+
+            // Crisp canvas "FRONT" plaque on the ground right in front of the arrow
+            const c = document.createElement('canvas');
+            c.width = 256;
+            c.height = 80;
+            const c2d = c.getContext('2d');
+            if (c2d) {
+                c2d.fillStyle = 'rgba(6, 78, 59, 0.92)';
+                c2d.fillRect(4, 4, 248, 72);
+                c2d.strokeStyle = '#34d399';
+                c2d.lineWidth = 6;
+                c2d.strokeRect(4, 4, 248, 72);
+                c2d.fillStyle = '#ecfdf5';
+                c2d.font = '900 42px monospace';
+                c2d.textAlign = 'center';
+                c2d.textBaseline = 'middle';
+                c2d.fillText('FRONT', 128, 42);
+            }
+            const labelTex = new THREE.CanvasTexture(c);
+            const labelW = Math.max(2.2, arrowLen * 1.45);
+            const labelH = labelW * (80 / 256);
+            const labelMesh = new THREE.Mesh(
+                new THREE.PlaneGeometry(labelW, labelH),
+                new THREE.MeshBasicMaterial({ map: labelTex, transparent: true, side: THREE.DoubleSide })
+            );
+            labelMesh.rotation.x = -Math.PI / 2;
+            labelMesh.position.set(0, 0.16, distFromCenter + arrowLen * 1.05);
+            frontGroup.add(labelMesh);
+
+            frontGroup.rotation.y = heroYaw;
+            stage.add(frontGroup);
+        }
+
+        // Auto-frame camera nicely for tiny collectibles, vehicles, and massive 68m POIs (like the Mast)
         if (cameraRef.current && controlsRef.current) {
-            if (currentItem.category === 'pois' || currentItem.category === 'collectibles') {
+            if (currentItem.category === 'pois' || currentItem.category === 'collectibles' || currentItem.category === 'vehicles') {
                 const framedBox = computeVisibleBox(model);
                 const sphere = framedBox.getBoundingSphere(new THREE.Sphere());
                 const r = Math.max(currentItem.category === 'collectibles' ? 0.45 : 3.0, sphere.radius);
@@ -2179,6 +2470,9 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
 
         activeModelRef.current = model;
         activeEntryRef.current = currentItem;
+        if (currentItem.category === 'vehicles' && vehicleSeatedRef.current) {
+            rebuildVehiclePassengers(true);
+        }
         setGeoStats(countGeometryStats(model));
     }, [currentItem, zombieGender, zombieTexture]);
 
@@ -2212,6 +2506,7 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
         { id: 'zombies', label: t('ui.mv_zombies'), count: catalog.zombies.length },
         { id: 'bosses', label: t('ui.mv_bosses'), count: catalog.bosses.length },
         { id: 'weapons', label: t('ui.mv_weapons'), count: catalog.weapons.length },
+        { id: 'vehicles', label: t('ui.mv_vehicles'), count: catalog.vehicles.length },
         { id: 'pois', label: t('ui.mv_pois'), count: catalog.pois.length },
         { id: 'collectibles', label: t('ui.mv_collectibles'), count: catalog.collectibles.length },
         { id: 'wildlife', label: t('ui.mv_wildlife'), count: catalog.wildlife.length },
@@ -2530,6 +2825,51 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                             </div>
                         )}
                     </>
+                )}
+
+                {/* VEHICLES: Start / Gas / Brake / Horn / Seat */}
+                {currentItem?.category === 'vehicles' && (
+                    <div className={amberRowWrap}>
+                        <span className="shrink-0 text-[9px] font-mono uppercase text-sky-400 mr-1">{t('ui.mv_vehicles')}:</span>
+                        <button
+                            onClick={toggleVehicleStart}
+                            className={`shrink-0 px-2.5 py-1 text-[10px] font-mono uppercase border cursor-pointer transition-colors ${
+                                vehicleStarted ? 'bg-emerald-600 border-emerald-400 text-white font-bold' : 'bg-zinc-900 border-white/15 text-zinc-300 hover:text-white'
+                            }`}
+                        >
+                            {t('ui.mv_vehicle_start')}
+                        </button>
+                        <button
+                            onClick={toggleVehicleGas}
+                            className={`shrink-0 px-2.5 py-1 text-[10px] font-mono uppercase border cursor-pointer transition-colors ${
+                                vehicleGas ? 'bg-amber-500 border-amber-300 text-black font-bold' : 'bg-zinc-900 border-white/15 text-zinc-300 hover:text-white'
+                            }`}
+                        >
+                            {t('ui.mv_vehicle_gas')}
+                        </button>
+                        <button
+                            onClick={toggleVehicleBrake}
+                            className={`shrink-0 px-2.5 py-1 text-[10px] font-mono uppercase border cursor-pointer transition-colors ${
+                                vehicleBrake ? 'bg-red-600 border-red-400 text-white font-bold' : 'bg-zinc-900 border-white/15 text-zinc-300 hover:text-white'
+                            }`}
+                        >
+                            {t('ui.mv_vehicle_brake')}
+                        </button>
+                        <button
+                            onClick={triggerVehicleHorn}
+                            className="shrink-0 px-2.5 py-1 text-[10px] font-mono uppercase bg-zinc-900 hover:bg-zinc-800 border border-white/15 text-zinc-200 cursor-pointer transition-colors"
+                        >
+                            {t('ui.mv_vehicle_horn')}
+                        </button>
+                        <button
+                            onClick={toggleVehicleSeated}
+                            className={`shrink-0 px-2.5 py-1 text-[10px] font-mono uppercase border cursor-pointer transition-colors ${
+                                vehicleSeated ? 'bg-sky-500 border-sky-300 text-black font-bold' : 'bg-zinc-900 border-white/15 text-zinc-300 hover:text-white'
+                            }`}
+                        >
+                            {t('ui.mv_vehicle_seat')}
+                        </button>
+                    </div>
                 )}
 
                 {/* WEAPONS: Fire / Auto-Fire / Reload / Overheat Studio Controls */}
