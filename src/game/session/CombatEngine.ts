@@ -57,10 +57,33 @@ export class CombatEngine {
         // Set visual hit time so animators can process hits even when sim clock is paused
         target.hitRenderTime = state.renderTime;
 
-        // Water electrical conductivity bonus: 1.75x electric damage against ANY wading/submerged zombie or boss!
-        const effectiveDamage = (type === DamageType.ELECTRIC && (target.statusFlags & EnemyFlags.IN_WATER) !== 0)
+        // Water electrical conductivity bonus: 1.75x electric damage against wading/submerged enemies
+        // (Frekvensen / Boss 2 is an electrical entity and immune to water conductivity amplification)
+        const isElectricImmuneToWater = isBoss && target.bossId === 2;
+        let effectiveDamage = (!isElectricImmuneToWater && type === DamageType.ELECTRIC && (target.statusFlags & EnemyFlags.IN_WATER) !== 0)
             ? rawDamage * 1.75
             : rawDamage;
+
+        // Elemental & tactical boss resistance / vulnerability matrix:
+        // - Boss 0 (Gårdsherren, Frost): resistant to Frost (0.35x), vulnerable to Fire (1.75x)
+        // - Boss 1 (Valvväktaren, Smoke): resistant to Ballistic/Physical (0.65x), vulnerable to Electric (1.75x)
+        // - Boss 2 (Frekvensen, Electric): resistant to Electric (0.30x), vulnerable to Minigun (1.75x)
+        // - Boss 3 (Metallkrossaren, Fire): resistant to Fire (0.35x), vulnerable to Frost (1.75x)
+        if (isBoss) {
+            if (target.bossId === 0) {
+                if (type === DamageType.FROST) effectiveDamage *= 0.35;
+                else if (type === DamageType.BURN) effectiveDamage *= 1.75;
+            } else if (target.bossId === 1) {
+                if (type === DamageType.ELECTRIC) effectiveDamage *= 1.75;
+                else if (type === DamageType.BALLISTIC || type === DamageType.PHYSICAL) effectiveDamage *= 0.65;
+            } else if (target.bossId === 2) {
+                if (sourceId === DamageID.MINIGUN) effectiveDamage *= 1.75;
+                else if (type === DamageType.ELECTRIC) effectiveDamage *= 0.30;
+            } else if (target.bossId === 3) {
+                if (type === DamageType.BURN) effectiveDamage *= 0.35;
+                else if (type === DamageType.FROST) effectiveDamage *= 1.75;
+            }
+        }
 
         const actualDmg = Math.max(0, Math.min(target.hp, effectiveDamage));
         target.hp -= actualDmg;

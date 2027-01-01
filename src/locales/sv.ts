@@ -82,6 +82,8 @@ export const sv = {
         missing: "SAKNAS",
         found: "HITTAD",
         locked: "LÅST",
+        effective_against: "EFFEKTIV MOT",
+        resisted_by: "SVAG MOT",
         sector: "SEKTOR",
         close: "STÄNG",
         next_sector: "NÄSTA SEKTOR",

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ZombieModels, ZombieTexturePreset } from './ZombieModels';
 import { HairShader } from '../HairShader';
 
@@ -31,6 +32,178 @@ export interface BossRig {
     core?: THREE.Mesh;
     coreBaseScale?: THREE.Vector3;
     chains?: [BossChainRig, BossChainRig]; // Metallkrossaren's two detachable physics chains!
+    antennaTips?: [THREE.Object3D, THREE.Object3D]; // Frekvensen's twin crackling Tesla antenna orbs!
+    glowMeshes?: THREE.Mesh[]; // Pulsing elemental emissive accents (eyes, antennae, furnace, ice)
+}
+
+// ============================================================================
+// PROCEDURAL BOSS DIFFUSE + BUMP TEXTURES (Zero extra polygons, cached once!)
+// ============================================================================
+type BossTexKind =
+    | 'frost_brute'
+    | 'frost_stone'
+    | 'banshee_pale'
+    | 'banshee_shroud'
+    | 'freq_metal'
+    | 'freq_pants'
+    | 'crusher_iron'
+    | 'crusher_red_armor';
+
+const _bossTexCache: Partial<Record<BossTexKind, { map: THREE.CanvasTexture; bump: THREE.CanvasTexture }>> = {};
+
+function getBossTextures(kind: BossTexKind): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } | null {
+    if (_bossTexCache[kind]) return _bossTexCache[kind]!;
+    if (typeof document === 'undefined') return null;
+
+    const S = 256;
+    const c = document.createElement('canvas'); c.width = S; c.height = S;
+    const ctx = c.getContext('2d')!;
+    const b = document.createElement('canvas'); b.width = S; b.height = S;
+    const bctx = b.getContext('2d')!;
+
+    let seed = 1001;
+    for (let i = 0; i < kind.length; i++) seed = (seed * 31 + kind.charCodeAt(i)) % 99991;
+    const rand = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
+
+    bctx.fillStyle = '#808080';
+    bctx.fillRect(0, 0, S, S);
+
+    const drawScratches = (count: number, col: string, bCol: string, maxLen: number, lw = 2) => {
+        ctx.strokeStyle = col; bctx.strokeStyle = bCol;
+        ctx.lineCap = 'round'; bctx.lineCap = 'round';
+        for (let i = 0; i < count; i++) {
+            const x = rand() * S, y = rand() * S;
+            const ang = rand() * Math.PI * 2;
+            const len = 10 + rand() * maxLen;
+            ctx.lineWidth = 0.8 + rand() * lw;
+            bctx.lineWidth = ctx.lineWidth + 0.6;
+            ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len); ctx.stroke();
+            bctx.beginPath(); bctx.moveTo(x, y); bctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len); bctx.stroke();
+        }
+    };
+
+    const drawMottle = (count: number, palette: string[], minR: number, maxR: number, alpha = 0.28) => {
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        for (let i = 0; i < count; i++) {
+            ctx.fillStyle = palette[i % palette.length];
+            const x = rand() * S, y = rand() * S, r = minR + rand() * (maxR - minR);
+            ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+            bctx.fillStyle = i % 2 === 0 ? 'rgba(170,170,170,0.22)' : 'rgba(90,90,90,0.22)';
+            bctx.beginPath(); bctx.arc(x, y, r * 0.8, 0, Math.PI * 2); bctx.fill();
+        }
+        ctx.restore();
+    };
+
+    if (kind === 'frost_brute') {
+        // Cracked glacial ice-crusted skin + bloody frozen gashes (Gårdsherren ref #4)
+        ctx.fillStyle = '#a4c0d2';
+        ctx.fillRect(0, 0, S, S);
+        drawMottle(95, ['#d8eef9', '#7f9eb3', '#c2dfee', '#5c788c'], 6, 26, 0.38);
+        // Jagged ice fracture network
+        drawScratches(32, 'rgba(35, 65, 90, 0.55)', '#303030', 48, 1.4);
+        drawScratches(24, 'rgba(235, 248, 255, 0.7)', '#dcdcdc', 34, 1.2);
+        // Frozen blood gashes
+        drawScratches(14, 'rgba(130, 24, 30, 0.75)', '#282828', 22, 2.8);
+    } else if (kind === 'frost_stone') {
+        // Dark frozen stone/earth legs with frost crevices (Gårdsherren ref #4)
+        ctx.fillStyle = '#3f3936';
+        ctx.fillRect(0, 0, S, S);
+        drawMottle(85, ['#2a2624', '#564e4a', '#7c94a3', '#4e312e'], 5, 22, 0.36);
+        drawScratches(26, 'rgba(20, 18, 18, 0.65)', '#262626', 36, 2.2);
+        drawScratches(12, 'rgba(185, 220, 240, 0.45)', '#c8c8c8', 26, 1.3);
+    } else if (kind === 'banshee_pale') {
+        // Pale scarred bone-white skin with stitches & crimson blood splatters (Valvväktaren ref #1)
+        ctx.fillStyle = '#cfc3ca';
+        ctx.fillRect(0, 0, S, S);
+        drawMottle(70, ['#e5dbe0', '#a99ba6', '#9b8693'], 6, 24, 0.30);
+        // Blood streaks & splatter drops
+        drawMottle(26, ['#6e1b24', '#8f2430', '#4a1218'], 2, 10, 0.55);
+        drawScratches(16, 'rgba(105, 24, 32, 0.68)', '#383838', 28, 1.8);
+        // Surgical scar stitches
+        ctx.strokeStyle = '#38181e'; ctx.lineWidth = 2;
+        for (let st = 0; st < 3; st++) {
+            const sx = 35 + st * 75, sy = 30 + st * 55;
+            ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + 42, sy + 24); ctx.stroke();
+            for (let k = 0; k < 5; k++) {
+                const tx = sx + k * 9, ty = sy + k * 5;
+                ctx.beginPath(); ctx.moveTo(tx - 4, ty + 6); ctx.lineTo(tx + 4, ty - 6); ctx.stroke();
+            }
+        }
+    } else if (kind === 'banshee_shroud') {
+        // Dark weathered charcoal-plum skin/shroud (Valvväktaren ref #1)
+        ctx.fillStyle = '#332b36';
+        ctx.fillRect(0, 0, S, S);
+        drawMottle(80, ['#231d26', '#463c4a', '#52343c'], 6, 24, 0.38);
+        drawScratches(24, 'rgba(18, 14, 20, 0.65)', '#303030', 38, 1.6);
+    } else if (kind === 'freq_metal') {
+        // Mottled steel-grey charred flesh/plating with wound scars (Frekvensen ref #2)
+        ctx.fillStyle = '#627078';
+        ctx.fillRect(0, 0, S, S);
+        drawMottle(90, ['#434f56', '#83929c', '#353e44', '#6e282b'], 5, 24, 0.36);
+        drawScratches(26, 'rgba(28, 34, 38, 0.65)', '#282828', 36, 1.8);
+        drawScratches(10, 'rgba(140, 32, 34, 0.65)', '#383838', 20, 2.2);
+    } else if (kind === 'freq_pants') {
+        // Weathered olive-khaki utility trousers with grime & blood spots (Frekvensen ref #2)
+        ctx.fillStyle = '#6d6942';
+        ctx.fillRect(0, 0, S, S);
+        drawMottle(75, ['#524e2f', '#848052', '#3d3922', '#5e2420'], 4, 18, 0.36);
+        drawScratches(18, 'rgba(38, 35, 20, 0.55)', '#404040', 32, 1.4);
+    } else if (kind === 'crusher_iron') {
+        // Battered dark forged iron & scorched stone with metallic gouges & rust (Metallkrossaren ref #3)
+        ctx.fillStyle = '#4a423d';
+        ctx.fillRect(0, 0, S, S);
+        drawMottle(95, ['#312b28', '#685d56', '#75442b', '#26211f'], 6, 26, 0.42);
+        drawScratches(34, 'rgba(165, 152, 140, 0.45)', '#dcdcdc', 34, 2.0);
+        drawScratches(22, 'rgba(22, 16, 14, 0.72)', '#202020', 28, 2.4);
+    } else {
+        // Chipped red-oxide industrial armor plate with riveted seam & scratched metal edges (Metallkrossaren ref #3)
+        ctx.fillStyle = '#993428';
+        ctx.fillRect(0, 0, S, S);
+        drawMottle(85, ['#73241c', '#b84638', '#523c34', '#40201c'], 5, 24, 0.40);
+        // Bare metal edge chips & deep battle gouges
+        drawScratches(28, 'rgba(155, 148, 140, 0.55)', '#d0d0d0', 30, 2.2);
+        drawScratches(16, 'rgba(30, 16, 14, 0.70)', '#282828', 24, 2.0);
+        // Riveted iron band along center
+        ctx.fillStyle = '#4f4844'; ctx.fillRect(0, 114, S, 24);
+        bctx.fillStyle = '#c8c8c8'; bctx.fillRect(0, 114, S, 24);
+        for (let rx = 16; rx < S; rx += 32) {
+            ctx.fillStyle = '#8b837c'; ctx.beginPath(); ctx.arc(rx, 126, 5, 0, Math.PI * 2); ctx.fill();
+            bctx.fillStyle = '#ffffff'; bctx.beginPath(); bctx.arc(rx, 126, 5, 0, Math.PI * 2); bctx.fill();
+        }
+    }
+
+    const map = new THREE.CanvasTexture(c);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.wrapS = THREE.RepeatWrapping; map.wrapT = THREE.RepeatWrapping;
+    map.userData.isSharedAsset = true;
+
+    const bump = new THREE.CanvasTexture(b);
+    bump.wrapS = THREE.RepeatWrapping; bump.wrapT = THREE.RepeatWrapping;
+    bump.userData.isSharedAsset = true;
+
+    const entry = { map, bump };
+    _bossTexCache[kind] = entry;
+    return entry;
+}
+
+function bossTexMat(
+    kind: BossTexKind,
+    tintHex = 0xffffff,
+    roughness = 0.86,
+    metalness = 0.08,
+    bumpScale = 0.055
+): THREE.MeshStandardMaterial {
+    const t = getBossTextures(kind);
+    return new THREE.MeshStandardMaterial({
+        color: tintHex,
+        map: t?.map || null,
+        bumpMap: t?.bump || null,
+        bumpScale,
+        roughness,
+        metalness,
+        flatShading: true
+    });
 }
 
 function mat(
@@ -169,20 +342,30 @@ function buildBossBody(bossId: number, bossColorHex: number): { body: THREE.Grou
     let jaw: THREE.Group | undefined;
     let core: THREE.Mesh | undefined;
     let chains: [BossChainRig, BossChainRig] | undefined;
+    let antennaTips: [THREE.Object3D, THREE.Object3D] | undefined;
+    const glowMeshes: THREE.Mesh[] = [];
 
     if (bossId === 0) {
         // =========================================================================
-        // BOSS 0: GÅRDSHERREN — Frostbitten Hulking Undead Brute (FREEZE_JUMP)
-        // Organic hunched necrotic giant in shredded winter coat + frost-burst spine & claws
+        // BOSS 0: GÅRDSHERREN — Glacial Ice-Crusted Brute (FREEZE_JUMP, Frost Damage!)
         // =========================================================================
-        const frostSkin = undeadMat(0x7c94a3, 0, 0.90);
-        const necroticSkin = undeadMat(0x556670, 2, 0.92);
-        const tornCoat = undeadMat(0x3a302a, 1, 0.94);
-        const bloodFlesh = undeadMat(0x7d262a, 2, 0.78);
-        const bone = undeadMat(0xd6cfc0, 0, 0.84);
-        const iceCrystal = mat(0x88e6ff, 0.16, 0.12, 0x1a88cc, 0.65);
-        const eyeGlow = mat(0x77ffff, 0.18, 0.0, 0x00eeff, 2.0);
-        const socketDark = mat(0x14181e, 0.95, 0.0);
+        const frostSkin = bossTexMat('frost_brute', 0xd8eef9, 0.62, 0.10, 0.075);
+        const necroticSkin = bossTexMat('frost_stone', 0x9aa8b4, 0.84, 0.06, 0.07);
+        const tornCoat = bossTexMat('frost_stone', 0x6e6660, 0.90, 0.04, 0.065);
+        const bloodFlesh = undeadMat(0x8c1e24, 2, 0.72);
+        const bone = undeadMat(0xe2dac8, 0, 0.80);
+        const iceCrystal = new THREE.MeshStandardMaterial({
+            color: 0xa8ecff,
+            emissive: 0x2288cc,
+            emissiveIntensity: 0.55,
+            roughness: 0.08,
+            metalness: 0.18,
+            transparent: true,
+            opacity: 0.84,
+            flatShading: true
+        });
+        const eyeGlow = mat(0xd8ffff, 0.12, 0.0, 0x55eeff, 2.4);
+        const socketDark = mat(0x101820, 0.95, 0.0);
 
         // Articulated heavy-set undead legs with real knee pivots (feet at y = -1.0)
         leftHip.position.set(0.19, -0.16, 0);
@@ -218,8 +401,9 @@ function buildBossBody(bossId: number, bossColorHex: number): { body: THREE.Grou
         addPart(head, B_GEO.dod, necroticSkin, 0, 0.12, 0.12, 0, 0, 0, 0.28, 0.10, 0.16);
         addPart(head, B_GEO.ico, socketDark, -0.075, 0.06, 0.145, 0, 0, 0, 0.085, 0.075, 0.06);
         addPart(head, B_GEO.ico, socketDark, 0.075, 0.06, 0.145, 0, 0, 0, 0.085, 0.075, 0.06);
-        addPart(head, B_GEO.box, eyeGlow, -0.075, 0.06, 0.175, 0, 0, 0.12, 0.042, 0.028, 0.02);
-        addPart(head, B_GEO.box, eyeGlow, 0.075, 0.06, 0.175, 0, 0, -0.12, 0.042, 0.028, 0.02);
+        const eyeL0 = addPart(head, B_GEO.box, eyeGlow, -0.075, 0.06, 0.175, 0, 0, 0.12, 0.048, 0.032, 0.025);
+        const eyeR0 = addPart(head, B_GEO.box, eyeGlow, 0.075, 0.06, 0.175, 0, 0, -0.12, 0.048, 0.032, 0.025);
+        glowMeshes.push(eyeL0, eyeR0);
         // Jagged ice/bone horn tearing out of left temple
         addPart(head, B_GEO.cone, iceCrystal, -0.14, 0.18, -0.02, 0.15, 0, 0.55, 0.07, 0.24, 0.07);
 
@@ -250,15 +434,15 @@ function buildBossBody(bossId: number, bossColorHex: number): { body: THREE.Grou
 
     } else if (bossId === 1) {
         // =========================================================================
-        // BOSS 1: VALVVÄKTAREN — Gaunt Screaming Banshee Matriarch (SCREECH)
-        // Emaciated hunched undead horror in shredded burial shroud with bone-scythe claws
+        // BOSS 1: VALVVÄKTAREN — Scarred Banshee with Glowing Ruby Crystal Heart (SCREECH)
         // =========================================================================
-        const paleSkin = undeadMat(0xb5a8bf, 0, 0.90);
-        const paleDark = undeadMat(0x7d7088, 2, 0.92);
-        const shroud = undeadMat(0x34283c, 1, 0.95);
-        const bone = undeadMat(0xe0d8cc, 0, 0.84);
-        const bloodFlesh = undeadMat(0x7d2240, 2, 0.78);
-        const shriekGlow = mat(0xff33aa, 0.20, 0.0, 0xd91a88, 1.8);
+        const paleSkin = bossTexMat('banshee_pale', 0xffffff, 0.84, 0.02, 0.055);
+        const paleDark = bossTexMat('banshee_pale', 0xb8aab4, 0.88, 0.02, 0.06);
+        const shroud = bossTexMat('banshee_shroud', 0xffffff, 0.90, 0.04, 0.055);
+        const bone = undeadMat(0xe5ddd0, 0, 0.82);
+        const bloodFlesh = undeadMat(0x821e38, 2, 0.76);
+        const rubyHeart = mat(0xff1e42, 0.14, 0.16, 0xe00e30, 1.9);
+        const shriekGlow = mat(0xff55cc, 0.16, 0.0, 0xe822aa, 2.2);
         const socketDark = mat(0x120b16, 0.95, 0.0);
 
         // Crooked emaciated legs with knee pivots (feet at y = -1.0)
@@ -277,8 +461,9 @@ function buildBossBody(bossId: number, bossColorHex: number): { body: THREE.Grou
         addPart(torso, B_GEO.cone, shroud, 0.16, 0.04, -0.14, 0.22, 0, -0.25, 0.26, 0.55, 0.20);
 
         addExposedSpineAndRibs(torso, bone, bloodFlesh, 0.78, 0.17, -0.18);
-        // Glowing vocal shriek-sac pulsing inside her torn-open throat
-        core = addPart(torso, B_GEO.ico, shriekGlow, 0, 0.62, 0.14, 0, 0, 0, 0.13, 0.17, 0.12);
+        // Faceted glowing ruby-red crystal heart inside the ribcage (ref #1!)
+        core = addPart(torso, B_GEO.ico, rubyHeart, 0, 0.34, 0.18, 0, 0, 0, 0.26, 0.22, 0.16);
+        glowMeshes.push(core);
 
         // Elongated gaunt skull head tilted eerily with unhinged screaming jaw & streaming dead hair
         head.position.set(-0.02, 0.86, 0.20);
@@ -286,8 +471,9 @@ function buildBossBody(bossId: number, bossColorHex: number): { body: THREE.Grou
         // Hollow eye sockets + piercing glowing pupils
         addPart(head, B_GEO.ico, socketDark, -0.07, 0.10, 0.14, 0, 0, 0, 0.08, 0.07, 0.06);
         addPart(head, B_GEO.ico, socketDark, 0.07, 0.10, 0.14, 0, 0, 0, 0.08, 0.07, 0.06);
-        addPart(head, B_GEO.box, shriekGlow, -0.07, 0.10, 0.17, 0, 0, 0, 0.04, 0.03, 0.02);
-        addPart(head, B_GEO.box, shriekGlow, 0.07, 0.10, 0.17, 0, 0, 0, 0.04, 0.03, 0.02);
+        const eyeL1 = addPart(head, B_GEO.box, shriekGlow, -0.07, 0.10, 0.17, 0, 0, 0, 0.046, 0.034, 0.025);
+        const eyeR1 = addPart(head, B_GEO.box, shriekGlow, 0.07, 0.10, 0.17, 0, 0, 0, 0.046, 0.034, 0.025);
+        glowMeshes.push(eyeL1, eyeR1);
         // Wild tangled dead hair tendrils streaming backward with soft GPU hair flow shader!
         const deadHairMat = HairShader.createMaterial({ color: 0x2a1f32, roughness: 0.78, swayAmp: 0.12 });
         addPart(head, B_GEO.hairCone, deadHairMat, 0, 0.04, -0.16, -0.55, 0, 0, 0.34, 0.58, 0.20);
@@ -313,18 +499,17 @@ function buildBossBody(bossId: number, bossColorHex: number): { body: THREE.Grou
 
     } else if (bossId === 2) {
         // =========================================================================
-        // BOSS 2: FREKVENSEN — Charred High-Voltage Undead Mutant (ELECTRIC_BEAM)
-        // ZERO robot visor/coils — charred screaming undead corpse impaled with snapped mast rebar & live wires!
+        // BOSS 2: FREKVENSEN — Crackling High-Voltage Undead Mutant (ELECTRIC_BEAM)
         // =========================================================================
-        const charredSkin = undeadMat(0x4c565e, 0, 0.92);
-        const paleBurnt = undeadMat(0x6e7b80, 2, 0.90);
-        const rawFlesh = undeadMat(0x822c2e, 2, 0.78);
-        const burntRags = undeadMat(0x5e5234, 1, 0.95);
-        const bone = undeadMat(0xd4cfc0, 0, 0.84);
-        const rustMetal = mat(0x4f4640, 0.78, 0.35);
-        const copperWire = mat(0xb87333, 0.55, 0.55);
-        const arcGlow = mat(0x66f2ff, 0.15, 0.0, 0x00ddff, 2.2);
-        const socketDark = mat(0x0d1218, 0.96, 0.0);
+        const charredSkin = bossTexMat('freq_metal', 0xd8e2e8, 0.76, 0.18, 0.065);
+        const paleBurnt = bossTexMat('freq_metal', 0xf0f6fa, 0.74, 0.14, 0.06);
+        const rawFlesh = undeadMat(0x9a262a, 2, 0.76);
+        const burntRags = bossTexMat('freq_pants', 0xffffff, 0.92, 0.02, 0.05);
+        const bone = undeadMat(0xe0dac8, 0, 0.82);
+        const rustMetal = mat(0x6b5c4e, 0.66, 0.48);
+        const copperWire = mat(0xe0a224, 0.40, 0.65);
+        const arcGlow = mat(0xd8faff, 0.10, 0.0, 0x38e4ff, 2.8);
+        const socketDark = mat(0x0b1218, 0.96, 0.0);
 
         // Crooked scorched undead legs with knee pivots (feet at y = -1.0)
         leftHip.position.set(0.18, -0.15, 0);
@@ -344,11 +529,14 @@ function buildBossBody(bossId: number, bossColorHex: number): { body: THREE.Grou
         // Crackling electric bio-core pulsing inside the split ribcage
         core = addPart(torso, B_GEO.ico, arcGlow, 0, 0.36, 0.21, 0, 0, 0, 0.17, 0.20, 0.14);
 
-        // Snapped jagged radio-mast rebar & frayed copper cables impaled asymmetrically through back/shoulder
+        // Snapped jagged radio-mast rebar & glowing twin Tesla orbs on back (ref #2!)
         addPart(torso, B_GEO.cyl, rustMetal, 0.22, 0.86, -0.16, -0.32, 0.2, -0.38, 0.065, 0.72, 0.065);
-        addPart(torso, B_GEO.ico, arcGlow, 0.34, 1.18, -0.28, 0, 0, 0, 0.11, 0.11, 0.11);
-        addPart(torso, B_GEO.cyl, rustMetal, -0.14, 0.76, -0.22, -0.48, -0.1, 0.28, 0.05, 0.54, 0.05);
-        addPart(torso, B_GEO.ico, arcGlow, -0.22, 0.98, -0.34, 0, 0, 0, 0.085, 0.085, 0.085);
+        const antTip1 = addPart(torso, B_GEO.ico, arcGlow, 0.34, 1.18, -0.28, 0, 0, 0, 0.15, 0.15, 0.15);
+        addPart(torso, B_GEO.cyl, rustMetal, -0.14, 0.76, -0.22, -0.48, -0.1, 0.28, 0.055, 0.56, 0.055);
+        const antTip2 = addPart(torso, B_GEO.ico, arcGlow, -0.22, 0.98, -0.34, 0, 0, 0, 0.12, 0.12, 0.12);
+        antennaTips = [antTip1, antTip2];
+        glowMeshes.push(antTip1, antTip2);
+        if (core) glowMeshes.push(core);
         // Tangled frayed copper wire wrapped crudely across chest & impaled rod
         addPart(torso, B_GEO.torus, copperWire, 0.16, 0.68, -0.08, 0.6, 0.4, -0.4, 0.34, 0.34, 0.24);
         addPart(torso, B_GEO.torus, copperWire, -0.06, 0.38, 0.12, 0.2, -0.5, 0.3, 0.38, 0.32, 0.24);
@@ -358,8 +546,9 @@ function buildBossBody(bossId: number, bossColorHex: number): { body: THREE.Grou
         addPart(head, B_GEO.ico, paleBurnt, 0, 0.04, 0, 0.14, 0, 0.10, 0.32, 0.36, 0.34);
         addPart(head, B_GEO.ico, socketDark, -0.075, 0.08, 0.15, 0, 0, 0, 0.085, 0.075, 0.06);
         addPart(head, B_GEO.ico, socketDark, 0.075, 0.08, 0.15, 0, 0, 0, 0.085, 0.075, 0.06);
-        addPart(head, B_GEO.box, arcGlow, -0.075, 0.08, 0.18, 0, 0, 0.15, 0.045, 0.032, 0.02);
-        addPart(head, B_GEO.box, arcGlow, 0.075, 0.08, 0.18, 0, 0, -0.15, 0.045, 0.032, 0.02);
+        const eyeL2 = addPart(head, B_GEO.box, arcGlow, -0.075, 0.08, 0.18, 0, 0, 0.15, 0.050, 0.036, 0.025);
+        const eyeR2 = addPart(head, B_GEO.box, arcGlow, 0.075, 0.08, 0.18, 0, 0, -0.15, 0.050, 0.036, 0.025);
+        glowMeshes.push(eyeL2, eyeR2);
         // Exposed cheekbone & skull burn scar
         addPart(head, B_GEO.dod, rawFlesh, 0.10, -0.02, 0.12, 0, 0, 0, 0.12, 0.10, 0.08);
 
@@ -390,18 +579,16 @@ function buildBossBody(bossId: number, bossColorHex: number): { body: THREE.Grou
 
     } else {
         // =========================================================================
-        // BOSS 3: METALLKROSSAREN — Flesh-and-Scrap Undead Juggernaut (MAGNETIC_CHAIN)
-        // ZERO square iron helmet or robot gauntlets — hulking grotesque mutated undead giant
-        // with dead flesh grown around rusted scrapyard rebar & chains!
+        // BOSS 3: METALLKROSSAREN — Molten-Iron Furnace Juggernaut (Flaming Chains & Fire Damage!)
         // =========================================================================
-        const deadFlesh = undeadMat(0x6e6460, 0, 0.92);
-        const bruisedMuscle = undeadMat(0x823e3a, 2, 0.86);
-        const darkRags = undeadMat(0x36302e, 1, 0.95);
-        const bone = undeadMat(0xd6cdb8, 0, 0.84);
-        const rustIron = mat(0x5c4234, 0.78, 0.38);
-        const chainSteel = mat(0x707882, 0.52, 0.62);
-        const moltenGlow = mat(0xff6622, 0.18, 0.0, 0xff4400, 2.0);
-        const socketDark = mat(0x160e0c, 0.96, 0.0);
+        const deadFlesh = bossTexMat('crusher_iron', 0xe2d8d0, 0.74, 0.36, 0.08);
+        const bruisedMuscle = bossTexMat('crusher_red_armor', 0xffffff, 0.68, 0.30, 0.075);
+        const darkRags = bossTexMat('crusher_iron', 0x988e88, 0.82, 0.28, 0.07);
+        const bone = undeadMat(0xe2d8c2, 0, 0.82);
+        const rustIron = mat(0x6b4a38, 0.68, 0.48);
+        const chainSteel = mat(0x8a929c, 0.42, 0.72);
+        const moltenGlow = mat(0xffaa28, 0.12, 0.0, 0xff5200, 2.6);
+        const socketDark = mat(0x160c0a, 0.96, 0.0);
 
         // Massive bent undead legs with real knee pivots (feet at y = -1.0)
         leftHip.position.set(0.22, -0.15, 0);
@@ -499,8 +686,10 @@ function buildBossBody(bossId: number, bossColorHex: number): { body: THREE.Grou
         addPart(head, B_GEO.dod, bruisedMuscle, 0, 0.14, 0.13, 0, 0, 0, 0.32, 0.12, 0.18); // Heavy brow ridge
         addPart(head, B_GEO.ico, socketDark, -0.085, 0.07, 0.165, 0, 0, 0, 0.09, 0.075, 0.06);
         addPart(head, B_GEO.ico, socketDark, 0.085, 0.07, 0.165, 0, 0, 0, 0.09, 0.075, 0.06);
-        addPart(head, B_GEO.box, moltenGlow, -0.085, 0.07, 0.195, 0, 0, 0.14, 0.048, 0.032, 0.02);
-        addPart(head, B_GEO.box, moltenGlow, 0.085, 0.07, 0.195, 0, 0, -0.14, 0.048, 0.032, 0.02);
+        const eyeL3 = addPart(head, B_GEO.box, moltenGlow, -0.085, 0.07, 0.195, 0, 0, 0.14, 0.052, 0.036, 0.025);
+        const eyeR3 = addPart(head, B_GEO.box, moltenGlow, 0.085, 0.07, 0.195, 0, 0, -0.14, 0.052, 0.036, 0.025);
+        glowMeshes.push(eyeL3, eyeR3);
+        if (core) glowMeshes.push(core);
         // Jagged rusted steel shard impaled crookedly through right brow
         addPart(head, B_GEO.cone, rustIron, -0.14, 0.18, 0.06, 0.3, 0.2, 0.65, 0.08, 0.26, 0.04);
 
@@ -552,7 +741,9 @@ function buildBossBody(bossId: number, bossColorHex: number): { body: THREE.Grou
             rightKnee,
             core,
             coreBaseScale: core ? core.scale.clone() : undefined,
-            chains
+            chains,
+            antennaTips,
+            glowMeshes
         }
     };
 }
@@ -613,17 +804,17 @@ export const BossModels = {
                 ch.links[Math.max(0, desiredCount - 1)].add(ch.hook);
             }
 
-            // Electrified visual glow when wielded
-            const elecIntensity = mode === 'whip'
-                ? 1.8 + Math.sin(timeSec * 38 + ci * 2.1) * 0.8
-                : (mode === 'grab' ? phase * 1.3 : (mode === 'reattach' ? (1.0 - phase) * 1.1 : 0.0));
-            if (elecIntensity > 0.02) {
-                const flash = Math.sin(timeSec * 45 + ci * 3.0) > 0.35;
-                ch.linkMat.emissive.setHex(flash ? 0x66f2ff : 0xff8822);
-                ch.linkMat.emissiveIntensity = elecIntensity;
+            // Blazing molten-fire chain glow when ignited & wielded (+ subtle smoldering ember heat when mounted!)
+            const fireIntensity = mode === 'whip'
+                ? 2.2 + Math.sin(timeSec * 28 + ci * 2.1) * 0.75
+                : (mode === 'grab' ? phase * 1.6 : (mode === 'reattach' ? (1.0 - phase) * 1.3 : 0.22 + Math.sin(timeSec * 4.5 + ci) * 0.08));
+            if (fireIntensity > 0.35) {
+                const hotFlash = Math.sin(timeSec * 36 + ci * 3.0) > 0.35;
+                ch.linkMat.emissive.setHex(hotFlash ? 0xffbb22 : 0xff3b00);
+                ch.linkMat.emissiveIntensity = fireIntensity;
             } else {
-                ch.linkMat.emissive.setHex(0x000000);
-                ch.linkMat.emissiveIntensity = 0;
+                ch.linkMat.emissive.setHex(0x882200);
+                ch.linkMat.emissiveIntensity = fireIntensity;
             }
 
             if (ch.detachedFactor < 0.08) {
@@ -678,6 +869,106 @@ export const BossModels = {
         const colorHex = bossData?.color?.num ?? 0xffffff;
 
         const { body, rig } = buildBossBody(bossId, colorHex);
+
+        // Per-bone static mesh batching: collapses spikes, ribs, armor plates, claws, bolts & limb segments
+        // sharing identical material into 1 draw call per bone while preserving ALL animated pivots, chains,
+        // jaw, glowMeshes, and antennaTips!
+        const protectedNodes = new Set<THREE.Object3D>();
+        const protect = (o: any) => { if (o) protectedNodes.add(o); };
+        protect(rig.torso);
+        protect(rig.head);
+        protect(rig.jaw);
+        protect(rig.leftShoulder);
+        protect(rig.rightShoulder);
+        protect(rig.leftHip);
+        protect(rig.rightHip);
+        protect(rig.leftKnee);
+        protect(rig.rightKnee);
+        protect(rig.core);
+        if (rig.glowMeshes) for (let i = 0; i < rig.glowMeshes.length; i++) protect(rig.glowMeshes[i]);
+        if (rig.antennaTips) for (let i = 0; i < rig.antennaTips.length; i++) protect(rig.antennaTips[i]);
+        if (rig.chains) {
+            for (let i = 0; i < rig.chains.length; i++) {
+                const ch = rig.chains[i];
+                protect(ch.mount);
+                protect(ch.root);
+                protect(ch.hook);
+                for (let j = 0; j < ch.links.length; j++) protect(ch.links[j]);
+            }
+        }
+
+        const boneGroups: THREE.Object3D[] = [body];
+        body.traverse((obj) => {
+            if (obj !== body && obj.children.length >= 2) {
+                boneGroups.push(obj);
+            }
+        });
+
+        for (let gi = 0; gi < boneGroups.length; gi++) {
+            const grp = boneGroups[gi];
+            const byMat = new Map<THREE.Material, THREE.Mesh[]>();
+            for (let i = 0; i < grp.children.length; i++) {
+                const c = grp.children[i];
+                if (
+                    c instanceof THREE.Mesh &&
+                    !protectedNodes.has(c) &&
+                    c.children.length === 0 &&
+                    c.geometry &&
+                    !Array.isArray(c.material)
+                ) {
+                    let list = byMat.get(c.material);
+                    if (!list) {
+                        list = [];
+                        byMat.set(c.material, list);
+                    }
+                    list.push(c);
+                }
+            }
+            byMat.forEach((meshes, mat) => {
+                if (meshes.length < 2) return;
+                const geos: THREE.BufferGeometry[] = [];
+                const valid: THREE.Mesh[] = [];
+                let castShadow = false;
+                let receiveShadow = false;
+                for (let i = 0; i < meshes.length; i++) {
+                    const m = meshes[i];
+                    if (!m.geometry.attributes?.position) continue;
+                    m.updateMatrix();
+                    const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+                    for (const attrName in g.attributes) {
+                        if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv') {
+                            g.deleteAttribute(attrName);
+                        }
+                    }
+                    g.morphAttributes = {};
+                    if (!g.attributes.normal) g.computeVertexNormals();
+                    if (!g.attributes.uv) {
+                        g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+                    }
+                    g.applyMatrix4(m.matrix);
+                    geos.push(g);
+                    valid.push(m);
+                    if (m.castShadow) castShadow = true;
+                    if (m.receiveShadow) receiveShadow = true;
+                }
+                if (geos.length < 2) {
+                    for (let i = 0; i < geos.length; i++) geos[i].dispose();
+                    return;
+                }
+                const merged = BufferGeometryUtils.mergeGeometries(geos, false);
+                for (let i = 0; i < geos.length; i++) geos[i].dispose();
+                if (merged) {
+                    for (let i = 0; i < valid.length; i++) {
+                        grp.remove(valid[i]);
+                        if (!valid[i].geometry.userData?.isSharedAsset) valid[i].geometry.dispose();
+                    }
+                    const mm = new THREE.Mesh(merged, mat);
+                    mm.castShadow = castShadow;
+                    mm.receiveShadow = receiveShadow;
+                    grp.add(mm);
+                }
+            });
+        }
 
         const scale = bossData?.scale || 3.0;
         const widthScale = bossData?.widthScale || 1.0;

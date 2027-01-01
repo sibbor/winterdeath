@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { getSharedGlowTexture } from '../materials';
 import { CollectibleType } from '../../../game/session/SectorTypes';
 
@@ -524,6 +525,55 @@ export const CollectibleModels = {
                 break;
             }
         }
+
+        // Batch all static collectible meshes sharing identical material into 1 draw call per material
+        // (Collectibles rotate/bob as a single root group, so merging leaves animations 100% intact!)
+        group.updateMatrixWorld(true);
+        const colBuckets = new Map<THREE.Material, THREE.Mesh[]>();
+        group.traverse((obj: any) => {
+            if (obj.isMesh && obj.geometry && !Array.isArray(obj.material)) {
+                let list = colBuckets.get(obj.material);
+                if (!list) {
+                    list = [];
+                    colBuckets.set(obj.material, list);
+                }
+                list.push(obj);
+            }
+        });
+        colBuckets.forEach((meshes, mat) => {
+            if (meshes.length < 2) return;
+            const geos: THREE.BufferGeometry[] = [];
+            const valid: THREE.Mesh[] = [];
+            for (let i = 0; i < meshes.length; i++) {
+                const m = meshes[i];
+                if (!m.geometry.attributes?.position) continue;
+                const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+                for (const attrName in g.attributes) {
+                    if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv') {
+                        g.deleteAttribute(attrName);
+                    }
+                }
+                g.morphAttributes = {};
+                if (!g.attributes.normal) g.computeVertexNormals();
+                if (!g.attributes.uv) {
+                    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+                }
+                g.applyMatrix4(m.matrixWorld);
+                geos.push(g);
+                valid.push(m);
+            }
+            if (geos.length < 2) {
+                for (let i = 0; i < geos.length; i++) geos[i].dispose();
+                return;
+            }
+            const merged = BufferGeometryUtils.mergeGeometries(geos, false);
+            for (let i = 0; i < geos.length; i++) geos[i].dispose();
+            if (merged) {
+                merged.userData.isSharedAsset = true;
+                for (let i = 0; i < valid.length; i++) valid[i].parent?.remove(valid[i]);
+                group.add(new THREE.Mesh(merged, mat));
+            }
+        });
 
         // --- FAKE GLOW (Optimized lighting that surrounds all objects) ---
         const glowMat = getMat('collectible_glow_mat', () => new THREE.SpriteMaterial({

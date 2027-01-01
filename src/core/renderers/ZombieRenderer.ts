@@ -86,6 +86,7 @@ export class ZombieRenderer {
 
     // --- PERFORMANCE SCRATCHPADS ---
     private _tempColor = new THREE.Color();
+    private _frostTint = new THREE.Color();
 
     // En enorm bounding sphere som säkerställer att horden inte pop:ar, 
     // men tillåter THREE att ignorera hela gruppen om du tittar bort.
@@ -289,10 +290,53 @@ export class ZombieRenderer {
                     transformed.z = mix(transformed.z, hipRot.y, legMask);
                 }
 
-                // --- 2. UPPER TORSO: SOLID RIGID STOMP/ROLL (NO JELLY WOBBLE!), ANATOMICAL LEAN & TWIST ---
-                // Arms (aPartId 2 & 3) and head (1) move 100% rigidly with upper torso so Tank's low hands never shear!
+                // --- 2. HEAD NECK-PIVOT ROTATION (EXACT aPartId == 1, applied BEFORE torso transform so neck stays 100% welded!) ---
                 bool isArmPart = (aPartId > 1.5 && aPartId < 3.5);
                 bool isHeadPart = (aPartId > 0.5 && aPartId < 1.5);
+                if (isHeadPart) {
+                    float isRunnerH = step(0.5, uStyle) * (1.0 - step(1.5, uStyle));
+                    float isTankH = step(1.5, uStyle) * (1.0 - step(2.5, uStyle));
+                    float neckX = mix(mix(0.02, 0.0, isRunnerH), mix(0.04, -0.04, isTankH), step(1.5, uStyle));
+                    float neckY = mix(mix(0.72, 0.60, isRunnerH), mix(0.78, 0.64, isTankH), step(1.5, uStyle));
+                    float neckZ = mix(mix(0.12, 0.22, isRunnerH), mix(0.12, 0.26, isTankH), step(1.5, uStyle));
+
+                    float hRoll = 0.0;
+                    float hPitch = 0.0;
+                    float hYaw = 0.0;
+                    if (isFloatDrowned > 0.5) {
+                        hPitch = ragDir * 0.28;
+                        hRoll = sin(uTime * 1.5 + zSeed) * 0.14;
+                    } else if (isRagdoll > 0.5) {
+                        float hSign = sin(zSeed * 7.3) >= 0.0 ? 1.0 : -1.0;
+                        hRoll = (hSign * 0.36 * ragFall + ragBounce * 0.12 * hSign);
+                        hPitch = (ragDir * 0.24 * ragFall + ragBounce * 0.14);
+                    } else {
+                        // Natural eerie head tilt (roll), nod (pitch) & subtle turn (yaw) around neck joint — ZERO sideways sliding!
+                        hRoll = sin(zPhase * 0.5 + zSeed) * 0.14 + idleWave * 0.06;
+                        hPitch = sin(zPhase * 2.0 + 0.7) * 0.08 * moveW;
+                        hYaw = sin(zPhase * 0.35 + zSeed * 1.7) * 0.11;
+                        if (atkId > 1.5 && atkId < 2.5 && atkProg > 0.0) {
+                            // BITE: snap head forward/down around neck to chomp player
+                            float chomp = sin(atkProg * 3.14159);
+                            hPitch += chomp * 0.38;
+                        }
+                    }
+
+                    vec3 hRel = transformed - vec3(neckX, neckY, neckZ);
+                    // 1. Pitch around X (nod / bite)
+                    float cp = cos(hPitch); float sp = sin(hPitch);
+                    hRel = vec3(hRel.x, hRel.y * cp - hRel.z * sp, hRel.y * sp + hRel.z * cp);
+                    // 2. Roll around Z (sideways head tilt / loll)
+                    float crH = cos(hRoll); float srH = sin(hRoll);
+                    hRel = vec3(hRel.x * crH - hRel.y * srH, hRel.x * srH + hRel.y * crH, hRel.z);
+                    // 3. Yaw around Y (subtle eerie head turn)
+                    float cyH = cos(hYaw); float syH = sin(hYaw);
+                    hRel = vec3(hRel.x * cyH + hRel.z * syH, hRel.y, -hRel.x * syH + hRel.z * cyH);
+                    transformed = hRel + vec3(neckX, neckY, neckZ);
+                }
+
+                // --- 3. UPPER TORSO: SOLID RIGID STOMP/ROLL (NO JELLY WOBBLE!), ANATOMICAL LEAN & TWIST ---
+                // Arms (aPartId 2 & 3) and head (1) move 100% rigidly with upper torso so Tank's low hands never shear!
                 if ((transformed.y > -0.14 || isArmPart || isHeadPart) && aPartId < 3.5 && isRagdoll < 0.5 && isFloatDrowned < 0.5) {
                     // Tight waist hinge (-0.14 -> 0.06) on torso; full 1.0 on arms & head so they stay 100% rigid!
                     float torsoMask = (isArmPart || isHeadPart) ? 1.0 : smoothstep(-0.14, 0.06, transformed.y);
@@ -338,30 +382,6 @@ export class ZombieRenderer {
                     vec2 waistRot = vec2(waistRel.x * cl - waistRel.y * sl, waistRel.x * sl + waistRel.y * cl);
                     transformed.y = mix(transformed.y, waistRot.x - 0.06, torsoMask);
                     transformed.z = mix(transformed.z, waistRot.y, torsoMask);
-                }
-
-                // --- 3. HEAD LOLL, BOB & BITE SNAP (EXACT aPartId == 1) ---
-                if (isHeadPart) {
-                    float headMask = 1.0;
-                    if (isFloatDrowned > 0.5) {
-                        transformed.z += ragDir * 0.18 * headMask;
-                        transformed.x += sin(uTime * 1.5 + zSeed) * 0.06 * headMask;
-                    } else if (isRagdoll > 0.5) {
-                        float hSign = sin(zSeed * 7.3) >= 0.0 ? 1.0 : -1.0;
-                        transformed.x += (hSign * 0.18 * ragFall + ragBounce * 0.08 * hSign) * headMask;
-                        transformed.z += (ragDir * 0.12 * ragFall + ragBounce * 0.10) * headMask;
-                    } else {
-                        float headLoll = sin(zPhase * 0.5 + zSeed) * 0.08 + idleWave * 0.04;
-                        float headNod = sin(zPhase * 2.0 + 0.7) * 0.05 * moveW;
-                        if (atkId > 1.5 && atkId < 2.5 && atkProg > 0.0) {
-                            // BITE: snap head forward & slightly down to chomp player
-                            float chomp = sin(atkProg * 3.14159);
-                            headNod += chomp * 0.18;
-                            transformed.y -= chomp * 0.05 * headMask;
-                        }
-                        transformed.x += headLoll * headMask;
-                        transformed.z += headNod * headMask;
-                    }
                 }
 
                 // --- 4. ARMS: 100% RIGID PER-VERTEX PART-ID ROTATION (ZERO STRETCHING ON WALKER/RUNNER/TANK/BLOATER!) ---
@@ -650,7 +670,13 @@ export class ZombieRenderer {
                     e.deathState === EnemyDeathState.GENERIC ||
                     e.deathState === EnemyDeathState.FALL;
                 const ragDir = e.mesh.userData?._ragDir ?? (e.fallForward ? 1.0 : -1.0);
-                if (e.deathState === EnemyDeathState.DROWNED) {
+                if (e.deathState === EnemyDeathState.FROZEN) {
+                    // Frozen solid statue: lock pose completely still in place!
+                    atkId = 0;
+                    atkProg = 0;
+                    animAttr.setXYZW(idx, phase, 0.0, 0.0, seed);
+                    extraAttr.setXYZW(idx, 0.0, 0.0, 0.0, 1.0);
+                } else if (e.deathState === EnemyDeathState.DROWNED) {
                     atkId = 8;
                     atkProg = 1.0;
                     // Always face-down (+1.0)
@@ -702,12 +728,18 @@ export class ZombieRenderer {
                     }
                 }
                 const shambleRoll = e.type === EnemyType.BLOATER ? 1.45 : (e.type === EnemyType.TANK ? 1.2 : 1.0);
-                extraAttr.setXYZW(idx, reachWeight, atkId, atkProg, shambleRoll);
+                if (e.deathState !== EnemyDeathState.FROZEN) {
+                    extraAttr.setXYZW(idx, reachWeight, atkId, atkProg, shambleRoll);
+                }
             }
 
-            // --- HIT FLASH, BURN CHARRING, ELECTROCUTION FLASH & CLOTHING/SKIN TINT VARIATION ---
+            // --- HIT FLASH, BURN CHARRING, ELECTROCUTION FLASH, FROZEN ICE & CLOTHING/SKIN TINT VARIATION ---
             const timeSinceHit = time - e.hitTime;
-            if (e.deathState === EnemyDeathState.BURNED) {
+            if (e.deathState === EnemyDeathState.FROZEN) {
+                // Solid frozen icy-blue corpse tint (visible through the glossy transparent ice shell!)
+                this._tempColor.setHex(ZOMBIE_TINT_PALETTE[idHash & 7]).lerp(this._frostTint.setHex(0x6fd4ff), 0.78);
+                instMesh.setColorAt(idx, this._tempColor);
+            } else if (e.deathState === EnemyDeathState.BURNED) {
                 const deathAgeMs = e.deathTimer ? Math.max(0, time - e.deathTimer) : 0;
                 const charProg = Math.min(1.0, Math.max(0.0, (deathAgeMs - 250) / 2250));
                 this._tempColor.setHex(ZOMBIE_TINT_PALETTE[idHash & 7]);
@@ -726,6 +758,8 @@ export class ZombieRenderer {
             } else if (timeSinceHit < 100) {
                 if (e.lastDamageType === WeaponID.ARC_CANNON) {
                     this._tempColor.setHex(ENEMY_COLORS.ELECTRIC_ARC_FLASH.num);
+                } else if (e.lastDamageType === WeaponID.CRYO_CANNON) {
+                    this._tempColor.setHex(0x99ecff);
                 } else {
                     this._tempColor.setHex(ENEMY_COLORS.HIT_FLASH.num);
                 }

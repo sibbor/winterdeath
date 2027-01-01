@@ -89,6 +89,66 @@ export interface WeaponStats {
   statusEffect: StatusEffect | null;
 }
 
+export interface WeaponBossMatchupEntry {
+  bossId: number;
+  labelKey: string;
+  modifier: string;
+}
+
+export interface WeaponBossMatchups {
+  effective: WeaponBossMatchupEntry[];
+  resisted: WeaponBossMatchupEntry[];
+}
+
+const EMPTY_MATCHUPS: WeaponBossMatchups = { effective: [], resisted: [] };
+
+const WEAPON_BOSS_MATCHUPS: Partial<Record<WeaponID, WeaponBossMatchups>> = {
+  [WeaponID.SMG]: {
+    effective: [],
+    resisted: [{ bossId: 1, labelKey: 'enemies.bosses.1.name', modifier: '-35%' }],
+  },
+  [WeaponID.SHOTGUN]: {
+    effective: [],
+    resisted: [{ bossId: 1, labelKey: 'enemies.bosses.1.name', modifier: '-35%' }],
+  },
+  [WeaponID.RIFLE]: {
+    effective: [],
+    resisted: [{ bossId: 1, labelKey: 'enemies.bosses.1.name', modifier: '-35%' }],
+  },
+  [WeaponID.PISTOL]: {
+    effective: [],
+    resisted: [{ bossId: 1, labelKey: 'enemies.bosses.1.name', modifier: '-35%' }],
+  },
+  [WeaponID.REVOLVER]: {
+    effective: [],
+    resisted: [{ bossId: 1, labelKey: 'enemies.bosses.1.name', modifier: '-35%' }],
+  },
+  [WeaponID.MOLOTOV]: {
+    effective: [{ bossId: 0, labelKey: 'enemies.bosses.0.name', modifier: '+75%' }],
+    resisted: [{ bossId: 3, labelKey: 'enemies.bosses.3.name', modifier: '-65%' }],
+  },
+  [WeaponID.FLAMETHROWER]: {
+    effective: [{ bossId: 0, labelKey: 'enemies.bosses.0.name', modifier: '+75%' }],
+    resisted: [{ bossId: 3, labelKey: 'enemies.bosses.3.name', modifier: '-65%' }],
+  },
+  [WeaponID.ARC_CANNON]: {
+    effective: [{ bossId: 1, labelKey: 'enemies.bosses.1.name', modifier: '+75%' }],
+    resisted: [{ bossId: 2, labelKey: 'enemies.bosses.2.name', modifier: '-70%' }],
+  },
+  [WeaponID.MINIGUN]: {
+    effective: [{ bossId: 2, labelKey: 'enemies.bosses.2.name', modifier: '+75%' }],
+    resisted: [{ bossId: 1, labelKey: 'enemies.bosses.1.name', modifier: '-35%' }],
+  },
+  [WeaponID.CRYO_CANNON]: {
+    effective: [{ bossId: 3, labelKey: 'enemies.bosses.3.name', modifier: '+75%' }],
+    resisted: [{ bossId: 0, labelKey: 'enemies.bosses.0.name', modifier: '-65%' }],
+  },
+};
+
+export function getWeaponBossMatchups(weaponId: WeaponID): WeaponBossMatchups {
+  return WEAPON_BOSS_MATCHUPS[weaponId] || EMPTY_MATCHUPS;
+}
+
 export const WeaponCategoryColors: ColorPair[] = [
   { num: 0xef4444, str: '#ef4444' }, // PRIMARY
   { num: 0xfbbf24, str: '#fbbf24' }, // SECONDARY
@@ -207,7 +267,7 @@ WEAPONS[WeaponID.CRYO_CANNON] = {
   id: WeaponID.CRYO_CANNON, displayName: 'weapons.cryo_cannon', category: WeaponCategory.SPECIAL, behavior: WeaponBehavior.CONTINUOUS, defaultDamageType: DamageType.FROST,
   damage: 8, fireRate: 40, range: 12, spread: 0.28, magSize: 100, isEnergy: true, reloadTime: 0,
   icon: PNG_PATH + 'cryo_cannon.svg', iconIsPng: true,
-  impactType: EnemyDeathState.SHOT, statusEffect: { type: StatusEffectID.FREEZING, duration: 4.0, damagePerTick: 4 },
+  impactType: EnemyDeathState.FROZEN, statusEffect: { type: StatusEffectID.FREEZING, duration: 4.0, damagePerTick: 4 },
   muzzle: {
     count: 3, spread: 0.35, speedBase: 4, speedVar: 2.5,
     scaleBase: 0.22, scaleVar: 0.26, lifeBase: 0.14, lifeVar: 0.10,

@@ -525,7 +525,7 @@ export function createWaterMaterial(
         fragmentShader,
         transparent: true,
         depthWrite: false,
-        side: THREE.DoubleSide
+        side: THREE.FrontSide
     });
 
     const fallbackHulls = boatHulls || Array.from({ length: 4 }, () => new THREE.Vector4(0, 0, 1, 0));

@@ -2002,9 +2002,9 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                                     }
                                 } else if (attType === EnemyAttackType.MAGNETIC_CHAIN && p < 0.78) {
                                     a.fxTickTimer = (a.fxTickTimer || 0) + delta;
-                                    if (a.fxTickTimer >= 0.075) {
+                                    if (a.fxTickTimer >= 0.065) {
                                         a.fxTickTimer = 0;
-                                        WeaponFX.drawChainLightning(scene, rig, spawnStudioParticle);
+                                        EnemyAttackHandler.spawnFlamingChainFX(rig, spawnStudioParticle);
                                     }
                                 }
 
@@ -2035,6 +2035,8 @@ const ScreenModelViewer: React.FC<ScreenModelViewerProps> = ({ onClose, isMobile
                         bossAnimScratch.baseY = baseY;
                         bossAnimScratch.driveRootTransform = true;
                         BossAnimator.update(model, rig, bossAnimScratch, now, delta);
+                        const bossMovingStudio = bossAnimScratch.mode === 'wander' || bossAnimScratch.mode === 'chase';
+                        EnemyAttackHandler.updateBossAmbientFX(scene, entry.bossId, model, rig, now, delta, spawnStudioParticle, bossMovingStudio);
 
                         // 1:1 SSoT EnemyStatusFX for live bosses (debuff particles, arcs, emissive glow, 3D SLOWED stars & audio)
                         const bFlags = enemyDebuffFlagsRef.current;

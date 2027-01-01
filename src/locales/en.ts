@@ -59,6 +59,8 @@ export const en = {
         missing: "MISSING",
         found: "FOUND",
         locked: "LOCKED",
+        effective_against: "EFFECTIVE VS",
+        resisted_by: "RESISTED BY",
         sector: "SECTOR",
         close: "CLOSE",
         next_sector: "NEXT SECTOR",

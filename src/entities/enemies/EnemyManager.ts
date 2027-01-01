@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { SystemID } from '../../systems/System';
 import { MATERIALS } from '../../utils/assets';
 import { KMH_TO_MS, AI_LOD } from '../../content/constants';
@@ -36,6 +37,61 @@ import { SectorSystem } from '../../systems/SectorSystem';
 import { LootSystem } from '../../systems/LootSystem';
 import { _buoyancyResult } from '../../systems/WaterSystem';
 import { ABILITIES } from '../../content/abilities';
+
+// --- SHARED GLOSSY TRANSPARENT ICE SHELL FOR FROZEN ZOMBIES (Zero-GC, created once) ---
+let _frozenIceShellGeo: THREE.BufferGeometry | null = null;
+let _frozenIceShellMat: THREE.MeshStandardMaterial | null = null;
+
+function getFrozenIceShellAssets(): { geo: THREE.BufferGeometry; mat: THREE.MeshStandardMaterial } {
+    if (!_frozenIceShellGeo) {
+        // Sculpted jagged crystalline ice block encasing the frozen zombie cleanly
+        const mainPrism = new THREE.CylinderGeometry(0.46, 0.68, 2.25, 7, 1);
+        mainPrism.translate(0, 1.12, 0);
+        const cap = new THREE.ConeGeometry(0.46, 0.42, 7);
+        cap.translate(0, 2.45, 0);
+        const shardL = new THREE.ConeGeometry(0.28, 1.25, 5);
+        shardL.rotateZ(0.28);
+        shardL.translate(-0.46, 0.65, 0.14);
+        const shardR = new THREE.ConeGeometry(0.25, 1.05, 5);
+        shardR.rotateZ(-0.26);
+        shardR.rotateX(0.18);
+        shardR.translate(0.44, 0.58, -0.12);
+        const parts = [mainPrism, cap, shardL, shardR].map(g => {
+            const ni = g.index ? g.toNonIndexed() : g;
+            if (ni.attributes.uv) ni.deleteAttribute('uv');
+            ni.computeVertexNormals();
+            return ni;
+        });
+        _frozenIceShellGeo = BufferGeometryUtils.mergeGeometries(parts, false) || parts[0];
+        _frozenIceShellGeo.userData.isSharedAsset = true;
+        for (let i = 0; i < parts.length; i++) {
+            if (parts[i] !== _frozenIceShellGeo) parts[i].dispose();
+        }
+    }
+    if (!_frozenIceShellMat) {
+        _frozenIceShellMat = new THREE.MeshStandardMaterial({
+            color: 0xb8f0ff,
+            emissive: 0x1e6b8f,
+            emissiveIntensity: 0.36,
+            roughness: 0.05,
+            metalness: 0.24,
+            transparent: true,
+            opacity: 0.42,
+            flatShading: true,
+            depthWrite: false
+        });
+        _frozenIceShellMat.userData.isSharedAsset = true;
+    }
+    return { geo: _frozenIceShellGeo, mat: _frozenIceShellMat };
+}
+
+function removeFrozenIceShell(enemy: Enemy) {
+    const shell = enemy.mesh?.userData?._iceShell as THREE.Mesh | undefined;
+    if (shell) {
+        if (shell.parent) shell.parent.remove(shell);
+        enemy.mesh.userData._iceShell = undefined;
+    }
+}
 
 export type { Enemy };
 
@@ -418,6 +474,7 @@ export const EnemyManager = {
                     case EnemyDeathState.BURNED:
                     case EnemyDeathState.ELECTROCUTED:
                     case EnemyDeathState.DROWNED:
+                    case EnemyDeathState.FROZEN:
                         enemy.mesh.visible = isBoss;
                         enemy.mesh.matrixAutoUpdate = true;
                         break;
@@ -505,6 +562,7 @@ export const EnemyManager = {
         // VINTERDÖD STABILIZATION: Strict nulling to prevent sector-to-sector reference leaks
         for (let i = 0; i < ENEMY_POOL_SIZE; i++) {
             if (activeEnemies[i]) {
+                removeFrozenIceShell(activeEnemies[i]);
                 activeEnemies[i].mesh.removeFromParent();
                 activeEnemies[i].childMeshes = undefined;
             }
@@ -663,6 +721,7 @@ export const EnemyManager = {
         if (index < 0 || index >= activeCount) return;
 
         const enemy = activeEnemies[index];
+        removeFrozenIceShell(enemy);
         enemy.mesh.visible = false;
         enemy.mesh.removeFromParent();
 
@@ -960,6 +1019,50 @@ export const EnemyManager = {
 
             const enemy = EnemyManager.spawn(scene, startPos, forcedType, _v1, bossSpawned, currentCount + i, isForced);
             if (enemy && onSpawn) onSpawn(enemy);
+        }
+    },
+
+    /**
+     * Shatters a frozen zombie statue into flying translucent ice shards (ice gibbing instead of meat/gore!).
+     */
+    shatterFrozenEnemy: (enemy: Enemy, callbacks: any, forceDir?: THREE.Vector3) => {
+        if (!enemy || enemy.deathState !== EnemyDeathState.FROZEN) return;
+        removeFrozenIceShell(enemy);
+
+        const pos = enemy.mesh.position;
+        const s = enemy.originalScale || 1.0;
+        const weightRatio = Math.max(0.65, (enemy.bodyWeight || 75) / 75.0);
+        const shardCount = Math.round(Math.min(28, Math.max(12, weightRatio * 14)));
+
+        audioEngine.playSpatialSound(SoundID.ICE_SHATTER_ERUPT, pos, 0.85, 42.0, 0.96 + Math.random() * 0.22);
+
+        if (callbacks?.spawnParticle) {
+            // Burst of shiny translucent ice shards (upward + radial scatter like gore gibbing, ZERO blood/meat!)
+            const iceColors = [0xa8ecff, 0xd8f8ff, 0x7dd3fc, 0xe0faff];
+            for (let k = 0; k < shardCount; k++) {
+                const a = Math.random() * Math.PI * 2;
+                const spd = 2.6 + Math.random() * 4.8;
+                _v1.set(
+                    Math.cos(a) * spd + (forceDir ? forceDir.x * 0.25 : 0),
+                    4.2 + Math.random() * 5.2,
+                    Math.sin(a) * spd + (forceDir ? forceDir.z * 0.25 : 0)
+                );
+                const cy = pos.y + (0.3 + Math.random() * 1.4) * s;
+                const col = iceColors[k & 3];
+                const sc = (0.75 + Math.random() * 0.85) * Math.min(1.5, s);
+                callbacks.spawnParticle(pos.x, cy, pos.z, FXParticleType.GLASS, 1, undefined, _v1, col, sc, 0.9 + Math.random() * 0.5, 4.5);
+            }
+            // Frost mist & shockwave ring on shatter
+            callbacks.spawnParticle(pos.x, pos.y + 0.9 * s, pos.z, FXParticleType.SNOW_PUFF, 8, undefined, undefined, 0xdff8ff, 1.15 * s);
+            callbacks.spawnParticle(pos.x, pos.y + 0.15, pos.z, FXParticleType.FROST_NOVA, 1, undefined, undefined, 0x88f0ff, 2.0 * s);
+        }
+
+        enemy.statusFlags |= (EnemyFlags.GIBBED | EnemyFlags.DEAD);
+        enemy.deathState = EnemyDeathState.DEAD;
+        const idx = enemy.poolId | 0;
+        if (idx >= 0 && idx < EnemyPoolState.deathState.length) {
+            EnemyPoolState.deathState[idx] = EnemyDeathState.DEAD;
+            EnemyPoolState.statusFlags[idx] = enemy.statusFlags;
         }
     },
 
@@ -1530,6 +1633,36 @@ export const EnemyManager = {
                     enemy.mesh.position.y = floorY + (isBoss ? 0.52 : 0.22);
                     enemy.mesh.position.z = enemy.targetPos.z;
                     enemy.deathState = EnemyDeathState.DEAD;
+                }
+                break;
+            }
+
+            case EnemyDeathState.FROZEN: {
+                enemy.mesh.userData._finalDeathState = EnemyDeathState.FROZEN;
+                // Keep frozen zombie completely upright & immobile encased in glossy transparent ice!
+                enemy.deathVel.set(0, 0, 0);
+                enemy.velocity.set(0, 0, 0);
+                const standingY = floorY + (enemy.originalScale || 1.0);
+                enemy.mesh.position.y = standingY;
+
+                if (!enemy.mesh.userData._iceShell) {
+                    const { geo, mat } = getFrozenIceShellAssets();
+                    const shell = new THREE.Mesh(geo, mat);
+                    const s = enemy.originalScale || 1.0;
+                    const ws = (enemy.widthScale || 1.0) * s;
+                    shell.position.set(enemy.mesh.position.x, floorY, enemy.mesh.position.z);
+                    shell.rotation.y = headingYaw;
+                    shell.scale.set(ws, s, ws);
+                    shell.renderOrder = 3;
+                    shell.matrixAutoUpdate = false;
+                    shell.updateMatrix();
+                    scene.add(shell);
+                    enemy.mesh.userData._iceShell = shell;
+                }
+
+                // Auto-shatter after 35s so frozen statues never permanently exhaust the enemy pool
+                if (age >= 35000) {
+                    EnemyManager.shatterFrozenEnemy(enemy, callbacks);
                 }
                 break;
             }

@@ -46,6 +46,8 @@ export interface GameSessionHandle {
     getSystems: () => { id: string; enabled: boolean }[];
     setSystemEnabled: (id: string, enabled: boolean) => void;
     getMergedSessionStats: () => any;
+    getLiveCareerStats: () => any;
+    syncProgression: (newStats: any, newLoadout?: any, newWeaponLevels?: any) => void;
     spawnBoss: (type: number, pos?: THREE.Vector3) => any;
     spawnEnemies: (newEnemies: any[]) => void;
     respawnPlayer: (atBossCheckpoint?: boolean) => void;
@@ -1042,6 +1044,71 @@ const GameSession = React.forwardRef<GameSessionHandle, GameCanvasProps>((props,
         getMergedSessionStats: () => {
             const sessionStats = getSectorStats(false, false);
             return aggregateStats(latestStateRef.current.props.gameState.stats, sessionStats, false, false, latestStateRef.current.props.gameState.currentSector);
+        },
+        getLiveCareerStats: () => {
+            return refs.stateRef.current?.careerStats || latestStateRef.current.props.gameState.stats;
+        },
+        syncProgression: (newStats: any, newLoadout?: any, newWeaponLevels?: any) => {
+            const state = refs.stateRef.current;
+            if (!state) return;
+
+            if (newStats?.statsBuffer && state.player.statsBuffer) {
+                const sb = state.player.statsBuffer;
+                const oldMaxHp = sb[StatID.MAX_HP];
+                const oldMaxStam = sb[StatID.MAX_STAMINA];
+                const liveHp = sb[StatID.HP];
+                const liveStam = sb[StatID.STAMINA];
+
+                sb.set(newStats.statsBuffer);
+
+                // Preserve live current HP/Stamina + grant any newly upgraded max capacity immediately
+                const hpGain = Math.max(0, sb[StatID.MAX_HP] - oldMaxHp);
+                const stamGain = Math.max(0, sb[StatID.MAX_STAMINA] - oldMaxStam);
+                sb[StatID.HP] = Math.min(sb[StatID.MAX_HP], liveHp + hpGain);
+                sb[StatID.STAMINA] = Math.min(sb[StatID.MAX_STAMINA], liveStam + stamGain);
+
+                // Keep careerStats pointing at the authoritative live buffer
+                newStats.statsBuffer = sb;
+                if (state.careerStats?.unlockedSpecialWeapons) {
+                    if (!newStats.unlockedSpecialWeapons) {
+                        newStats.unlockedSpecialWeapons = state.careerStats.unlockedSpecialWeapons.slice();
+                    } else {
+                        for (let i = 0; i < state.careerStats.unlockedSpecialWeapons.length; i++) {
+                            if (state.careerStats.unlockedSpecialWeapons[i] === 1) {
+                                newStats.unlockedSpecialWeapons[i] = 1;
+                            }
+                        }
+                    }
+                }
+                state.careerStats = newStats;
+            }
+
+            if (newLoadout) {
+                const prevLoadout = state.gameState.loadout;
+                const prevActive = state.combat.activeWeapon;
+                state.gameState.loadout = { ...newLoadout };
+                if (newWeaponLevels) {
+                    state.gameState.weaponLevels = { ...newWeaponLevels };
+                }
+
+                // Ensure any newly swapped-in weapon has a full magazine ready to fire
+                const allWeapons = DataResolver.getWeapons();
+                const slots: Array<'primary' | 'secondary' | 'throwable' | 'special'> = ['primary', 'secondary', 'throwable', 'special'];
+                for (let i = 0; i < slots.length; i++) {
+                    const key = slots[i];
+                    const nextWep = newLoadout[key];
+                    const prevWep = prevLoadout?.[key];
+                    if (nextWep && (nextWep !== prevWep || !state.combat.weaponAmmo[nextWep])) {
+                        state.combat.weaponAmmo[nextWep] = allWeapons[nextWep]?.magSize || 0;
+                    }
+                    // If the currently held weapon's slot changed, swap immediately to the newly equipped weapon
+                    if (prevWep && prevActive === prevWep && nextWep && nextWep !== prevWep) {
+                        state.combat.activeWeapon = nextWep;
+                        state.combat.isReloading = false;
+                        state.combat.reloadEndTime = 0;
+                    }
+                }
+            }
         },
         triggerInput: (input: string | InputAction) => {
             const action = typeof input === 'string' ? INPUT_KEY_MAP[input] : input;

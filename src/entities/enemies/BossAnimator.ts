@@ -77,20 +77,23 @@ export const BossAnimator = {
                 torsoX = -0.22 * p;
                 jawX = 0.55 * p;
             } else if (attType === EnemyAttackType.SCREECH) {
-                lShZ = 1.05 * p;
-                rShZ = -1.05 * p;
-                lShX = -0.85 * p;
-                rShX = -0.85 * p;
-                torsoX = -0.32 * p;
-                headX = -0.35 * p;
-                jawX = 0.95 * p;
+                // Throw head far back, unhinge jaw wide, splay claws dramatically outward!
+                lShZ = 1.25 * p;
+                rShZ = -1.25 * p;
+                lShX = -0.65 * p;
+                rShX = -0.65 * p;
+                torsoX = -0.38 * p;
+                headX = -0.45 * p;
+                jawX = 1.12 * p;
             } else if (attType === EnemyAttackType.ELECTRIC_BEAM) {
-                lShX = -1.35 * p;
-                rShX = -1.45 * p;
-                lShZ = 0.35 * p;
-                rShZ = -0.35 * p;
-                torsoX = 0.18 * p;
-                jawX = 0.72 * p;
+                // Thrust both clawed arms forward converging in front of chest (ref #2!)
+                lShX = -1.48 * p;
+                rShX = -1.52 * p;
+                lShZ = -0.22 * p;
+                rShZ = 0.22 * p;
+                torsoX = 0.22 * p;
+                headX = 0.10 * p;
+                jawX = 0.82 * p;
             } else if (attType === EnemyAttackType.MAGNETIC_CHAIN) {
                 // Reach BOTH hands to chest shackles, grab & detach BOTH chains from body!
                 lShX = -0.75 * p;
@@ -149,20 +152,23 @@ export const BossAnimator = {
                 torsoX = -0.20 + drop * 0.65;
                 jawX = 0.75 * (1.0 - p * 0.5);
             } else if (attType === EnemyAttackType.SCREECH) {
-                const shudder = Math.sin(renderTime * 0.05) * 0.16;
-                lShZ = 1.10 + shudder;
-                rShZ = -1.10 - shudder;
-                torsoX = -0.25 + shudder * 0.5;
-                headX = -0.32;
-                jawX = 1.05 + shudder;
+                const shudder = Math.sin(renderTime * 0.055) * 0.18;
+                lShZ = 1.28 + shudder;
+                rShZ = -1.28 - shudder;
+                lShX = -0.58 + shudder * 0.4;
+                rShX = -0.58 - shudder * 0.4;
+                torsoX = -0.32 + shudder * 0.45;
+                headX = -0.42 + shudder * 0.3;
+                jawX = 1.15 + Math.abs(shudder) * 0.6;
             } else if (attType === EnemyAttackType.ELECTRIC_BEAM) {
-                const jitter = Math.sin(renderTime * 0.06) * 0.14;
-                lShX = -1.60 + jitter;
-                rShX = -1.60 - jitter;
-                lShZ = 0.22;
-                rShZ = -0.22;
-                torsoX = 0.24;
-                jawX = 0.85 + Math.abs(jitter);
+                const jitter = Math.sin(renderTime * 0.068) * 0.15;
+                lShX = -1.65 + jitter;
+                rShX = -1.65 - jitter;
+                lShZ = -0.25 + jitter * 0.3;
+                rShZ = 0.25 - jitter * 0.3;
+                torsoX = 0.26;
+                headX = 0.08 + Math.abs(jitter) * 0.25;
+                jawX = 0.92 + Math.abs(jitter);
             } else if (attType === EnemyAttackType.MAGNETIC_CHAIN) {
                 if (p < 0.78) {
                     // Full 360° whirlwind spin sweeping BOTH expanded 20-link electrified chains!

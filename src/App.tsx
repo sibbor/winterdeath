@@ -275,12 +275,19 @@ const App: React.FC = () => {
         if (
             activeOverlay !== OverlayType.PAUSE &&
             activeOverlay !== OverlayType.ADVENTURE_LOG &&
-            activeOverlay !== OverlayType.TERMINAL_STATISTICS
+            activeOverlay !== OverlayType.TERMINAL_STATISTICS &&
+            activeOverlay !== OverlayType.TERMINAL_ARMORY &&
+            activeOverlay !== OverlayType.TERMINAL_SKILLS
         ) {
             return;
         }
         const currentStats = latestStateRef.current.gameState.stats;
-        setMergedStats(gameCanvasRef.current ? (gameCanvasRef.current.getMergedSessionStats() || currentStats) : currentStats);
+        if (activeOverlay === OverlayType.TERMINAL_ARMORY || activeOverlay === OverlayType.TERMINAL_SKILLS) {
+            const liveStats = gameCanvasRef.current?.getLiveCareerStats() || currentStats;
+            setMergedStats({ ...liveStats });
+        } else {
+            setMergedStats(gameCanvasRef.current ? (gameCanvasRef.current.getMergedSessionStats() || currentStats) : currentStats);
+        }
     }, [activeOverlay]);
 
     useEffect(() => {
@@ -626,7 +633,14 @@ const App: React.FC = () => {
     }, [handleDie]);
 
     const handleSaveArmoryAction = useCallback((s: any, l: any, wl: any) => {
+        const { gameState: cur, isMobileDevice: isMobile } = latestStateRef.current;
+        if (cur.screen === GameScreen.SECTOR) {
+            gameCanvasRef.current?.syncProgression(s, l, wl);
+            if (!isMobile) gameCanvasRef.current?.requestPointerLock();
+        }
         setGameState(prev => ({ ...prev, stats: s, loadout: l, weaponLevels: wl }));
+        setThrottledStats(s);
+        setMergedStats(s);
         setActiveOverlay(OverlayType.NONE);
     }, []);
 
@@ -720,8 +734,14 @@ const App: React.FC = () => {
     }, []);
 
     const handleSaveStats = useCallback((newStats: CareerStats) => {
+        const { gameState: cur, isMobileDevice: isMobile } = latestStateRef.current;
+        if (cur.screen === GameScreen.SECTOR) {
+            gameCanvasRef.current?.syncProgression(newStats);
+            if (!isMobile) gameCanvasRef.current?.requestPointerLock();
+        }
         setGameState(prev => ({ ...prev, stats: newStats }));
         setThrottledStats(newStats);
+        setMergedStats(newStats);
     }, []);
 
     const handleToggleChallengeTrackingAction = useCallback((challengeId: number) => {
@@ -1251,44 +1271,44 @@ const App: React.FC = () => {
                     )}
 
                     {activeOverlay === OverlayType.TERMINAL_ARMORY && (
-                        gameState.screen === GameScreen.CAMP ? (
-                            <ScreenArmory
-                                stats={throttledStats}
-                                currentLoadout={gameState.loadout}
-                                weaponLevels={gameState.weaponLevels}
-                                onClose={handleOverlayClose}
-                                onSave={handleSaveArmoryAction}
-                                isMobileDevice={isMobileDevice}
-                            />
-                        ) : (
+                        (gameState.screen === GameScreen.SECTOR && gameState.currentSector === SectorID.PLAYGROUND) ? (
                             <ScreenTerminalArmory
                                 currentLoadout={gameState.loadout}
                                 weaponLevels={gameState.weaponLevels}
                                 isMobileDevice={isMobileDevice}
-                                isPlayground={gameState.currentSector === 4}
+                                isPlayground={true}
                                 sectorState={gameState.sectorState || EMPTY_SECTOR_STATE}
                                 onClose={handleCloseAction}
                                 onSave={handleSaveArmoryPlaygroundAction}
                                 stats={throttledStats}
                             />
+                        ) : (
+                            <ScreenArmory
+                                stats={gameState.screen === GameScreen.SECTOR ? (gameCanvasRef.current?.getLiveCareerStats() || gameState.stats) : throttledStats}
+                                currentLoadout={gameState.loadout}
+                                weaponLevels={gameState.weaponLevels}
+                                onClose={gameState.screen === GameScreen.SECTOR ? handleCloseAction : handleOverlayClose}
+                                onSave={handleSaveArmoryAction}
+                                isMobileDevice={isMobileDevice}
+                            />
                         )
                     )}
 
                     {activeOverlay === OverlayType.TERMINAL_SKILLS && (
-                        gameState.screen === GameScreen.CAMP ? (
-                            <ScreenSkills
-                                stats={throttledStats}
-                                onSave={handleSaveStats}
-                                onClose={handleOverlayClose}
-                                isMobileDevice={isMobileDevice}
-                            />
-                        ) : (
+                        (gameState.screen === GameScreen.SECTOR && gameState.currentSector === SectorID.PLAYGROUND) ? (
                             <ScreenTerminalSkill
                                 stats={throttledStats}
                                 isMobileDevice={isMobileDevice}
                                 sectorState={gameState.sectorState || EMPTY_SECTOR_STATE}
                                 onClose={handleCloseAction}
                                 onSave={handleSaveSkillsPlaygroundAction}
+                            />
+                        ) : (
+                            <ScreenSkills
+                                stats={gameState.screen === GameScreen.SECTOR ? (gameCanvasRef.current?.getLiveCareerStats() || gameState.stats) : throttledStats}
+                                onSave={handleSaveStats}
+                                onClose={gameState.screen === GameScreen.SECTOR ? handleCloseAction : handleOverlayClose}
+                                isMobileDevice={isMobileDevice}
                             />
                         )
                     )}

@@ -671,14 +671,16 @@ export class ProjectileSystem implements System {
 
                     for (let n = 0; n < nearCount; n++) {
                         const enemy = nearby[n];
-                        if (!enemy || enemy.deathState !== EnemyDeathState.ALIVE || enemy.hp <= 0) continue;
+                        if (!enemy) continue;
+                        const isFrozenStatue = enemy.deathState === EnemyDeathState.FROZEN;
+                        if (!isFrozenStatue && (enemy.deathState !== EnemyDeathState.ALIVE || enemy.hp <= 0)) continue;
 
                         const enemyIdx = enemy.poolId | 0;
                         if (state.handleEnemyHit) {
                             const px = _v1.x; const pz = _v1.z;
                             // Relative swept 2D XZ segment (accounts for fast sprinting/leaping Runners!)
-                            const evx = enemy.velocity ? enemy.velocity.x * delta : 0;
-                            const evz = enemy.velocity ? enemy.velocity.z * delta : 0;
+                            const evx = (!isFrozenStatue && enemy.velocity) ? enemy.velocity.x * delta : 0;
+                            const evz = (!isFrozenStatue && enemy.velocity) ? enemy.velocity.z * delta : 0;
                             const vx = _v2.x - evx;
                             const vz = _v2.z - evz;
                             const ex = enemy.mesh.position.x - evx;
@@ -699,6 +701,17 @@ export class ProjectileSystem implements System {
                             // Responsive top-down 2D hit radius so single-shot weapons (Revolver) reliably connect on fast Runners
                             const hitRad = Math.max(1.05, (enemy.hitRadius || 0.8) + 0.42);
                             if (distSq <= hitRad * hitRad) {
+                                // Shooting a frozen ice-encased corpse shatters it into flying ice shards (ice gibbing!)
+                                if (isFrozenStatue) {
+                                    _gibForceDir.set(pool.velX[i], pool.velY[i], pool.velZ[i]).normalize().multiplyScalar(5.0);
+                                    EnemyManager.shatterFrozenEnemy(enemy, _gibCallbacks, _gibForceDir);
+                                    if (pool.pierceCount[i] <= 0) {
+                                        despawn = true;
+                                        break;
+                                    }
+                                    pool.pierceCount[i]--;
+                                    continue;
+                                }
                                 const wepStats = WEAPONS[pool.weaponId[i]];
 
                                 const isRevolver = pool.weaponId[i] === WeaponID.REVOLVER;
@@ -861,6 +874,16 @@ export class ProjectileSystem implements System {
             const enemy = nearby[i];
             if (!enemy) continue;
             const eIdx = enemy.poolId | 0;
+            if (enemy.deathState === EnemyDeathState.FROZEN) {
+                const dx = enemy.mesh.position.x - px;
+                const dz = enemy.mesh.position.z - pz;
+                const maxDist = radius + (enemy.hitRadius || 0.8);
+                if (dx * dx + dz * dz < maxDist * maxDist) {
+                    _gibForceDir.set(dx, 2.0, dz).normalize().multiplyScalar(8.0);
+                    EnemyManager.shatterFrozenEnemy(enemy, _gibCallbacks, _gibForceDir);
+                }
+                continue;
+            }
             if (enemy.deathState !== EnemyDeathState.ALIVE || enemy.hp <= 0) continue;
             if ((EnemyPoolState.statusFlags[eIdx] & EnemyFlags.DEAD) !== 0) continue;
             const dx = enemy.mesh.position.x - px;
@@ -1310,6 +1333,17 @@ export class ProjectileSystem implements System {
                 _v2.copy(state.player.position);
                 _v2.y += 1.4;
                 WeaponFX.drawCryoStream(this.session.engine.scene, _v2, _v1, range);
+                // Extra swirling snow puffs directly inside the cryo jet
+                if (Math.random() < 0.45) {
+                    const distSnow = 1.5 + Math.random() * (range * 0.72);
+                    const spreadSnow = (Math.random() - 0.5) * 1.4;
+                    this.session.spawnParticle(
+                        px + aimX * distSnow - aimZ * spreadSnow,
+                        1.05 + (Math.random() - 0.5) * 0.5,
+                        pz + aimZ * distSnow + aimX * spreadSnow,
+                        FXParticleType.SNOW_PUFF, 1, undefined, undefined, 0xe8f9ff, 0.55 + Math.random() * 0.35
+                    );
+                }
 
                 // Also hits wildlife & NPCs inside the frost cone
                 WildlifeSystem.hitPoint(this.session, px + aimX * (range * 0.45), pz + aimZ * (range * 0.45), 2.2, damage);
@@ -1341,24 +1375,20 @@ export class ProjectileSystem implements System {
                         const killed = state.handleEnemyHit(target, finalDmg, DamageType.FROST, wepId as unknown as DamageID, false);
 
                         if (killed) {
-                            // Shatter frozen zombie into flying ice crystals & frost nova!
-                            state.metrics.hitStopTime = Math.max(state.metrics.hitStopTime || 0, 35) | 0;
-                            this.session.spawnParticle(EnemyPoolState.posX[i], 1.1, EnemyPoolState.posZ[i], FXParticleType.GLASS, 10, undefined, undefined, 0xbaf2ff, 1.3);
-                            this.session.spawnParticle(EnemyPoolState.posX[i], 0.8, EnemyPoolState.posZ[i], FXParticleType.SNOW_PUFF, 6, undefined, undefined, 0xd8f6ff, 1.1);
-                            this.session.spawnParticle(EnemyPoolState.posX[i], 0.15, EnemyPoolState.posZ[i], FXParticleType.FROST_NOVA, 1, undefined, undefined, 0x88f0ff, 2.2);
+                            // Freeze solid in place inside glossy transparent ice (shoot the frozen statue to shatter it!)
+                            state.metrics.hitStopTime = Math.max(state.metrics.hitStopTime || 0, 25) | 0;
+                            this.session.spawnParticle(EnemyPoolState.posX[i], 0.9, EnemyPoolState.posZ[i], FXParticleType.SNOW_PUFF, 6, undefined, undefined, 0xd8f6ff, 1.0);
+                            this.session.spawnParticle(EnemyPoolState.posX[i], 0.15, EnemyPoolState.posZ[i], FXParticleType.FROST_NOVA, 1, undefined, undefined, 0x88f0ff, 1.8);
                         } else {
-                            // Chill & slow enemy heavily (and extinguish burning!)
-                            target.statusFlags = ((target.statusFlags | EnemyFlags.SLOWED) & ~EnemyFlags.BURNING) | 0;
+                            // Chill, turn icy-bluish (FROSTED) & slow enemy heavily (and extinguish burning!)
+                            target.statusFlags = ((target.statusFlags | EnemyFlags.SLOWED | EnemyFlags.FROSTED) & ~EnemyFlags.BURNING) | 0;
                             EnemyPoolState.statusFlags[i] = target.statusFlags;
                             target.slowDuration = Math.max(target.slowDuration, 4.0);
                             target.burnDuration = 0;
 
-                            // Frost crystal puffs clinging to frozen zombie
-                            if (Math.random() > 0.72) {
+                            // Frost & snow puffs clinging to chilled zombie
+                            if (Math.random() > 0.68) {
                                 this.session.spawnParticle(EnemyPoolState.posX[i], 1.0, EnemyPoolState.posZ[i], FXParticleType.SNOW_PUFF, 2, undefined, undefined, 0xbaf2ff, 0.65);
-                            }
-                            if (Math.random() > 0.86) {
-                                this.session.spawnParticle(EnemyPoolState.posX[i], 1.2, EnemyPoolState.posZ[i], FXParticleType.GLASS, 2, undefined, undefined, 0xcffafe, 0.7);
                             }
                         }
                     }

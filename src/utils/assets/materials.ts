@@ -544,15 +544,50 @@ export const MATERIALS = {
         roughness: 0.2
     }),
 
-    // Chests (natural wood chest body + bright golden glow ring around it)
-    chestStandard: new THREE.MeshStandardMaterial({
-        color: 0x7c4f2b,
-        map: DIFFUSE.wood,
-        emissive: 0x261408,
-        emissiveIntensity: 0.25,
-        roughness: 0.72,
-        metalness: 0.12
-    }),
+    // Chests (horizontal wood planks + bright golden ground glow around the chest)
+    chestStandard: (() => {
+        let map: THREE.Texture = DIFFUSE.wood;
+        if (typeof document !== 'undefined') {
+            const c = document.createElement('canvas');
+            c.width = 256; c.height = 256;
+            const ctx = c.getContext('2d')!;
+            ctx.fillStyle = '#6f4a28';
+            ctx.fillRect(0, 0, 256, 256);
+            const plankCount = 5;
+            const plankH = 256 / plankCount;
+            for (let p = 0; p < plankCount; p++) {
+                const y0 = p * plankH;
+                ctx.fillStyle = p % 2 === 0 ? '#78502c' : '#684323';
+                ctx.fillRect(0, y0 + 2, 256, plankH - 4);
+                for (let g = 0; g < 18; g++) {
+                    const gy = y0 + 4 + ((g * 13 + p * 7) % Math.max(4, Math.floor(plankH - 8)));
+                    ctx.fillStyle = g % 2 === 0 ? 'rgba(42,24,10,0.22)' : 'rgba(165,118,72,0.16)';
+                    ctx.fillRect(0, gy, 256, 1.5);
+                }
+                ctx.fillStyle = '#2d1a0c';
+                ctx.fillRect(0, y0, 256, 3);
+            }
+            ctx.fillStyle = '#2d3138';
+            ctx.fillRect(0, 0, 14, 256);
+            ctx.fillRect(242, 0, 14, 256);
+            ctx.fillStyle = '#6b7280';
+            for (let ry = 22; ry < 250; ry += 50) {
+                ctx.beginPath(); ctx.arc(7, ry, 2.5, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(249, ry, 2.5, 0, Math.PI * 2); ctx.fill();
+            }
+            const tex = new THREE.CanvasTexture(c);
+            tex.colorSpace = THREE.SRGBColorSpace;
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.userData.isSharedAsset = true;
+            map = tex;
+        }
+        return new THREE.MeshStandardMaterial({
+            map,
+            roughness: 0.78,
+            metalness: 0.14
+        });
+    })(),
     chestGlow: new THREE.MeshBasicMaterial({
         map: getSharedGlowTexture(),
         color: 0xffd24a,
@@ -561,18 +596,57 @@ export const MATERIALS = {
         blending: THREE.AdditiveBlending,
         depthWrite: false
     }),
-    chestBig: new THREE.MeshStandardMaterial({
-        color: 0xffd700,
-        emissive: 0xffaa00,
-        emissiveIntensity: 0.65,
-        roughness: 0.35,
-        metalness: 0.55
-    }),
+    chestBig: (() => {
+        let map: THREE.Texture = DIFFUSE.wood;
+        if (typeof document !== 'undefined') {
+            const c = document.createElement('canvas');
+            c.width = 256; c.height = 256;
+            const ctx = c.getContext('2d')!;
+            ctx.fillStyle = '#4e2f16';
+            ctx.fillRect(0, 0, 256, 256);
+            const plankCount = 5;
+            const plankH = 256 / plankCount;
+            for (let p = 0; p < plankCount; p++) {
+                const y0 = p * plankH;
+                ctx.fillStyle = p % 2 === 0 ? '#5c381a' : '#4a2c14';
+                ctx.fillRect(0, y0 + 2, 256, plankH - 4);
+                for (let g = 0; g < 20; g++) {
+                    const gy = y0 + 4 + ((g * 11 + p * 9) % Math.max(4, Math.floor(plankH - 8)));
+                    ctx.fillStyle = g % 2 === 0 ? 'rgba(28,14,5,0.28)' : 'rgba(155,105,52,0.18)';
+                    ctx.fillRect(0, gy, 256, 1.5);
+                }
+                ctx.fillStyle = '#221206';
+                ctx.fillRect(0, y0, 256, 3);
+            }
+            ctx.fillStyle = '#d4a12a';
+            ctx.fillRect(0, 0, 18, 256);
+            ctx.fillRect(238, 0, 18, 256);
+            ctx.fillRect(0, 120, 256, 14);
+            ctx.fillStyle = '#fef08a';
+            for (let ry = 22; ry < 250; ry += 50) {
+                ctx.beginPath(); ctx.arc(9, ry, 2.8, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(247, ry, 2.8, 0, Math.PI * 2); ctx.fill();
+            }
+            const tex = new THREE.CanvasTexture(c);
+            tex.colorSpace = THREE.SRGBColorSpace;
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.userData.isSharedAsset = true;
+            map = tex;
+        }
+        return new THREE.MeshStandardMaterial({
+            map,
+            emissive: 0x3a2204,
+            emissiveIntensity: 0.10,
+            roughness: 0.62,
+            metalness: 0.28
+        });
+    })(),
     chestBigGlow: new THREE.MeshBasicMaterial({
         map: getSharedGlowTexture(),
-        color: 0xffaa22,
+        color: 0xffbb24,
         transparent: true,
-        opacity: 0.95,
+        opacity: 1.0,
         blending: THREE.AdditiveBlending,
         depthWrite: false
     }),

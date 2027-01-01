@@ -8,6 +8,7 @@ import { WorldStreamer } from '../../core/world/WorldStreamer';
 import { WEAPONS } from '../../content/weapons';
 import { haptic } from '../../utils/HapticManager';
 import { WeaponSounds, EnemySounds } from '../../utils/audio/AudioLib';
+import { audioEngine } from '../../utils/audio/AudioEngine';
 import { NpcSystem } from '../../systems/NpcSystem';
 
 const _feastTargetPos = new THREE.Vector3();
@@ -164,6 +165,11 @@ export const EnemyAI = {
                     finalDeathState = EnemyDeathState.ELECTROCUTED;
                     break;
 
+                case DamageID.CRYO_CANNON:
+                case DamageID.FROST:
+                    finalDeathState = EnemyDeathState.FROZEN;
+                    break;
+
                 case DamageID.MOLOTOV:
                 case DamageID.FLAMETHROWER:
                 case DamageID.BURN:
@@ -206,6 +212,15 @@ export const EnemyAI = {
                 case EnemyDeathState.ELECTROCUTED:
                     enemy.deathVel.set(0, 0, 0);
                     EnemySounds.playDeath(EnemyDeathState.ELECTROCUTED, enemy.mesh.position);
+                    break;
+
+                case EnemyDeathState.FROZEN:
+                    enemy.deathVel.set(0, 0, 0);
+                    enemy.velocity.set(0, 0, 0);
+                    enemy.knockbackVel.set(0, 0, 0);
+                    enemy.statusFlags = ((enemy.statusFlags | EnemyFlags.FROSTED) & ~EnemyFlags.BURNING) | 0;
+                    enemy.burnDuration = 0;
+                    audioEngine.playSpatialSound(SoundID.IMPACT_GLASS, enemy.mesh.position, 0.60, 36.0, 1.25);
                     break;
 
                 case EnemyDeathState.BURNED:
@@ -549,10 +564,10 @@ export const EnemyAI = {
             enemy.statusFlags |= EnemyFlags.SLOWED;
             if (enemy.slowDuration <= 0) {
                 enemy.slowDuration = 0;
-                enemy.statusFlags &= ~EnemyFlags.SLOWED;
+                enemy.statusFlags &= ~(EnemyFlags.SLOWED | EnemyFlags.FROSTED);
             }
         } else {
-            enemy.statusFlags &= ~EnemyFlags.SLOWED;
+            enemy.statusFlags &= ~(EnemyFlags.SLOWED | EnemyFlags.FROSTED);
         }
         if (enemy.blindDuration > 0) {
             enemy.blindDuration -= delta;
@@ -1345,6 +1360,10 @@ function handleStatusEffects(e: Enemy, delta: number, simTime: number, renderTim
     }
     if (isBoss) {
         EnemyStatusFX.applyBossDebuffTint(e.mesh, flags, renderTime);
+        if (scene && distSq < 2500) {
+            const bossMoving = e.state === AIState.CHASE || e.state === AIState.WANDER || e.state === AIState.SEARCH;
+            EnemyAttackHandler.updateBossAmbientFX(scene, e.bossId, e.mesh, e.mesh.userData?.rig, renderTime, delta, callbacks.spawnParticle, bossMoving);
+        }
     }
 
     // Authoritative Burn DoT tick (500ms)

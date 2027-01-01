@@ -42,7 +42,8 @@ export enum EnemyDeathState {
     ELECTROCUTED = 6,
     GENERIC = 7,
     DROWNED = 8,
-    FALL = 9
+    FALL = 9,
+    FROZEN = 10
 }
 
 export enum EnemyEffectType {
@@ -97,7 +98,8 @@ export const EnemyFlags = {
     ELECTROCUTED: 1 << 18,
     ASH_SPAWNED: 1 << 19,
     ASH_PERMANENT: 1 << 20,
-    FLASH_ACTIVE: 1 << 21
+    FLASH_ACTIVE: 1 << 21,
+    FROSTED: 1 << 22
 };
 
 /**

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { WildlifeSpecies, WildlifeRig } from '../../../types/WildlifeTypes';
 
 // ============================================================================
@@ -1369,21 +1370,118 @@ function createChickenModel(variant = 0): THREE.Group {
 }
 
 /**
+ * Merges static same-material child meshes per bone group (preserving animated rig pivots & eyeShineMeshes)
+ * and disables shadow-casting on small wildlife so they don't bloat shadow-map draw calls.
+ */
+function optimizeWildlifeModel(root: THREE.Group, allowShadows: boolean): THREE.Group {
+    const rig = root.userData?.wildlifeRig as WildlifeRig | undefined;
+    const protectedSet = new Set<THREE.Object3D>();
+    if (rig) {
+        if (rig.head) protectedSet.add(rig.head);
+        if (rig.tail) protectedSet.add(rig.tail);
+        if (rig.wingL) protectedSet.add(rig.wingL);
+        if (rig.wingR) protectedSet.add(rig.wingR);
+        if (rig.legs) for (let i = 0; i < rig.legs.length; i++) protectedSet.add(rig.legs[i]);
+        if (rig.eyeShineMeshes) for (let i = 0; i < rig.eyeShineMeshes.length; i++) protectedSet.add(rig.eyeShineMeshes[i]);
+    }
+
+    const groupsToBatch: THREE.Object3D[] = [root];
+    root.traverse((obj) => {
+        if (obj !== root && obj.children.length >= 2) {
+            groupsToBatch.push(obj);
+        }
+    });
+
+    for (let gi = 0; gi < groupsToBatch.length; gi++) {
+        const grp = groupsToBatch[gi];
+        const byMat = new Map<THREE.Material, THREE.Mesh[]>();
+        for (let i = 0; i < grp.children.length; i++) {
+            const c = grp.children[i];
+            if (
+                c instanceof THREE.Mesh &&
+                !protectedSet.has(c) &&
+                c.children.length === 0 &&
+                c.geometry &&
+                !Array.isArray(c.material)
+            ) {
+                let list = byMat.get(c.material);
+                if (!list) {
+                    list = [];
+                    byMat.set(c.material, list);
+                }
+                list.push(c);
+            }
+        }
+        byMat.forEach((meshes, mat) => {
+            if (meshes.length < 2) return;
+            const geos: THREE.BufferGeometry[] = [];
+            const valid: THREE.Mesh[] = [];
+            let castShadow = false;
+            for (let i = 0; i < meshes.length; i++) {
+                const m = meshes[i];
+                if (!m.geometry.attributes?.position) continue;
+                m.updateMatrix();
+                const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+                for (const attrName in g.attributes) {
+                    if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv') {
+                        g.deleteAttribute(attrName);
+                    }
+                }
+                g.morphAttributes = {};
+                if (!g.attributes.normal) g.computeVertexNormals();
+                if (!g.attributes.uv) {
+                    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+                }
+                g.applyMatrix4(m.matrix);
+                geos.push(g);
+                valid.push(m);
+                if (m.castShadow) castShadow = true;
+            }
+            if (geos.length < 2) {
+                for (let i = 0; i < geos.length; i++) geos[i].dispose();
+                return;
+            }
+            const merged = BufferGeometryUtils.mergeGeometries(geos, false);
+            for (let i = 0; i < geos.length; i++) geos[i].dispose();
+            if (merged) {
+                for (let i = 0; i < valid.length; i++) {
+                    grp.remove(valid[i]);
+                    if (!valid[i].geometry.userData?.isSharedAsset) valid[i].geometry.dispose();
+                }
+                const mm = new THREE.Mesh(merged, mat);
+                mm.castShadow = allowShadows && castShadow;
+                mm.receiveShadow = allowShadows;
+                grp.add(mm);
+            }
+        });
+    }
+
+    if (!allowShadows) {
+        root.traverse((obj: any) => {
+            if (obj.isMesh) {
+                obj.castShadow = false;
+            }
+        });
+    }
+    return root;
+}
+
+/**
  * Factory entry point for all 8 wildlife species (used by WildlifeSystem & ModelViewer).
  */
 export function createWildlifeModel(species: WildlifeSpecies, variant: number = 0): THREE.Group {
     switch (species) {
-        case WildlifeSpecies.LYNX: return createLynxModel();
-        case WildlifeSpecies.DEER: return createDeerModel(variant % 2 === 0);
-        case WildlifeSpecies.MOOSE: return createMooseModel();
+        case WildlifeSpecies.LYNX: return optimizeWildlifeModel(createLynxModel(), true);
+        case WildlifeSpecies.DEER: return optimizeWildlifeModel(createDeerModel(variant % 2 === 0), true);
+        case WildlifeSpecies.MOOSE: return optimizeWildlifeModel(createMooseModel(), true);
         case WildlifeSpecies.CAT: {
             const coats = [0x8b623c, 0x6b717a, 0x2a2a30, 0xc27d42];
-            return createCatModel({ coatColor: coats[variant % coats.length], tabby: variant % 2 === 0, longHair: variant === 2 });
+            return optimizeWildlifeModel(createCatModel({ coatColor: coats[variant % coats.length], tabby: variant % 2 === 0, longHair: variant === 2 }), true);
         }
-        case WildlifeSpecies.DOG: return createWildDogModel(variant);
-        case WildlifeSpecies.CROW: return createCrowModel();
-        case WildlifeSpecies.FISH: return createFishModel();
-        case WildlifeSpecies.CHICKEN: return createChickenModel(variant);
-        default: return createDeerModel(true);
+        case WildlifeSpecies.DOG: return optimizeWildlifeModel(createWildDogModel(variant), true);
+        case WildlifeSpecies.CROW: return optimizeWildlifeModel(createCrowModel(), true);
+        case WildlifeSpecies.FISH: return optimizeWildlifeModel(createFishModel(), false);
+        case WildlifeSpecies.CHICKEN: return optimizeWildlifeModel(createChickenModel(variant), true);
+        default: return optimizeWildlifeModel(createDeerModel(true), true);
     }
 }

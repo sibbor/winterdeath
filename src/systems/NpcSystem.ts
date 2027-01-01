@@ -91,7 +91,7 @@ interface RuntimeQuestItem {
 
 interface RuntimeStation {
     def: UpgradeStationDef;
-    lampLight?: THREE.PointLight;
+    lampLight?: any;
     lampBulb?: THREE.Mesh;
     benchGroup?: THREE.Group;
 }
@@ -263,6 +263,7 @@ export class NpcSystem implements System {
         }
 
         // 2. Spawn Upgrade Stations (with optional standalone workbench visual / generator-controlled lamp)
+        let addedWorkbenchLight = false;
         for (let i = 0; i < cfg.stations.length; i++) {
             const stDef = cfg.stations[i];
             const st: RuntimeStation = { def: stDef };
@@ -274,15 +275,34 @@ export class NpcSystem implements System {
                 benchGroup.position.set(stDef.x, gy, stDef.z);
                 this.scene.add(benchGroup);
                 st.benchGroup = benchGroup;
-                st.lampLight = benchGroup.userData.lampLight as THREE.PointLight;
                 st.lampBulb = benchGroup.userData.lampBulb as THREE.Mesh;
+
+                // Use LogicalLight (pooled via LightSystem) — NEVER add a real THREE.PointLight to the scene,
+                // as extra scene PointLights change NUM_POINT_LIGHTS and trigger full WebGL shader recompiles!
+                const initialIntensity = !stDef.requiresGeneratorLight ? 5.5 : 0.0;
+                const logicalLamp: any = {
+                    isLogicalLight: true,
+                    position: new THREE.Vector3(stDef.x, gy + 2.35, stDef.z),
+                    color: 0xffd27d,
+                    intensity: initialIntensity,
+                    distance: 12,
+                    decay: 1.6,
+                    castShadow: false,
+                    active: true
+                };
+                session.state.world.lights.push(logicalLamp);
+                st.lampLight = logicalLamp;
+                addedWorkbenchLight = true;
+
                 // Standalone field workbenches without generator dependency stay warmly lit
-                if (!stDef.requiresGeneratorLight && st.lampLight && st.lampBulb) {
-                    st.lampLight.intensity = 5.5;
+                if (!stDef.requiresGeneratorLight && st.lampBulb) {
                     (st.lampBulb.material as THREE.MeshStandardMaterial).emissiveIntensity = 2.4;
                 }
             }
             this.stations.push(st);
+        }
+        if (addedWorkbenchLight) {
+            session.engine.systems.light?.rebuildBuckets(session.state.world.lights);
         }
 
         // 3. Spawn Purple Special Weapon Pickup (if not yet unlocked!)
@@ -376,12 +396,6 @@ export class NpcSystem implements System {
         bulb.position.set(0, 2.45, 0);
         g.add(bulb);
 
-        const light = new THREE.PointLight(0xffd27d, 0, 12, 1.6);
-        light.position.set(0, 2.35, 0);
-        light.castShadow = false;
-        g.add(light);
-
-        g.userData.lampLight = light;
         g.userData.lampBulb = bulb;
         return g;
     }
@@ -535,13 +549,16 @@ export class NpcSystem implements System {
 
             StatsBridge.unlockSpecialWeapon(session.state.careerStats, sw.def.weaponId);
             const wDef = DataResolver.getWeapons().find(w => w && w.id === sw.def.weaponId);
-            // Auto-equip into Slot 4 if player has no special weapon equipped yet
+            // Auto-equip into Slot 4 if player has no special weapon equipped yet, and ALWAYS notify App
+            // so unlockedSpecialWeapons is persisted immediately even if Slot 4 already had another weapon.
             const loadout = session.state.gameState?.loadout;
+            const levels = session.state.gameState?.weaponLevels || {};
             if (loadout && (!loadout.special || (loadout.special as number) === 0)) {
                 loadout.special = sw.def.weaponId;
                 session.state.combat.weaponAmmo[sw.def.weaponId] = wDef?.magSize || 100;
-                const levels = session.state.gameState?.weaponLevels || {};
                 if (!levels[sw.def.weaponId]) levels[sw.def.weaponId] = 1;
+            }
+            if (loadout) {
                 session.state.callbacks?.onUpdateLoadout?.({ ...loadout }, { ...levels });
             }
             UISounds.playUpgrade();
@@ -990,6 +1007,13 @@ export class NpcSystem implements System {
             const dxP = n.x - px;
             const dzP = n.z - pz;
             const distSqP = dxP * dxP + dzP * dzP;
+
+            // Distance cull far NPCs (> 80m) unless actively following player
+            if (distSqP > 6400 && n.behavior !== NpcBehavior.FOLLOWING) {
+                if (n.mesh.visible) n.mesh.visible = false;
+                continue;
+            }
+            if (!n.mesh.visible) n.mesh.visible = true;
 
             if (n.behavior === NpcBehavior.DEAD) {
                 if (n.feastTimer > 0) n.feastTimer = Math.max(0, n.feastTimer - delta);

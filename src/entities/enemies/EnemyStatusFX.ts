@@ -313,6 +313,12 @@ export const EnemyStatusFX = {
             }
             return true;
         }
+        if ((flags & EnemyFlags.FROSTED) !== 0) {
+            // Distinct icy-blue frost tint on chilled/freezing enemies
+            const pulse = 0.58 + (Math.sin(renderTime * 0.014) * 0.5 + 0.5) * 0.16;
+            outColor.setHex(baseHex).lerp(_tintColor.setHex(0x38bdf8), pulse);
+            return true;
+        }
         if ((flags & EnemyFlags.BURNING) !== 0) {
             const pulse = 0.35 + (Math.sin(renderTime * 0.022) * 0.5 + 0.5) * 0.38;
             outColor.setHex(baseHex).lerp(_tintColor.setHex(0xff6611), pulse);
@@ -338,6 +344,10 @@ export const EnemyStatusFX = {
             const pulse = Math.sin(renderTime * 0.048) * 0.5 + 0.5;
             hex = 0x22eeff;
             intensity = 0.45 + pulse * 1.05;
+        } else if ((flags & EnemyFlags.FROSTED) !== 0) {
+            const pulse = Math.sin(renderTime * 0.014) * 0.5 + 0.5;
+            hex = 0x38bdf8;
+            intensity = 0.42 + pulse * 0.26;
         } else if ((flags & EnemyFlags.BURNING) !== 0) {
             const pulse = Math.sin(renderTime * 0.022) * 0.5 + 0.5;
             hex = 0xff5500;

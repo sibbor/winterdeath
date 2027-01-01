@@ -1,8 +1,7 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import { SectorState } from '../../../types/StateTypes';
 import { CareerStats } from '../../../types/CareerStats';
-import { WeaponCategory, WeaponCategoryColors } from '../../../content/weapons';
-import { WeaponStats } from '../../../content/weapons';
+import { WeaponCategory, WeaponCategoryColors, WeaponStats, getWeaponBossMatchups } from '../../../content/weapons';
 import { WeaponID } from '../../../entities/player/CombatTypes';
 import { t } from '../../../utils/i18n';
 import { SCRAP_COST_BASE } from '../../../content/constants';
@@ -270,6 +269,34 @@ const TerminalWeaponList: React.FC<TerminalWeaponListProps> = React.memo(({ acti
                                             <span className="text-white font-bold">{weapon.radius}m</span>
                                         </div>
                                     )}
+                                    {isUnlocked && (() => {
+                                        const matchups = getWeaponBossMatchups(weapon.id);
+                                        if (matchups.effective.length === 0 && matchups.resisted.length === 0) return null;
+                                        return (
+                                            <div className="flex flex-col gap-1 pt-1.5 mt-1 border-t border-gray-800/70">
+                                                {matchups.effective.map((m) => (
+                                                    <div key={`eff-${m.bossId}`} className="flex justify-between items-center gap-2">
+                                                        <span className="text-emerald-400/90 uppercase text-[9px] tracking-wider font-bold shrink-0">
+                                                            {t('ui.effective_against')}
+                                                        </span>
+                                                        <span className="text-emerald-300 font-bold text-[10px] truncate text-right">
+                                                            {t(m.labelKey)} <span className="text-emerald-400">({m.modifier})</span>
+                                                        </span>
+                                                    </div>
+                                                ))}
+                                                {matchups.resisted.map((m) => (
+                                                    <div key={`res-${m.bossId}`} className="flex justify-between items-center gap-2">
+                                                        <span className="text-red-400/90 uppercase text-[9px] tracking-wider font-bold shrink-0">
+                                                            {t('ui.resisted_by')}
+                                                        </span>
+                                                        <span className="text-red-300 font-bold text-[10px] truncate text-right">
+                                                            {t(m.labelKey)} <span className="text-red-400">({m.modifier})</span>
+                                                        </span>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        );
+                                    })()}
                                 </div>
                             </div>
                         </div>

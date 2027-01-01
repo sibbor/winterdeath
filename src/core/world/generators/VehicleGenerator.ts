@@ -1888,7 +1888,8 @@ export const VehicleGenerator = {
     },
 
     _finalize: (root: THREE.Group) => {
-        // Merge unnamed static chassis parts sharing identical material (e.g., 14 bus windows -> 1 draw call, bumpers -> 1 draw call!)
+        // Merge ALL unnamed static chassis meshes sharing identical material (boxes, planes, extrusions, cylinders, spheres)
+        // Collapses 20-35 per-vehicle draw calls down to 1 draw call per unique material (~5-8 total).
         // Named/interactive parts (headlights, brake_light_*, siren_*) and tires stay untouched.
         const chassis = root.userData.chassis as THREE.Group | undefined;
         if (chassis) {
@@ -1898,7 +1899,7 @@ export const VehicleGenerator = {
                 if (
                     child instanceof THREE.Mesh &&
                     !child.name &&
-                    child.geometry === SHARED_GEOMETRIES.box &&
+                    child.geometry &&
                     !Array.isArray(child.material)
                 ) {
                     let list = byMat.get(child.material);
@@ -1913,21 +1914,38 @@ export const VehicleGenerator = {
             byMat.forEach((meshes, mat) => {
                 if (meshes.length < 2) return;
                 const geos: THREE.BufferGeometry[] = [];
+                const validMeshes: THREE.Mesh[] = [];
                 let castShadow = false;
                 let receiveShadow = false;
                 for (let i = 0; i < meshes.length; i++) {
                     const m = meshes[i];
+                    if (!m.geometry.attributes?.position) continue;
                     m.updateMatrix();
-                    const g = m.geometry.clone();
+                    const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+                    for (const attrName in g.attributes) {
+                        if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv') {
+                            g.deleteAttribute(attrName);
+                        }
+                    }
+                    g.morphAttributes = {};
+                    if (!g.attributes.normal) g.computeVertexNormals();
+                    if (!g.attributes.uv) {
+                        g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+                    }
                     g.applyMatrix4(m.matrix);
                     geos.push(g);
+                    validMeshes.push(m);
                     if (m.castShadow) castShadow = true;
                     if (m.receiveShadow) receiveShadow = true;
-                    chassis.remove(m);
+                }
+                if (geos.length < 2) {
+                    for (let i = 0; i < geos.length; i++) geos[i].dispose();
+                    return;
                 }
                 const merged = BufferGeometryUtils.mergeGeometries(geos, false);
                 for (let i = 0; i < geos.length; i++) geos[i].dispose();
                 if (merged) {
+                    for (let i = 0; i < validMeshes.length; i++) chassis.remove(validMeshes[i]);
                     const mergedMesh = new THREE.Mesh(merged, mat);
                     mergedMesh.castShadow = castShadow;
                     mergedMesh.receiveShadow = receiveShadow;

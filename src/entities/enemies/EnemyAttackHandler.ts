@@ -422,7 +422,128 @@ export const EnemyAttackHandler = {
     },
 
     /**
-     * Shared boss charge-phase FX (Frekvensen arm crackles + Metallkrossaren shackle arc).
+     * Shared boss passive elemental aura & sparks (1:1 SSoT for Gameplay + Model Viewer!):
+     * - Boss 0 (Gårdsherren): swirling frost mist & sparkling ice flakes
+     * - Boss 1 (Valvväktaren): pulsing ruby crystal heart & faint eerie mist
+     * - Boss 2 (Frekvensen): crackling Tesla arcs between twin antennae + cyan/gold electric sparks & glow
+     * - Boss 3 (Metallkrossaren): furnace embers, flames & dark smoke from mouth & smoldering chains
+     */
+    updateBossAmbientFX: (
+        scene: THREE.Scene | null,
+        bossId: number | undefined,
+        mesh: THREE.Object3D,
+        rig: BossRig | null | undefined,
+        renderTime: number,
+        delta: number,
+        spawnParticle?: (x: number, y: number, z: number, type: FXParticleType, count: number, mesh?: THREE.Object3D | null, vel?: THREE.Vector3, color?: number, scale?: number, life?: number, weight?: number) => void,
+        isMoving: boolean = false
+    ) => {
+        if (!rig || bossId === undefined) return;
+        const tSec = renderTime * 0.001;
+        const scaleY = mesh.scale.y || 1.0;
+        const moveMult = isMoving ? 2.4 : 1.0;
+
+        // Pulse elemental emissive glow meshes (eyes, Tesla orbs, ruby heart, furnace core)
+        if (rig.glowMeshes && rig.glowMeshes.length > 0) {
+            const pulse = bossId === 2
+                ? 2.4 + Math.sin(tSec * 22.0) * 0.8 + (Math.random() > 0.82 ? 1.0 : 0)
+                : (bossId === 3
+                    ? 2.2 + Math.sin(tSec * 8.5) * 0.65
+                    : 1.9 + Math.sin(tSec * 5.2) * 0.50);
+            for (let i = 0; i < rig.glowMeshes.length; i++) {
+                const gm = rig.glowMeshes[i].material as THREE.MeshStandardMaterial;
+                if (gm && 'emissiveIntensity' in gm) gm.emissiveIntensity = pulse;
+            }
+        }
+
+        if (bossId === 0 && spawnParticle) {
+            // Gårdsherren (Frost): swirling cold frost mist & glittering ice crystals (boosted when moving!)
+            if (Math.random() < Math.min(0.85, delta * 9.5 * moveMult)) {
+                const a = Math.random() * Math.PI * 2;
+                const r = (0.35 + Math.random() * 0.6) * scaleY;
+                spawnParticle(mesh.position.x + Math.cos(a) * r, Math.max(0.15, mesh.position.y - scaleY * 0.72 + Math.random() * 0.5), mesh.position.z + Math.sin(a) * r, FXParticleType.SNOW_PUFF, 1, undefined, undefined, 0xbef2ff, 0.75 + Math.random() * 0.45);
+            }
+            if (Math.random() < Math.min(0.48, delta * 4.5 * moveMult)) {
+                rig.torso.getWorldPosition(_lShPos);
+                spawnParticle(_lShPos.x + (Math.random() - 0.5) * 0.75 * scaleY, _lShPos.y + (0.15 + Math.random() * 0.55) * scaleY, _lShPos.z + (Math.random() - 0.5) * 0.75 * scaleY, FXParticleType.GLASS, 1, undefined, undefined, 0xcffafe, 0.55);
+            }
+        } else if (bossId === 1 && spawnParticle) {
+            // Valvväktaren (Smoke): eerie dark violet-charcoal smoke billowing as she stalks & glides!
+            if (Math.random() < Math.min(0.85, delta * 8.5 * moveMult)) {
+                const a = Math.random() * Math.PI * 2;
+                const r = (0.28 + Math.random() * 0.52) * scaleY;
+                const smokeCol = Math.random() < 0.6 ? 0x2a1f36 : 0x4b3256;
+                spawnParticle(mesh.position.x + Math.cos(a) * r, Math.max(0.22, mesh.position.y - scaleY * 0.45 + Math.random() * 0.85), mesh.position.z + Math.sin(a) * r, FXParticleType.SMOKE, 1, undefined, undefined, smokeCol, 0.95 + Math.random() * 0.55, 1.05);
+            }
+        } else if (bossId === 2) {
+            // Frekvensen (Electricity): crackling electric arcs + bright cyan/gold sparks (intensified when moving!)
+            if (scene && rig.antennaTips && Math.random() < Math.min(0.75, delta * 11.0 * moveMult)) {
+                rig.antennaTips[0].getWorldPosition(_lShPos);
+                rig.antennaTips[1].getWorldPosition(_rShPos);
+                WeaponFX.drawArcLightning(scene, _lShPos, _rShPos, false);
+                if (Math.random() < 0.45) {
+                    rig.rightShoulder.getWorldPosition(_rHandPos);
+                    WeaponFX.drawArcLightning(scene, _lShPos, _rHandPos, false);
+                }
+            }
+            if (spawnParticle && Math.random() < Math.min(0.90, delta * 14.0 * moveMult)) {
+                const useAnt = rig.antennaTips && Math.random() < 0.5;
+                if (useAnt && rig.antennaTips) {
+                    rig.antennaTips[Math.random() < 0.5 ? 0 : 1].getWorldPosition(_lHandPos);
+                } else {
+                    (Math.random() < 0.5 ? rig.leftShoulder : rig.rightShoulder).getWorldPosition(_lHandPos);
+                    _lHandPos.y -= 0.25 * scaleY;
+                }
+                const sparkCol = Math.random() < 0.65 ? 0x88f4ff : 0xffdd66;
+                spawnParticle(_lHandPos.x + (Math.random() - 0.5) * 0.4, _lHandPos.y + (Math.random() - 0.5) * 0.4, _lHandPos.z + (Math.random() - 0.5) * 0.4, FXParticleType.SPARK, 1, undefined, undefined, sparkCol, 0.65 + Math.random() * 0.4);
+            }
+        } else if (bossId === 3 && spawnParticle) {
+            // Metallkrossaren (Fire / Ember): rising embers, furnace flames & dark smoke (intensified when moving!)
+            if (Math.random() < Math.min(0.88, delta * 12.0 * moveMult)) {
+                rig.head.getWorldPosition(_lShPos);
+                spawnParticle(_lShPos.x + (Math.random() - 0.5) * 0.55, _lShPos.y + (Math.random() - 0.2) * 0.4, _lShPos.z + (Math.random() - 0.5) * 0.55, FXParticleType.SPARK, 1, undefined, undefined, Math.random() < 0.5 ? 0xff7722 : 0xffbb22, 0.58 + Math.random() * 0.35);
+            }
+            if (Math.random() < Math.min(0.55, delta * 6.0 * moveMult)) {
+                rig.torso.getWorldPosition(_rShPos);
+                spawnParticle(_rShPos.x + (Math.random() - 0.5) * 0.6 * scaleY, _rShPos.y + 0.40 * scaleY, _rShPos.z + (Math.random() - 0.5) * 0.5 * scaleY, FXParticleType.SMOKE, 1, undefined, undefined, 0x3a2a24, 0.85 + Math.random() * 0.4);
+            }
+            if (rig.chains && Math.random() < Math.min(0.75, delta * 9.0 * moveMult)) {
+                const ch = rig.chains[Math.random() < 0.5 ? 0 : 1];
+                ch.hook.getWorldPosition(_rHandPos);
+                spawnParticle(_rHandPos.x, _rHandPos.y + 0.15, _rHandPos.z, FXParticleType.FIRE, 1, undefined, undefined, 0xff5500, 0.58 + Math.random() * 0.35, 0.40);
+            }
+        }
+    },
+
+    /**
+     * Roaring fire & molten spark trail along Metallkrossaren's ignited chains during MAGNETIC_CHAIN!
+     * Shared 1:1 between Gameplay & Model Viewer.
+     */
+    spawnFlamingChainFX: (
+        rig: BossRig | null | undefined,
+        spawnParticle?: (x: number, y: number, z: number, type: FXParticleType, count: number, mesh?: THREE.Object3D | null, vel?: THREE.Vector3, color?: number, scale?: number, life?: number, weight?: number) => void
+    ) => {
+        if (!rig?.chains || !spawnParticle) return;
+        for (let ci = 0; ci < 2; ci++) {
+            const ch = rig.chains[ci];
+            ch.root.getWorldPosition(_lShPos);
+            ch.hook.getWorldPosition(_rHandPos);
+            // Ignite along root, midpoint & blazing hook!
+            for (let s = 0; s < 3; s++) {
+                const t = s === 0 ? 0.25 : (s === 1 ? 0.62 : 1.0);
+                const px = _lShPos.x + (_rHandPos.x - _lShPos.x) * t;
+                const py = _lShPos.y + (_rHandPos.y - _lShPos.y) * t;
+                const pz = _lShPos.z + (_rHandPos.z - _lShPos.z) * t;
+                spawnParticle(px, py, pz, FXParticleType.FIRE, 1, undefined, undefined, s === 2 ? 0xffaa22 : 0xff4400, s === 2 ? 1.05 : 0.78, 0.42);
+                if (s >= 1) {
+                    spawnParticle(px, py, pz, FXParticleType.SPARK, 2, undefined, undefined, 0xff9922, 0.72);
+                }
+            }
+        }
+    },
+
+    /**
+     * Shared boss charge-phase FX (Frekvensen arm crackles + Metallkrossaren flaming chain ignition).
      */
     updateBossChargeFX: (
         scene: THREE.Scene,
@@ -439,9 +560,8 @@ export const EnemyAttackHandler = {
             WeaponFX.drawArmCrackles(scene, _lShPos, _lHandPos, _rShPos, _rHandPos, spawnParticle);
             audioEngine.playSpatialSound(SoundID.BOSS_ELECTRIC_CHARGE, _lShPos, 0.55, 65, 1.0, 0.45);
         } else if (attackType === EnemyAttackType.MAGNETIC_CHAIN && rig.chains && rig.chains.length >= 2) {
-            rig.chains[0].root.getWorldPosition(_lHandPos);
-            rig.chains[1].root.getWorldPosition(_rHandPos);
-            WeaponFX.drawArcLightning(scene, _lHandPos, _rHandPos, false);
+            // Metallkrossaren ignites his chains in roaring fire!
+            EnemyAttackHandler.spawnFlamingChainFX(rig, spawnParticle);
         }
     },
 
@@ -669,7 +789,7 @@ export const EnemyAttackHandler = {
                 WinterEngine.getInstance().camera?.shake(1.8);
                 return true;
             case EnemyAttackType.MAGNETIC_CHAIN:
-                if (inRange) callbacks.handlePlayerHit(att.damage, e, DamageType.ELECTRIC, DamageID.ELECTRIC, false, att.effect, att.effectDuration, att.effectDamage, att.type);
+                if (inRange) callbacks.handlePlayerHit(att.damage, e, DamageType.BURN, DamageID.BURN, false, att.effect ?? StatusEffectID.BURNING, att.effectDuration ?? 4.0, att.effectDamage ?? 5, att.type);
                 audioEngine.playSpatialSound(SoundID.BOSS_ATTACK_MAGNETIC_CHAIN, pos, 0.90, 80);
                 WinterEngine.getInstance().camera?.shake(1.8);
                 break;
@@ -712,7 +832,7 @@ export const EnemyAttackHandler = {
                     audioEngine.playSpatialSound(SoundID.BOSS_ATTACK_FREEZE_JUMP, pos, 0.95, 95);
 
                     if (currentDistSq < (rad * COMBAT.HYSTERESIS) * (rad * COMBAT.HYSTERESIS)) {
-                        const hitLanded = callbacks.handlePlayerHit(att.damage, e, DamageType.ELECTRIC, DamageID.ELECTRIC, false, att.effect, att.effectDuration, att.effectDamage, att.type);
+                        const hitLanded = callbacks.handlePlayerHit(att.damage, e, DamageType.FROST, DamageID.FROST, false, att.effect ?? StatusEffectID.FREEZING, att.effectDuration ?? 4.0, att.effectDamage, att.type);
                         if (!hitLanded) {
                             triggerParryReaction(e, playerPos, { playSound: () => {}, spawnParticle: callbacks.spawnParticle });
                         }
@@ -793,19 +913,19 @@ export const EnemyAttackHandler = {
                 const engine = WinterEngine.getInstance();
                 const rig = e.mesh.userData?.rig as BossRig | undefined;
                 const chainFxTimer = ((e as any)._chainFxTimer || 0) + delta;
-                if (chainFxTimer >= 0.075) {
+                if (chainFxTimer >= 0.065) {
                     (e as any)._chainFxTimer = 0;
                     if (engine.scene && rig) {
-                        // Shared 1:1 Metallkrossaren electrified chain lightning (root -> hook) + hook sparks!
-                        WeaponFX.drawChainLightning(engine.scene, rig, callbacks.spawnParticle);
+                        // Metallkrossaren whips his roaring flaming chains 360° around him!
+                        EnemyAttackHandler.spawnFlamingChainFX(rig, callbacks.spawnParticle);
                     }
                 } else {
                     (e as any)._chainFxTimer = chainFxTimer;
                 }
 
                 if (currentDistSq < rangeSq) {
-                    if (callbacks.spawnParticle) callbacks.spawnParticle(pos.x, pos.y + 1.5, pos.z, FXParticleType.MAGNETIC_SPARKS, 2);
-                    callbacks.handlePlayerHit(att.damage * delta, e, DamageType.PHYSICAL, DamageID.PHYSICAL, true, att.effect, att.effectDuration, att.effectDamage, att.type);
+                    if (callbacks.spawnParticle) callbacks.spawnParticle(playerPos.x, playerPos.y + 1.1, playerPos.z, FXParticleType.FIRE, 2, undefined, undefined, 0xff5500, 0.85, 0.4);
+                    callbacks.handlePlayerHit(att.damage * delta, e, DamageType.BURN, DamageID.BURN, true, att.effect ?? StatusEffectID.BURNING, att.effectDuration ?? 4.0, att.effectDamage ?? 5, att.type);
 
                     if (callbacks.applyExternalForce) {
                         const invDist = (dist > 0.0001) ? -1.0 / dist : 0.0;

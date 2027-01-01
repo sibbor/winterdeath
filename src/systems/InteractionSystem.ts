@@ -64,6 +64,11 @@ interface ActiveChestAnimation {
     targetR: number;
     progress: number;
     duration: number;
+    x: number;
+    y: number;
+    z: number;
+    isBig: boolean;
+    sparkTimer: number;
 }
 
 const MAX_ANIMATIONS = 10;
@@ -101,7 +106,7 @@ export class InteractionSystem implements System {
         // Pre-allocate animation pools to keep GC at zero
         for (let i = 0; i < MAX_ANIMATIONS; i++) {
             this.animPool.push({ obj: null, startX: 0, startY: 0, startZ: 0, progress: 0, duration: 0, collectibleId: '' });
-            this.chestPool.push({ lid: null, glowRing: null, startR: 0, targetR: 0, progress: 0, duration: 0 });
+            this.chestPool.push({ lid: null, glowRing: null, startR: 0, targetR: 0, progress: 0, duration: 0, x: 0, y: 0, z: 0, isBig: false, sparkTimer: 0 });
         }
     }
 
@@ -358,15 +363,36 @@ export class InteractionSystem implements System {
                 const easeOut = 1 - Math.pow(1 - anim.progress, 3);
                 anim.lid.rotation.x = anim.startR + (anim.targetR - anim.startR) * easeOut;
 
-                // Bright golden double-blink flash as scrap bursts out, before extinguishing completely
+                // Bright golden double-blink flash on the ground aura + lively sparkle fountain while lid swings open!
                 if (anim.glowRing) {
                     const p = anim.progress;
-                    if (p < 0.78) {
+                    if (p < 0.82) {
                         const blink = Math.sin(p * Math.PI * 6.0) > -0.25;
                         anim.glowRing.visible = blink;
-                        anim.glowRing.scale.setScalar(1.0 + p * 1.45);
+                        anim.glowRing.scale.setScalar(1.1 + p * 1.5);
                     } else {
                         anim.glowRing.visible = false;
+                    }
+                }
+                if (anim.progress < 0.78) {
+                    anim.sparkTimer -= delta;
+                    if (anim.sparkTimer <= 0) {
+                        anim.sparkTimer = 0.065;
+                        const sparkColor = anim.isBig ? 0xffe066 : 0xffcc33;
+                        const count = anim.isBig ? 10 : 7;
+                        FXSystem.spawnParticle(
+                            session.engine.scene,
+                            state.combat.particles,
+                            anim.x + (Math.random() - 0.5) * 0.7,
+                            anim.y + (anim.isBig ? 1.35 : 0.95),
+                            anim.z + (Math.random() - 0.5) * 0.7,
+                            FXParticleType.SPARK,
+                            count,
+                            _v1.set((Math.random() - 0.5) * 2.5, 4.2 + Math.random() * 2.4, (Math.random() - 0.5) * 2.5),
+                            undefined,
+                            sparkColor,
+                            anim.isBig ? 0.22 : 0.16
+                        );
                     }
                 }
             }
@@ -682,9 +708,26 @@ export class InteractionSystem implements System {
                 glowRing.scale.setScalar(1.6);
             }
 
-            FXSystem.spawnParticle(session.engine.scene, state.combat.particles, chest.mesh.position.x, 1.0, chest.mesh.position.z, FXParticleType.SPARK, 18);
+            const isBig = chest.subType === InteractionSubType.BIG_CHEST;
+            const cx = chest.mesh.position.x;
+            const cy = chest.mesh.position.y;
+            const cz = chest.mesh.position.z;
 
-            const lid = chest.mesh.children[1];
+            // Rich celebratory golden sparkle fountain when the lid pops open!
+            FXSystem.spawnParticle(
+                session.engine.scene, state.combat.particles,
+                cx, cy + (isBig ? 1.35 : 0.95), cz,
+                FXParticleType.SPARK, isBig ? 34 : 24,
+                _v1.set(0, 5.2, 0), undefined, 0xffe066, isBig ? 0.24 : 0.18
+            );
+            FXSystem.spawnParticle(
+                session.engine.scene, state.combat.particles,
+                cx, cy + (isBig ? 1.2 : 0.85), cz,
+                FXParticleType.SPARK, isBig ? 20 : 14,
+                _v1.set(0, 3.6, 0), undefined, 0xffffff, isBig ? 0.18 : 0.14
+            );
+
+            const lid = chest.mesh.getObjectByName('chestLid') || chest.mesh.children[1];
             if (lid) {
                 chest.mesh.matrixAutoUpdate = true;
                 lid.matrixAutoUpdate = true;
@@ -696,7 +739,12 @@ export class InteractionSystem implements System {
                     pooled.startR = lid.rotation.x;
                     pooled.targetR = -Math.PI * 0.6;
                     pooled.progress = 0;
-                    pooled.duration = 0.55;
+                    pooled.duration = 0.65;
+                    pooled.x = cx;
+                    pooled.y = cy;
+                    pooled.z = cz;
+                    pooled.isBig = isBig;
+                    pooled.sparkTimer = 0.04;
                     this.activeChests.push(pooled);
                 } else if (glowRing) {
                     glowRing.visible = false;

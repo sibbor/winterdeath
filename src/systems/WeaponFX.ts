@@ -521,26 +521,42 @@ export const WeaponFX = {
      * strictly bounded by the gameplay collision cone.
      */
     drawCryoStream: (scene: THREE.Scene, start: THREE.Vector3, direction: THREE.Vector3, range: number) => {
-        const halfAngle = _FLAMETHROWER_HALF_ANGLE * 1.1;
+        const halfAngle = _FLAMETHROWER_HALF_ANGLE * 1.15;
         const baseAngle = Math.atan2(direction.x, direction.z);
-        const baseSpeed = 20.0;
+        const baseSpeed = 19.0;
 
-        for (let i = 0; i < 3; i++) {
+        // 1. Pressurized icy-blue frost mist plumes
+        for (let i = 0; i < 4; i++) {
             const speed = baseSpeed + Math.random() * 6.5;
             const life = (range / speed) * (0.85 + Math.random() * 0.35);
             const randomAngle = baseAngle + (Math.random() - 0.5) * 2.0 * halfAngle;
 
             const vx = Math.sin(randomAngle) * speed;
             const vz = Math.cos(randomAngle) * speed;
-            const vy = direction.y * speed + (Math.random() * 1.6 - 0.8) * 1.8;
-            const scale = 0.38 + Math.random() * 0.36;
+            const vy = direction.y * speed + (Math.random() * 1.8 - 0.9) * 1.6;
+            const scale = 0.44 + Math.random() * 0.44;
 
-            // Crisp icy cyan-white cryogenic vapor color profile
-            const r = 0.62 + Math.random() * 0.32;
-            const g = 0.92 + Math.random() * 0.08;
+            // Crisp icy cyan-blue frost vapor
+            const r = 0.45 + Math.random() * 0.30;
+            const g = 0.86 + Math.random() * 0.14;
             const b = 1.0;
 
             ParticlePool.spawnParticle(start.x, start.y, start.z, vx, vy, vz, scale, life, r, g, b);
+        }
+
+        // 2. Tumbling pure-white snow particles & ice flecks blasting through the stream
+        for (let i = 0; i < 3; i++) {
+            const speed = (baseSpeed * 0.82) + Math.random() * 8.5;
+            const life = (range / speed) * (0.9 + Math.random() * 0.45);
+            const randomAngle = baseAngle + (Math.random() - 0.5) * 2.3 * halfAngle;
+
+            const vx = Math.sin(randomAngle) * speed;
+            const vz = Math.cos(randomAngle) * speed;
+            const vy = direction.y * speed + (Math.random() - 0.35) * 2.4;
+            const scale = 0.16 + Math.random() * 0.18;
+
+            // Pure bright snow white with faint glacial tint
+            ParticlePool.spawnParticle(start.x, start.y, start.z, vx, vy, vz, scale, life, 0.95, 0.98, 1.0);
         }
 
         // Cold cyan cryogenic glow along the mist jet

@@ -514,7 +514,7 @@ const setupCampRocks = (scene: THREE.Scene) => {
 
     const inst = new THREE.InstancedMesh(cachedRockGeo, MATERIALS.stone, rocks.length);
     inst.name = 'CAMP_ROCKS';
-    inst.castShadow = true;
+    inst.castShadow = false;
     inst.receiveShadow = true;
     const baseColor = new THREE.Color();
     for (let i = 0; i < rocks.length; i++) {
@@ -1030,11 +1030,12 @@ export const CampWorld = {
         const noteTex = getCachedCanvasTexture(128, 128, 'note');
         const noteGeo = stationGeometries.note_plane || new THREE.PlaneGeometry(0.4, 0.5);
         stationGeometries.note_plane = noteGeo;
+        const sharedNoteMat = MATERIALS.camp_paper.clone();
+        sharedNoteMat.map = noteTex;
+        sharedNoteMat.transparent = true;
+        sharedNoteMat.userData = { isSharedAsset: true };
         for (let i = 0; i < 3; i++) {
-            const noteMat = MATERIALS.camp_paper.clone();
-            noteMat.map = noteTex;
-            noteMat.transparent = true;
-            const note = new THREE.Mesh(noteGeo, noteMat);
+            const note = new THREE.Mesh(noteGeo, sharedNoteMat);
             const angle = (i / 4) * Math.PI * 2;
             note.position.set(Math.cos(angle) * 1.2, 2.8 + Math.sin(angle) * 0.7, 0.8);
             note.rotation.z = (Math.random() - 0.5) * 1.2;
@@ -1078,6 +1079,69 @@ export const CampWorld = {
         mapGroup.position.set(rad * 0.3, 0, -rad * 0.95); mapGroup.lookAt(0, 0, 0); scene.add(mapGroup);
         medGroup.position.set(rad * 0.8, 0, -rad * 0.5); medGroup.lookAt(0, 0, 0); scene.add(medGroup);
 
+        // Batch all static visual station meshes across all 4 camp stations by material (-50+ draw calls!)
+        // Must run BEFORE adding invisible interactable hitboxes & hover outlines.
+        const stationGroups = [rackGroup, deskGroup, mapGroup, medGroup];
+        const stationBuckets = new Map<THREE.Material, THREE.Mesh[]>();
+        for (let i = 0; i < stationGroups.length; i++) {
+            stationGroups[i].updateMatrixWorld(true);
+            stationGroups[i].traverse((obj: any) => {
+                if (obj.isMesh && !obj.isInstancedMesh && obj.geometry && !Array.isArray(obj.material)) {
+                    let list = stationBuckets.get(obj.material);
+                    if (!list) {
+                        list = [];
+                        stationBuckets.set(obj.material, list);
+                    }
+                    list.push(obj);
+                }
+            });
+        }
+        const batchGroup = new THREE.Group();
+        batchGroup.name = 'CAMP_STATIONS_BATCH';
+        stationBuckets.forEach((meshes, mat) => {
+            if (meshes.length < 2) return;
+            const geos: THREE.BufferGeometry[] = [];
+            const valid: THREE.Mesh[] = [];
+            for (let i = 0; i < meshes.length; i++) {
+                const m = meshes[i];
+                if (!m.geometry.attributes?.position) continue;
+                const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+                for (const attrName in g.attributes) {
+                    if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv') {
+                        g.deleteAttribute(attrName);
+                    }
+                }
+                g.morphAttributes = {};
+                if (!g.attributes.normal) g.computeVertexNormals();
+                if (!g.attributes.uv) {
+                    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+                }
+                g.applyMatrix4(m.matrixWorld);
+                geos.push(g);
+                valid.push(m);
+            }
+            if (geos.length < 2) {
+                for (let i = 0; i < geos.length; i++) geos[i].dispose();
+                return;
+            }
+            const merged = BufferGeometryUtils.mergeGeometries(geos, false);
+            for (let i = 0; i < geos.length; i++) geos[i].dispose();
+            if (merged) {
+                for (let i = 0; i < valid.length; i++) {
+                    valid[i].parent?.remove(valid[i]);
+                }
+                const mm = new THREE.Mesh(merged, mat);
+                mm.castShadow = true;
+                mm.receiveShadow = true;
+                mm.matrixAutoUpdate = false;
+                mm.updateMatrix();
+                batchGroup.add(mm);
+            }
+        });
+        if (batchGroup.children.length > 0) {
+            scene.add(batchGroup);
+        }
+
         const rackInteract = new THREE.Mesh(new THREE.BoxGeometry(4, 4, 2), MATERIALS.camp_interactable);
         rackInteract.position.y = 2; rackInteract.userData = { id: 'armory', name: 'armory' }; rackGroup.add(rackInteract); interactables.push(rackInteract);
         const rackOutline = createOutline(new THREE.BoxGeometry(4, 4, 2), MATERIALS.camp_outline_gold); rackOutline.position.y = 2; rackGroup.add(rackOutline); outlines['armory'] = rackOutline;
@@ -1094,7 +1158,6 @@ export const CampWorld = {
         skillInteract.position.y = 2.5; skillInteract.userData = { id: 'skills', name: 'skills' }; medGroup.add(skillInteract); interactables.push(skillInteract);
         const skillOutline = createOutline(new THREE.BoxGeometry(2.5, 5, 2), MATERIALS.camp_outline_purple); skillOutline.position.y = 2.5; medGroup.add(skillOutline); outlines['skills'] = skillOutline;
 
-        const stationGroups = [rackGroup, deskGroup, mapGroup, medGroup];
         for (let i = 0; i < stationGroups.length; i++) {
             _traverseStack.length = 0;
             _traverseStack.push(stationGroups[i]);
@@ -1105,7 +1168,7 @@ export const CampWorld = {
                     _traverseStack.push(c.children[childIdx]);
                 }
 
-                if (c.isMesh) {
+                if (c.isMesh && c.material !== MATERIALS.camp_interactable) {
                     c.castShadow = true;
                     c.userData = c.userData || {};
                     c.userData.isSharedAsset = true;
