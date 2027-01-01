@@ -1290,7 +1290,7 @@ export const VegetationGenerator = {
         return group;
     },
 
-    addInstancedTrees: (ctx: SectorBuildContext | { scene: THREE.Scene, uniqueMeshes?: any[] }, typeKey: string, matrices: THREE.Matrix4[], materialOverride?: THREE.Material) => {
+    addInstancedTrees: (ctx: SectorBuildContext | { scene: THREE.Scene, uniqueMeshes?: any[] }, typeKey: string, matrices: THREE.Matrix4[], materialOverride?: THREE.Material, includeSnow: boolean = true) => {
         if (matrices.length === 0) return;
 
         let proto = prototypes[typeKey];
@@ -1365,7 +1365,7 @@ export const VegetationGenerator = {
             }
 
             let snowMesh: THREE.InstancedMesh | undefined;
-            if (proto.snowGeo && !materialOverride) {
+            if (proto.snowGeo && !materialOverride && includeSnow) {
                 snowMesh = new THREE.InstancedMesh(proto.snowGeo, MATERIALS.snow, chunkMatrices.length);
                 snowMesh.frustumCulled = true;
                 // Underlying leavesMesh already casts the exact same canopy shadow — skip duplicate shadow draw!

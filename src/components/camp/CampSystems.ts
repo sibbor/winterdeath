@@ -83,8 +83,8 @@ export class CampFamilyAnimationSystem implements System {
             fm.animState.renderTime = renderTime;
             fm.animState.simTime = simTime;
 
-            // Pixel autonomous Camp life: roams/trots playfully among the pines (even off-screen left & right!),
-            // sniffs the snow, nibbles something on the ground, and trots back to curl up right next to husse Robert!
+            // Pixel autonomous Camp life: smoothly roams/trots among the pines, swims in the lake (hundsim!),
+            // sniffs the ground, nibbles something, and trots back to curl up right next to husse Robert!
             if (fm.id === FamilyMemberID.PIXEL) {
                 if (!fm.pixelAI) {
                     fm.pixelAI = {
@@ -93,12 +93,18 @@ export class CampFamilyAnimationSystem implements System {
                         targetX: -14.0,
                         targetZ: -4.0,
                         gait: 'trot' as 'walk' | 'trot' | 'gallop',
-                        roamStopsLeft: 2
+                        roamStopsLeft: 2,
+                        vx: 0,
+                        vz: 0,
+                        rippleTimer: 0
                     };
                 }
                 const ai = fm.pixelAI;
                 const mesh = fm.mesh as THREE.Object3D;
-                let animMode: 'walk' | 'trot' | 'gallop' | 'track' | 'eat' | 'sit' | 'curl_up' | 'bark' = 'trot';
+                let animMode: 'stand' | 'walk' | 'trot' | 'gallop' | 'swim' | 'track' | 'eat' | 'sit' | 'curl_up' | 'bark' = 'trot';
+
+                const waterSys = ctx.engine?.systems?.water;
+                const inWater = !!(waterSys && waterSys.sampleWaterStatic(mesh.position.x, mesh.position.z));
 
                 // Find husse Robert's position around the campfire
                 let robertX = 0;
@@ -111,68 +117,109 @@ export class CampFamilyAnimationSystem implements System {
                     }
                 }
 
-                const steerTowards = (tx: number, tz: number, speed: number): boolean => {
+                // Smooth velocity-blended steering with continuous campfire repulsion (zero jerky snaps!)
+                const steerTowards = (tx: number, tz: number, maxSpeed: number): boolean => {
                     const dx = tx - mesh.position.x;
                     const dz = tz - mesh.position.z;
                     const dist = Math.sqrt(dx * dx + dz * dz);
-                    if (dist < 0.45) return true;
+                    if (dist < 0.65) return true;
 
-                    // Steer cleanly around central campfire (0, 0) radius 3.1m
                     let dirX = dx / dist;
                     let dirZ = dz / dist;
-                    const nextX = mesh.position.x + dirX * speed * dt;
-                    const nextZ = mesh.position.z + dirZ * speed * dt;
-                    const fireDistSq = nextX * nextX + nextZ * nextZ;
-                    if (fireDistSq < 9.6) {
-                        const fDist = Math.max(0.1, Math.sqrt(fireDistSq));
-                        dirX += (nextX / fDist) * 1.4;
-                        dirZ += (nextZ / fDist) * 1.4;
+
+                    // Smooth tangential + radial campfire avoidance over r in [2.6, 5.0]
+                    const fireDistSq = mesh.position.x * mesh.position.x + mesh.position.z * mesh.position.z;
+                    if (fireDistSq < 25.0) {
+                        const fDist = Math.max(0.2, Math.sqrt(fireDistSq));
+                        const rep = Math.max(0, Math.min(1, (5.0 - fDist) / 2.4));
+                        const smoothRep = rep * rep * (3 - 2 * rep);
+                        const rx = mesh.position.x / fDist;
+                        const rz = mesh.position.z / fDist;
+                        // Blend radial push + smooth tangent around fire so Pixel arcs cleanly past it
+                        const cross = rx * dirZ - rz * dirX;
+                        const tangSign = cross >= 0 ? 1 : -1;
+                        dirX += (rx * 1.15 - rz * tangSign * 0.95) * smoothRep;
+                        dirZ += (rz * 1.15 + rx * tangSign * 0.95) * smoothRep;
                         const norm = Math.sqrt(dirX * dirX + dirZ * dirZ) || 1;
                         dirX /= norm;
                         dirZ /= norm;
                     }
 
-                    mesh.position.x += dirX * speed * dt;
-                    mesh.position.z += dirZ * speed * dt;
-                    const desiredYaw = Math.atan2(dirX, dirZ);
-                    let diff = desiredYaw - mesh.rotation.y;
-                    while (diff > Math.PI) diff -= Math.PI * 2;
-                    while (diff < -Math.PI) diff += Math.PI * 2;
-                    mesh.rotation.y += diff * Math.min(1, dt * 6.5);
+                    // Gentle slowdown as Pixel approaches target + natural swimming speed cap in water
+                    const arriveScale = Math.min(1.0, dist / 2.2);
+                    const effSpeed = (inWater ? Math.min(maxSpeed, 2.25) : maxSpeed) * (0.35 + 0.65 * arriveScale);
+                    const desiredVx = dirX * effSpeed;
+                    const desiredVz = dirZ * effSpeed;
+
+                    const accel = Math.min(1, dt * 4.2);
+                    ai.vx += (desiredVx - ai.vx) * accel;
+                    ai.vz += (desiredVz - ai.vz) * accel;
+
+                    mesh.position.x += ai.vx * dt;
+                    mesh.position.z += ai.vz * dt;
+
+                    const curSpeed = Math.sqrt(ai.vx * ai.vx + ai.vz * ai.vz);
+                    if (curSpeed > 0.15) {
+                        const desiredYaw = Math.atan2(ai.vx, ai.vz);
+                        let diff = desiredYaw - mesh.rotation.y;
+                        while (diff > Math.PI) diff -= Math.PI * 2;
+                        while (diff < -Math.PI) diff += Math.PI * 2;
+                        mesh.rotation.y += diff * Math.min(1, dt * 5.2);
+                    }
                     return false;
+                };
+
+                const dampToStop = () => {
+                    const damp = Math.min(1, dt * 5.5);
+                    ai.vx += (0 - ai.vx) * damp;
+                    ai.vz += (0 - ai.vz) * damp;
+                    mesh.position.x += ai.vx * dt;
+                    mesh.position.z += ai.vz * dt;
                 };
 
                 const pickNextRoamWaypoint = () => {
                     const roll = Math.random();
-                    if (roll < 0.30) {
-                        // Trot off-camera to the LEFT among the pines!
+                    if (roll < 0.22) {
+                        // Playful swim into the visible western part of the Camp lake!
+                        ai.targetX = 13.5 + Math.random() * 4.8;
+                        ai.targetZ = -4.2 + Math.random() * 7.2;
+                        ai.gait = 'trot';
+                    } else if (roll < 0.48) {
+                        // Trot off-camera to the LEFT among the pines
                         ai.targetX = -17.5 - Math.random() * 4.5;
                         ai.targetZ = -8.0 + Math.random() * 14.0;
                         ai.gait = Math.random() > 0.45 ? 'trot' : 'gallop';
-                    } else if (roll < 0.60) {
-                        // Trot off-camera to the RIGHT among the pines!
-                        ai.targetX = 17.5 + Math.random() * 4.5;
-                        ai.targetZ = -8.0 + Math.random() * 14.0;
-                        ai.gait = Math.random() > 0.45 ? 'trot' : 'gallop';
+                    } else if (roll < 0.72) {
+                        // Trot toward the clearing right side
+                        ai.targetX = 9.0 + Math.random() * 6.0;
+                        ai.targetZ = -6.0 + Math.random() * 11.0;
+                        ai.gait = Math.random() > 0.45 ? 'trot' : 'walk';
                     } else {
                         // Playful spot near the pine trees / clearing edge
                         const side = Math.random() > 0.5 ? 1 : -1;
-                        ai.targetX = side * (6.5 + Math.random() * 8.5);
-                        ai.targetZ = -10.0 + Math.random() * 14.0;
+                        ai.targetX = side * (6.5 + Math.random() * 7.5);
+                        ai.targetZ = -9.5 + Math.random() * 13.0;
                         ai.gait = Math.random() > 0.4 ? 'walk' : 'trot';
                     }
                 };
 
                 if (ai.phase === 'ROAM') {
-                    const speed = ai.gait === 'gallop' ? 5.6 : (ai.gait === 'trot' ? 3.5 : 1.9);
-                    animMode = ai.gait;
-                    const arrived = steerTowards(ai.targetX, ai.targetZ, speed);
+                    const targetSpeed = ai.gait === 'gallop' ? 5.2 : (ai.gait === 'trot' ? 3.3 : 1.85);
+                    const arrived = steerTowards(ai.targetX, ai.targetZ, targetSpeed);
+                    const curSpeed = Math.sqrt(ai.vx * ai.vx + ai.vz * ai.vz);
+                    animMode = curSpeed > 4.1 ? 'gallop' : (curSpeed > 2.2 ? 'trot' : (curSpeed > 0.25 ? 'walk' : 'stand'));
+
                     if (arrived) {
-                        if (Math.abs(mesh.position.x) > 15.5) {
-                            // Just went off-camera -> pause briefly then trot back in!
+                        if (inWater) {
+                            // Swim a playful lap or head back to shore
+                            ai.roamStopsLeft--;
+                            if (ai.roamStopsLeft <= 0) {
+                                ai.phase = 'TO_ROBERT';
+                            } else {
+                                pickNextRoamWaypoint();
+                            }
+                        } else if (Math.abs(mesh.position.x) > 15.5) {
                             ai.timer = 1.2 + Math.random() * 1.8;
-                            pickNextRoamWaypoint();
-                            // Pull back into view
                             ai.targetX = (mesh.position.x > 0 ? 1 : -1) * (6.0 + Math.random() * 5.0);
                             ai.targetZ = -4.0 + Math.random() * 8.0;
                             ai.gait = 'trot';
@@ -184,11 +231,18 @@ export class CampFamilyAnimationSystem implements System {
                 } else if (ai.phase === 'SNIFF') {
                     animMode = 'track';
                     ai.timer -= dt;
-                    // Slowly meander forward while sniffing the ground
-                    mesh.position.x += Math.sin(mesh.rotation.y) * 0.45 * dt;
-                    mesh.position.z += Math.cos(mesh.rotation.y) * 0.45 * dt;
-                    mesh.rotation.y += Math.sin(renderTime * 0.0018) * 0.4 * dt;
-                    if (ai.timer <= 0) {
+                    // Smooth gentle meander while sniffing
+                    const yawDrift = Math.sin(renderTime * 0.0014) * 0.35;
+                    mesh.rotation.y += yawDrift * dt;
+                    const desiredVx = Math.sin(mesh.rotation.y) * 0.42;
+                    const desiredVz = Math.cos(mesh.rotation.y) * 0.42;
+                    const accel = Math.min(1, dt * 3.5);
+                    ai.vx += (desiredVx - ai.vx) * accel;
+                    ai.vz += (desiredVz - ai.vz) * accel;
+                    mesh.position.x += ai.vx * dt;
+                    mesh.position.z += ai.vz * dt;
+
+                    if (ai.timer <= 0 || inWater) {
                         ai.roamStopsLeft--;
                         if (ai.roamStopsLeft <= 0) {
                             ai.phase = 'TO_ROBERT';
@@ -198,6 +252,7 @@ export class CampFamilyAnimationSystem implements System {
                         }
                     }
                 } else if (ai.phase === 'EAT') {
+                    dampToStop();
                     animMode = 'eat';
                     ai.timer -= dt;
                     if (ai.timer <= 0) {
@@ -213,19 +268,21 @@ export class CampFamilyAnimationSystem implements System {
                     // Trot happily back to husse Robert's side!
                     const spotX = robertX + 1.15;
                     const spotZ = robertZ - 0.35;
-                    animMode = 'trot';
-                    const arrived = steerTowards(spotX, spotZ, 3.6);
+                    const arrived = steerTowards(spotX, spotZ, 3.4);
+                    const curSpeed = Math.sqrt(ai.vx * ai.vx + ai.vz * ai.vz);
+                    animMode = curSpeed > 2.2 ? 'trot' : (curSpeed > 0.25 ? 'walk' : 'stand');
                     if (arrived) {
                         ai.phase = 'CURL_ROBERT';
                         ai.timer = 9.0 + Math.random() * 6.0;
                     }
                 } else if (ai.phase === 'CURL_ROBERT') {
-                    // Face the campfire warmth & settle down with 'curl_up' ("lägg dig") right beside Robert!
+                    dampToStop();
+                    // Face the campfire warmth & settle down with 'curl_up' ("Vila") right beside Robert!
                     const fireYaw = Math.atan2(-mesh.position.x, -mesh.position.z);
                     let diff = fireYaw - mesh.rotation.y;
                     while (diff > Math.PI) diff -= Math.PI * 2;
                     while (diff < -Math.PI) diff += Math.PI * 2;
-                    mesh.rotation.y += diff * Math.min(1, dt * 4.0);
+                    mesh.rotation.y += diff * Math.min(1, dt * 3.5);
 
                     animMode = isSpeaking ? 'bark' : 'curl_up';
                     ai.timer -= dt;
@@ -234,6 +291,20 @@ export class CampFamilyAnimationSystem implements System {
                         ai.roamStopsLeft = 2 + Math.floor(Math.random() * 2);
                         pickNextRoamWaypoint();
                     }
+                }
+
+                // Water override: whenever Pixel enters water (Camp lake!), smoothly drop into dog-paddle ("hundsim") + ripples!
+                if (inWater) {
+                    animMode = 'swim';
+                    mesh.position.y += (-0.24 - mesh.position.y) * Math.min(1, dt * 5.5);
+                    ai.rippleTimer = (ai.rippleTimer || 0) - dt;
+                    if (ai.rippleTimer <= 0) {
+                        ai.rippleTimer = 0.32;
+                        waterSys?.spawnRipple(mesh.position.x, mesh.position.z, renderTime, 0.48);
+                    }
+                } else if (Math.abs(mesh.position.y) > 0.002) {
+                    mesh.position.y += (0 - mesh.position.y) * Math.min(1, dt * 6.0);
+                    if (Math.abs(mesh.position.y) < 0.002) mesh.position.y = 0;
                 }
 
                 PixelAnimator.update(fm.bodyMesh || fm.mesh, animMode, renderTime, dt, true);

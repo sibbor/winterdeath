@@ -13,6 +13,7 @@ import { WinterEngine } from '../core/engine/WinterEngine';
 import { GameSessionLogic } from '../game/session/GameSessionLogic';
 
 import { WaterFloraType, WaterBodyType, WaterShape, WaterBodyDef } from '../types/WaterTypes';
+import { WeatherType } from '../core/engine/EnvironmentalTypes';
 
 export enum WaterSplashType {
     STEP = 0,
@@ -200,6 +201,7 @@ export class WaterSystem implements System {
     private targetWaterStrength: number = 2.0;
     private targetWaterDirection: THREE.Vector2 = new THREE.Vector2(1, 0);
     private clarity: number = 1.0; // 0.0 = muddy, 1.0 = clear glass
+    private rainIntensity: number = 0.0; // Smoothly ramps 0..1 when WeatherType.RAIN is active
 
     // Callbacks for GameSession
     private emitNoiseCb: ((pos: THREE.Vector3, type: NoiseType, radius?: number) => void) | null = null;
@@ -761,12 +763,20 @@ export class WaterSystem implements System {
         const flDx = Math.sin(flRotY);
         const flDz = Math.cos(flRotY);
 
+        // Auto-sync raindrop ripple intensity with WeatherSystem (works in Camp & all Sectors!)
+        const isRaining = engine?.systems?.weather?.type === WeatherType.RAIN;
+        const targetRain = isRaining ? 1.0 : 0.0;
+        this.rainIntensity += (targetRain - this.rainIntensity) * Math.min(1.0, delta * 2.0);
+
         for (let i = 0; i < this.surfaces.length; i++) {
             this.surfaces[i].update(renderTime);
 
             const u = this.surfaces[i].material.uniforms;
             if (u.uClarity) {
                 u.uClarity.value = this.clarity;
+            }
+            if (u.uRainIntensity) {
+                u.uRainIntensity.value = this.rainIntensity;
             }
 
             // Sync with internal strength and direction

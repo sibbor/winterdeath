@@ -76,6 +76,7 @@ export interface WaterUniforms {
     uNoiseTexture: { value: THREE.Texture };
     uFlashlightPos: { value: THREE.Vector4 };
     uFlashlightDir: { value: THREE.Vector4 };
+    uRainIntensity: { value: number };
     [key: string]: THREE.IUniform;
 }
 
@@ -306,6 +307,7 @@ const fragmentShader = `
     uniform sampler2D uNoiseTexture;
     uniform vec4 uFlashlightPos; // xyz = pos, w = range
     uniform vec4 uFlashlightDir; // xyz = dir, w = intensity (0 = off)
+    uniform float uRainIntensity;
 
     varying vec2 vUV;
     varying vec3 vViewPosition;
@@ -390,19 +392,21 @@ const fragmentShader = `
         float fres = pow(1.0 - max(dot(normal, viewDir), 0.0), 3.4);
         float waveRelief = dot(normal.xz, normalize(lightDir.xz + vec2(1e-5)));
 
-        // Beer-Lambert depth absorption (clean dark cold water, lighter translucent shallows)
-        vec3 deepColor = uBaseColor * 0.48;
-        vec3 waterColor = mix(uShallowColor * 0.92, deepColor, pow(depthFactor, 0.68));
-        // Subtle organic ripple shading along wind chop
-        waterColor *= (0.90 + fl * 0.20);
+        // Beer-Lambert depth absorption scaled by day/night sky lighting (dark arctic lake at night, vivid in daylight)
+        float skyAmb = clamp(uSkyLightIntensity, 0.0, 1.4);
+        float lightScale = mix(0.18, 1.05, smoothstep(0.0, 1.0, skyAmb));
+        vec3 deepColor = uBaseColor * 0.46;
+        vec3 waterColor = mix(uShallowColor * 0.85, deepColor, pow(depthFactor, 0.68));
+        waterColor *= (0.90 + fl * 0.20) * lightScale;
 
         // Slope relief + Fresnel sky reflection + moonlight/sunlight crest glints
-        vec3 skyRefl = mix(vec3(0.38, 0.62, 0.86), uSkyLightColor, 0.65) * max(0.32, uSkyLightIntensity);
-        waterColor += vec3(0.14, 0.26, 0.38) * clamp(waveRelief * 1.15, -0.14, 0.34) * max(0.3, uSkyLightIntensity);
-        waterColor = mix(waterColor, skyRefl, clamp(fres * (0.48 + length(normal.xz) * 1.15), 0.0, 0.76));
-        waterColor += (uSkyLightColor * 0.65 + vec3(0.35)) * (specBroad * 0.26 + specSharp * 0.95) * max(0.35, uSkyLightIntensity);
+        vec3 skyRefl = mix(vec3(0.22, 0.38, 0.58), uSkyLightColor, 0.68) * max(0.11, skyAmb * 0.92);
+        waterColor += vec3(0.10, 0.20, 0.32) * clamp(waveRelief * 1.15, -0.14, 0.34) * max(0.12, skyAmb);
+        waterColor = mix(waterColor, skyRefl, clamp(fres * (0.44 + length(normal.xz) * 1.05), 0.0, 0.72));
+        waterColor += (uSkyLightColor * 0.65 + vec3(0.35)) * (specBroad * 0.24 + specSharp * 0.92) * max(0.14, skyAmb);
 
         // Dynamic Player Flashlight specular shimmer & cold underwater scatter
+        float flEnergyTotal = 0.0;
         if (uFlashlightDir.w > 0.01) {
             vec3 Lvec = uFlashlightPos.xyz - vWorldPos;
             float lDist = length(Lvec);
@@ -413,6 +417,7 @@ const fragmentShader = `
             vec3 Hfl = normalize(L + viewDir);
             float flSpec = pow(max(dot(normal, Hfl), 0.0), 36.0) * 1.15;
             float flEnergy = cone * atten * uFlashlightDir.w;
+            flEnergyTotal = flEnergy;
             waterColor += vec3(0.58, 0.86, 1.0) * flEnergy * (0.18 + fl * 0.14 + flSpec * 0.95);
         }
 
@@ -463,10 +468,39 @@ const fragmentShader = `
         float shoreBand = 1.0 - smoothstep(0.0, 1.7 + breathe, distToEdge);
         float shoreFoam = shoreBand * smoothstep(0.28, 0.78, foamNoise) * 0.85;
 
-        float finalFoam = clamp(shoreFoam + objFoam + wakeFoam + crestFoam * 0.65, 0.0, 1.0);
-        vec3 finalColor = mix(waterColor, uFoamColor, finalFoam * 0.88);
+        // --- Procedural Raindrop Impact Ripples on Water Surface (Zero-GC GPU, active when WeatherType.RAIN) ---
+        float rainRipples = 0.0;
+        if (uRainIntensity > 0.01) {
+            for (int layer = 0; layer < 2; layer++) {
+                float scale = layer == 0 ? 0.85 : 1.35;
+                float speed = layer == 0 ? 1.55 : 1.95;
+                vec2 gp = vWorldPos.xz * scale + vec2(float(layer) * 17.3, float(layer) * 9.1);
+                vec2 cell = floor(gp);
+                vec2 f = fract(gp);
+                float h1 = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+                float h2 = fract(sin(dot(cell, vec2(269.5, 183.3))) * 43758.5453);
+                float h3 = fract(sin(dot(cell, vec2(419.2, 371.9))) * 43758.5453);
+                // Only ~65% of cells active per cycle for natural scattered raindrop cadence
+                if (h3 > 0.35) {
+                    float age = fract(uTime * speed + h1);
+                    vec2 dropPos = vec2(0.2 + h1 * 0.6, 0.2 + h2 * 0.6);
+                    float d = length(f - dropPos);
+                    float radius = age * 0.44;
+                    float ring = exp(-pow((d - radius) * 26.0, 2.0));
+                    float innerRing = exp(-pow((d - radius * 0.58) * 32.0, 2.0)) * 0.55;
+                    float fade = smoothstep(0.0, 0.08, age) * pow(1.0 - age, 1.45);
+                    rainRipples += (ring + innerRing) * fade;
+                }
+            }
+            rainRipples = clamp(rainRipples * uRainIntensity, 0.0, 1.0);
+        }
 
-        float defaultOpacity = clamp(0.42 + 0.36 * depthFactor + fres * 0.20 + finalFoam * 0.26, 0.32, 0.92);
+        float finalFoam = clamp(shoreFoam * 0.62 + objFoam + wakeFoam + crestFoam * 0.65 + rainRipples * 0.55, 0.0, 1.0);
+        // Night-aware lit foam so shoreline foam never glows neon-white at midnight
+        vec3 litFoamColor = uFoamColor * (uSkyLightColor * max(0.12, skyAmb * 0.90) + vec3(0.03, 0.05, 0.08) + vec3(flEnergyTotal * 0.85));
+        vec3 finalColor = mix(waterColor, litFoamColor, finalFoam * 0.85);
+
+        float defaultOpacity = clamp(0.32 + 0.26 * depthFactor + fres * 0.14 + finalFoam * 0.28, 0.26, 0.74);
         gl_FragColor = vec4(finalColor, defaultOpacity);
     }
 `;
@@ -521,7 +555,8 @@ export function createWaterMaterial(
         uWaterDirection: { value: _mkV2(1, 0) },
         uNoiseTexture: { value: TEXTURES.water_ripple || dummyNoise },
         uFlashlightPos: { value: new THREE.Vector4(0, 2, 0, 26) },
-        uFlashlightDir: { value: new THREE.Vector4(0, 0, 1, 0) }
+        uFlashlightDir: { value: new THREE.Vector4(0, 0, 1, 0) },
+        uRainIntensity: { value: 0.0 }
     };
     mat.uniforms = uniforms;
 

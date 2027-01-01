@@ -5,6 +5,7 @@ export type PixelAnimMode =
     | 'walk'
     | 'trot'
     | 'gallop'
+    | 'swim'
     | 'jump'
     | 'bark'
     | 'sit'
@@ -27,6 +28,7 @@ export const PIXEL_ANIMATIONS: ReadonlyArray<PixelAnimDef> = [
     { id: 'walk',       labelSv: 'Gå',              labelEn: 'Walk' },
     { id: 'trot',       labelSv: 'Trava',           labelEn: 'Trot' },
     { id: 'gallop',     labelSv: 'Galoppera',       labelEn: 'Gallop' },
+    { id: 'swim',       labelSv: 'Hundsim',         labelEn: 'Dog Paddle' },
     { id: 'jump',       labelSv: 'Hopp',            labelEn: 'Jump' },
     { id: 'bark',       labelSv: 'Skall',           labelEn: 'Bark' },
     { id: 'sit',        labelSv: 'Sitt',            labelEn: 'Sit' },
@@ -270,6 +272,52 @@ export const PixelAnimator = {
                 jawPitch = 0.28 + Math.max(0, extPhase) * 0.08;
                 tailPitch = -0.30 - rearPitch * 0.6;
                 tailYaw = Math.sin(p) * 0.14;
+                break;
+            }
+
+            case 'swim': {
+                // Authentic canine dog-paddle ("hundsim"):
+                // Chest & snout pitched upward above water, rapid alternating front-paw scooping,
+                // opposite-phase hind-leg kicks, gentle buoyant bob & roll, flat rudder tail!
+                const p = t * 10.2;
+                bodyY = 0.36 + Math.sin(t * 3.6) * 0.032;
+                bodyPitch = -0.22 + Math.sin(t * 3.6) * 0.03;
+                rearPitch = 0.14;
+                bodyRoll = Math.sin(p) * 0.085;
+
+                // Front legs: rapid alternating forward reach & downward/backward scoop
+                const sFL = Math.sin(p);
+                const cFL = Math.cos(p);
+                flHip = -0.45 - sFL * 0.68;
+                flKnee = 0.45 + Math.max(0, cFL) * 0.62 - Math.max(0, -sFL) * 0.35;
+
+                const sFR = Math.sin(p + Math.PI);
+                const cFR = Math.cos(p + Math.PI);
+                frHip = -0.45 - sFR * 0.68;
+                frKnee = 0.45 + Math.max(0, cFR) * 0.62 - Math.max(0, -sFR) * 0.35;
+
+                // Hind legs: strong alternating paddle kicks (opposite phase to same-side front leg)
+                const sBL = Math.sin(p + Math.PI);
+                const cBL = Math.cos(p + Math.PI);
+                blHip = -0.05 + sBL * 0.68;
+                blKnee = 0.78 + Math.max(0, -sBL) * 0.62 - Math.max(0, sBL) * 0.35;
+                blHock = -0.52 - Math.max(0, cBL) * 0.45 + Math.max(0, sBL) * 0.30;
+
+                const sBR = Math.sin(p);
+                const cBR = Math.cos(p);
+                brHip = -0.05 + sBR * 0.68;
+                brKnee = 0.78 + Math.max(0, -sBR) * 0.62 - Math.max(0, sBR) * 0.35;
+                brHock = -0.52 - Math.max(0, cBR) * 0.45 + Math.max(0, sBR) * 0.30;
+
+                // Head lifted clear of water, ears slightly back, happy panting tongue
+                neckPitch = -0.38 + Math.sin(t * 3.6) * 0.035;
+                neckYaw = Math.sin(p * 0.5) * 0.05;
+                earTilt = 0.28;
+                showTongue = true;
+                jawPitch = 0.14;
+                // Tail extended flat as a rudder
+                tailPitch = -0.26;
+                tailYaw = Math.sin(p * 0.5) * 0.28;
                 break;
             }
 

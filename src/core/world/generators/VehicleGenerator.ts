@@ -265,6 +265,27 @@ function addSlopedWindow(
     return pane;
 }
 
+/**
+ * Builds a flat 2D polygon geometry with normalized [0..1] UVs for flush slanted side decals & windows
+ * (follows A-pillar / C-pillar slopes cleanly with zero rectangular overhang!).
+ */
+function createSlantedSideGeo(pts: Array<[number, number]>, uMin: number, uMax: number, vMin: number, vMax: number): THREE.ShapeGeometry {
+    const sh = new THREE.Shape();
+    sh.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) sh.lineTo(pts[i][0], pts[i][1]);
+    sh.closePath();
+    const g = new THREE.ShapeGeometry(sh);
+    const pos = g.attributes.position;
+    const uv = g.attributes.uv;
+    const du = Math.max(1e-5, uMax - uMin);
+    const dv = Math.max(1e-5, vMax - vMin);
+    for (let i = 0; i < pos.count; i++) {
+        uv.setXY(i, (pos.getX(i) - uMin) / du, (pos.getY(i) - vMin) / dv);
+    }
+    uv.needsUpdate = true;
+    return g;
+}
+
 function getSwedishPoliceSideMat(): THREE.MeshStandardMaterial {
     if (_policeSideMat) return _policeSideMat;
     const c = document.createElement('canvas');
@@ -296,10 +317,10 @@ function getSwedishPoliceSideMat(): THREE.MeshStandardMaterial {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText('POLIS', 176, 44);
-    // Small call sign 39-7990
+    // Small call sign 52-9110
     ctx.fillStyle = '#003d8f';
     ctx.font = 'bold 18px monospace';
-    ctx.fillText('39-7990', 362, 46);
+    ctx.fillText('52-9110', 362, 46);
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.userData.isSharedAsset = true;
@@ -957,15 +978,15 @@ export const VehicleGenerator = {
         VehicleGenerator._addPart(chassis, 0.05 * S, 0.06 * S, 2.02 * S, 0.76 * S, 1.60 * S, -0.66 * S, silverMat);
         VehicleGenerator._addPart(chassis, 0.05 * S, 0.06 * S, 2.02 * S, -0.76 * S, 1.60 * S, -0.66 * S, silverMat);
 
-        // Authentic V90CC Swedish Police side liveries (large blue/yellow blocks + crest + POLIS + 39-7990)
+        // Authentic V90CC Swedish Police side liveries (large blue/yellow blocks + crest + POLIS + 52-9110)
         const policeSideMat = getSwedishPoliceSideMat();
-        const liveryL = new THREE.Mesh(new THREE.PlaneGeometry(4.45 * S, 0.66 * S), policeSideMat);
-        liveryL.position.set(-cW * 0.5 - 0.012 * S, 0.74 * S, -0.02 * S);
+        const liveryL = new THREE.Mesh(new THREE.PlaneGeometry(4.20 * S, 0.62 * S), policeSideMat);
+        liveryL.position.set(-cW * 0.5 - 0.012 * S, 0.72 * S, -0.05 * S);
         liveryL.rotation.y = -Math.PI / 2;
         chassis.add(liveryL);
 
-        const liveryR = new THREE.Mesh(new THREE.PlaneGeometry(4.45 * S, 0.66 * S), policeSideMat);
-        liveryR.position.set(cW * 0.5 + 0.012 * S, 0.74 * S, -0.02 * S);
+        const liveryR = new THREE.Mesh(new THREE.PlaneGeometry(4.20 * S, 0.62 * S), policeSideMat);
+        liveryR.position.set(cW * 0.5 + 0.012 * S, 0.72 * S, -0.05 * S);
         liveryR.rotation.y = Math.PI / 2;
         chassis.add(liveryR);
 
@@ -975,15 +996,73 @@ export const VehicleGenerator = {
         hoodDecal.position.set(0, 1.04 * S, 1.68 * S);
         chassis.add(hoodDecal);
 
-        // Flush raked windshield, rear tailgate window & 3-pane side windows
+        // Flush raked windshield, rear tailgate window & 3-pane side windows following A-pillar & C-pillar slopes!
         addSlopedWindow(chassis, cW * 0.84, 1.02 * S, 1.09 * S, 0.38 * S, 1.56 * S, 1);
         addSlopedWindow(chassis, cW * 0.82, -2.30 * S, 1.07 * S, -1.74 * S, 1.53 * S, -1);
-        for (const sx of [-1, 1]) {
-            const wx = sx * (cW * 0.5 + 0.005 * S);
-            VehicleGenerator._addWindow(chassis, 0.03 * S, 0.36 * S, 0.94 * S, wx, 1.30 * S, 0.22 * S);
-            VehicleGenerator._addWindow(chassis, 0.03 * S, 0.36 * S, 0.88 * S, wx, 1.30 * S, -0.74 * S);
-            VehicleGenerator._addWindow(chassis, 0.03 * S, 0.32 * S, 0.64 * S, wx, 1.29 * S, -1.58 * S);
-        }
+
+        const pWinYBot = 1.12 * S;
+        const pWinYTop = 1.48 * S;
+        // Left side (-X, rotY = -PI/2 -> local +X = world +Z)
+        const polWinFrontL = new THREE.Mesh(createSlantedSideGeo([
+            [-0.22 * S, pWinYBot],
+            [ 0.88 * S, pWinYBot],
+            [ 0.42 * S, pWinYTop],
+            [-0.22 * S, pWinYTop],
+        ], -0.22 * S, 0.88 * S, pWinYBot, pWinYTop), MATERIALS.vehicleWindow);
+        polWinFrontL.position.set(-cW * 0.5 - 0.016 * S, 0, 0);
+        polWinFrontL.rotation.y = -Math.PI / 2;
+        chassis.add(polWinFrontL);
+
+        const polWinMidL = new THREE.Mesh(createSlantedSideGeo([
+            [-1.14 * S, pWinYBot],
+            [-0.30 * S, pWinYBot],
+            [-0.30 * S, pWinYTop],
+            [-1.14 * S, pWinYTop],
+        ], -1.14 * S, -0.30 * S, pWinYBot, pWinYTop), MATERIALS.vehicleWindow);
+        polWinMidL.position.set(-cW * 0.5 - 0.016 * S, 0, 0);
+        polWinMidL.rotation.y = -Math.PI / 2;
+        chassis.add(polWinMidL);
+
+        const polWinRearL = new THREE.Mesh(createSlantedSideGeo([
+            [-2.14 * S, pWinYBot],
+            [-1.22 * S, pWinYBot],
+            [-1.22 * S, pWinYTop],
+            [-1.72 * S, pWinYTop],
+        ], -2.14 * S, -1.22 * S, pWinYBot, pWinYTop), MATERIALS.vehicleWindow);
+        polWinRearL.position.set(-cW * 0.5 - 0.016 * S, 0, 0);
+        polWinRearL.rotation.y = -Math.PI / 2;
+        chassis.add(polWinRearL);
+
+        // Right side (+X, rotY = +PI/2 -> local -X = world +Z)
+        const polWinFrontR = new THREE.Mesh(createSlantedSideGeo([
+            [-0.88 * S, pWinYBot],
+            [ 0.22 * S, pWinYBot],
+            [ 0.22 * S, pWinYTop],
+            [-0.42 * S, pWinYTop],
+        ], -0.88 * S, 0.22 * S, pWinYBot, pWinYTop), MATERIALS.vehicleWindow);
+        polWinFrontR.position.set(cW * 0.5 + 0.016 * S, 0, 0);
+        polWinFrontR.rotation.y = Math.PI / 2;
+        chassis.add(polWinFrontR);
+
+        const polWinMidR = new THREE.Mesh(createSlantedSideGeo([
+            [ 0.30 * S, pWinYBot],
+            [ 1.14 * S, pWinYBot],
+            [ 1.14 * S, pWinYTop],
+            [ 0.30 * S, pWinYTop],
+        ], 0.30 * S, 1.14 * S, pWinYBot, pWinYTop), MATERIALS.vehicleWindow);
+        polWinMidR.position.set(cW * 0.5 + 0.016 * S, 0, 0);
+        polWinMidR.rotation.y = Math.PI / 2;
+        chassis.add(polWinMidR);
+
+        const polWinRearR = new THREE.Mesh(createSlantedSideGeo([
+            [ 1.22 * S, pWinYBot],
+            [ 2.14 * S, pWinYBot],
+            [ 1.72 * S, pWinYTop],
+            [ 1.22 * S, pWinYTop],
+        ], 1.22 * S, 2.14 * S, pWinYBot, pWinYTop), MATERIALS.vehicleWindow);
+        polWinRearR.position.set(cW * 0.5 + 0.016 * S, 0, 0);
+        polWinRearR.rotation.y = Math.PI / 2;
+        chassis.add(polWinRearR);
 
         // Swedish police plates (MLB 090 from ref #2!)
         const plateMat = getSwedishPlateMaterial('MLB 090');
@@ -1042,13 +1121,33 @@ export const VehicleGenerator = {
         VehicleGenerator._addPart(chassis, 0.24 * S, 0.34 * S, 0.16 * S, cW * 0.5 + 0.12 * S, 1.56 * S, 1.48 * S, darkBumper);
         VehicleGenerator._addPart(chassis, 0.24 * S, 0.34 * S, 0.16 * S, -cW * 0.5 - 0.12 * S, 1.56 * S, 1.48 * S, darkBumper);
 
-        // Authentic VGR Swedish Ambulance full-flank livery (red-orange stripes + green/yellow Battenburg + blue Star of Life + AMBULANS)
-        const ambSideL = new THREE.Mesh(new THREE.PlaneGeometry(4.45 * S, 1.82 * S), getSwedishAmbulanceSideMat(false));
+        // Authentic VGR Swedish Ambulance full-flank livery clipped cleanly along the slanted A-pillar & windshield!
+        const halfW = 2.225 * S;
+        const halfH = 0.91 * S;
+        const frontBotX = 2.14 * S;  // z = +1.72*S (base of windshield)
+        const frontTopX = 1.47 * S;  // z = +1.05*S (top of windshield)
+        const beltY = -0.06 * S;     // y = 1.38*S (hood/windshield junction)
+
+        const ambSideGeoL = createSlantedSideGeo([
+            [-halfW, -halfH],
+            [ frontBotX, -halfH],
+            [ frontBotX, beltY],
+            [ frontTopX, halfH],
+            [-halfW, halfH],
+        ], -halfW, halfW, -halfH, halfH);
+        const ambSideL = new THREE.Mesh(ambSideGeoL, getSwedishAmbulanceSideMat(false));
         ambSideL.position.set(-cW * 0.5 - 0.012 * S, 1.44 * S, -0.42 * S);
         ambSideL.rotation.y = -Math.PI / 2;
         chassis.add(ambSideL);
 
-        const ambSideR = new THREE.Mesh(new THREE.PlaneGeometry(4.45 * S, 1.82 * S), getSwedishAmbulanceSideMat(true));
+        const ambSideGeoR = createSlantedSideGeo([
+            [-frontBotX, -halfH],
+            [ halfW, -halfH],
+            [ halfW, halfH],
+            [-frontTopX, halfH],
+            [-frontBotX, beltY],
+        ], -halfW, halfW, -halfH, halfH);
+        const ambSideR = new THREE.Mesh(ambSideGeoR, getSwedishAmbulanceSideMat(true));
         ambSideR.position.set(cW * 0.5 + 0.012 * S, 1.44 * S, -0.42 * S);
         ambSideR.rotation.y = Math.PI / 2;
         chassis.add(ambSideR);
@@ -1065,12 +1164,28 @@ export const VehicleGenerator = {
         cross.rotation.x = -Math.PI / 2;
         chassis.add(cross);
 
-        // Flush raked Sprinter windshield + front cab door windows + rear twin door windows
+        // Flush raked Sprinter windshield + slanted cab door windows matching A-pillar + rear twin door windows
         addSlopedWindow(chassis, cW * 0.86, 1.72 * S, 1.42 * S, 1.07 * S, 2.34 * S, 1);
-        for (const sx of [-1, 1]) {
-            const wx = sx * (cW * 0.5 + 0.008 * S);
-            VehicleGenerator._addWindow(chassis, 0.03 * S, 0.72 * S, 0.92 * S, wx, 1.82 * S, 1.10 * S);
-        }
+        // Slanted cab door windows (trapezoid following the A-pillar slope!)
+        const cabWinL = new THREE.Mesh(createSlantedSideGeo([
+            [0.64 * S, 1.46 * S],
+            [1.62 * S, 1.46 * S],
+            [1.14 * S, 2.18 * S],
+            [0.64 * S, 2.18 * S],
+        ], 0.64 * S, 1.62 * S, 1.46 * S, 2.18 * S), MATERIALS.vehicleWindow);
+        cabWinL.position.set(-cW * 0.5 - 0.022 * S, 0, 0);
+        cabWinL.rotation.y = -Math.PI / 2;
+        chassis.add(cabWinL);
+
+        const cabWinR = new THREE.Mesh(createSlantedSideGeo([
+            [-1.62 * S, 1.46 * S],
+            [-0.64 * S, 1.46 * S],
+            [-0.64 * S, 2.18 * S],
+            [-1.14 * S, 2.18 * S],
+        ], -1.62 * S, -0.64 * S, 1.46 * S, 2.18 * S), MATERIALS.vehicleWindow);
+        cabWinR.position.set(cW * 0.5 + 0.022 * S, 0, 0);
+        cabWinR.rotation.y = Math.PI / 2;
+        chassis.add(cabWinR);
         VehicleGenerator._addWindow(chassis, 0.80 * S, 0.68 * S, 0.05 * S, 0.48 * S, 1.86 * S, -2.79 * S);
         VehicleGenerator._addWindow(chassis, 0.80 * S, 0.68 * S, 0.05 * S, -0.48 * S, 1.86 * S, -2.79 * S);
         VehicleGenerator._addPart(chassis, 0.06 * S, 1.75 * S, 0.05 * S, 0, 1.45 * S, -2.79 * S, darkBumper);

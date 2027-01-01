@@ -1,5 +1,8 @@
 import * as THREE from 'three';
-import { GEOMETRY, MATERIALS, ModelFactory, CAMP_PROP_PALETTE } from '../../utils/assets';
+import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { GEOMETRY, MATERIALS, ModelFactory, CAMP_PROP_PALETTE, patchCutoutMaterial } from '../../utils/assets';
+import { createWildlifeModel } from '../../utils/assets/models/WildlifeModels';
+import { WildlifeSpecies } from '../../types/WildlifeTypes';
 import { WeaponID } from '../../entities/player/CombatTypes';
 import { VegetationGenerator } from '../../core/world/generators/VegetationGenerator';
 import { ChunkManager } from '../../core/world/ChunkManager';
@@ -7,6 +10,7 @@ import { WinterEngine } from '../../core/engine/WinterEngine';
 import { WEATHER_SYSTEM } from '../../content/constants';
 import { WeatherType } from '../../core/engine/EnvironmentalTypes';
 import { LogicalLight } from '../../systems/LightSystem';
+import { WaterBodyType, WaterShape } from '../../types/WaterTypes';
 
 // ============================================================================
 // CONFIGURATION CONSTANTS (Source of truth for Camp & AssetPreloader)
@@ -21,7 +25,7 @@ export const CAMP_SCENE = {
     },
     sky: {
         time: 0.0, // Midnight start
-        timeScale: 0.02, // Dynamic time-of-day progression
+        timeScale: 0.0083, // ~2 minutes (120s) per full day/night cycle
         //atmosphereColor: 0xff0000, //0x161629
         celestial: {
             radius: 20,
@@ -111,16 +115,33 @@ interface Textures {
     [key: string]: any;
 }
 
+export interface CampFishState {
+    mesh: THREE.Group;
+    centerX: number;
+    centerZ: number;
+    radiusX: number;
+    radiusZ: number;
+    angle: number;
+    speed: number;
+    cruiseY: number;
+    feedTimer: number;
+    feedPhase: number; // 0 = cruising, >0..1 = rising, nibbling surface & diving back
+    splashed: boolean;
+}
+
 export interface CampEffectsState {
     particles: {
         flames: THREE.InstancedMesh;
         sparkles: THREE.InstancedMesh;
         smokes: THREE.InstancedMesh;
+        splashes?: THREE.InstancedMesh;
         // Zero-GC state buffers: [life, vy, vx, vz, speed, ...]
         flameData: Float32Array;
         sparkleData: Float32Array;
         smokeData: Float32Array;
+        splashData?: Float32Array;
     };
+    fish?: CampFishState[];
     fireLight: LogicalLight;
     cookingPot?: THREE.Group;
     timers: { flames: number, sparkles: number, smokes: number, breath?: number };
@@ -167,6 +188,442 @@ const CAMP_ENV_CACHE = {
 };
 
 let cachedTerrainMat: THREE.MeshStandardMaterial | null = null;
+let cachedMountainGeo: THREE.BufferGeometry | null = null;
+let cachedMountainMat: THREE.MeshStandardMaterial | null = null;
+let cachedRockGeo: THREE.BufferGeometry | null = null;
+let cachedGrassTuftGeo: THREE.BufferGeometry | null = null;
+let cachedLakeBedMat: THREE.MeshStandardMaterial | null = null;
+let cachedStumpBarkMat: THREE.MeshStandardMaterial | null = null;
+let cachedStumpTopMat: THREE.MeshStandardMaterial | null = null;
+let lastCampWeather: WeatherType | null = null;
+
+// Camp lake center & radii (extended toward camera on the right side of Skills station!)
+const CAMP_LAKE = { x: 21.0, z: -1.5, rx: 10.2, rz: 10.2 };
+
+const pickCampWeather = (): WeatherType => {
+    const options: WeatherType[] = [WeatherType.SNOW, WeatherType.NONE, WeatherType.RAIN];
+    const filtered = lastCampWeather !== null ? options.filter(w => w !== lastCampWeather) : options;
+    const picked = filtered[Math.floor(Math.random() * filtered.length)];
+    lastCampWeather = picked;
+    return picked;
+};
+
+const isInsideCampLake = (x: number, z: number, pad = 1.2): boolean => {
+    const dx = (x - CAMP_LAKE.x) / (CAMP_LAKE.rx + pad);
+    const dz = (z - CAMP_LAKE.z) / (CAMP_LAKE.rz + pad);
+    return dx * dx + dz * dz < 1.0;
+};
+
+const setupMountains = (scene: THREE.Scene) => {
+    if (!cachedMountainGeo) {
+        let seed = 7731;
+        const rand = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
+        const parts: THREE.BufferGeometry[] = [];
+        const tmpCol = new THREE.Color();
+        const colBase = new THREE.Color(0x141b2a);
+        const colMid = new THREE.Color(0x233049);
+        const colSnow = new THREE.Color(0x8da4c8);
+
+        const addPeak = (px: number, pz: number, radius: number, height: number, segs: number, snowLine: number) => {
+            const raw = new THREE.ConeGeometry(radius, height, segs, 3);
+            const g = raw.index ? raw.toNonIndexed() : raw;
+            if (g.attributes.uv) g.deleteAttribute('uv');
+            const pos = g.attributes.position;
+            const colors = new Float32Array(pos.count * 3);
+
+            // Deterministic jagged ridge displacement + moonlit snow-cap vertex coloring
+            for (let i = 0; i < pos.count; i++) {
+                let vx = pos.getX(i);
+                const vy = pos.getY(i); // -height/2 .. +height/2
+                let vz = pos.getZ(i);
+                const hNorm = (vy + height * 0.5) / height; // 0 at base, 1 at summit
+                const angle = Math.atan2(vz, vx);
+                const ridge = 1.0 + Math.sin(angle * 3.0 + px * 0.05) * 0.16 + Math.cos(angle * 5.0 + pz * 0.04) * 0.09;
+                const bulge = 1.0 + (1.0 - hNorm) * 0.12;
+                vx *= ridge * bulge;
+                vz *= ridge * bulge;
+                pos.setXYZ(i, vx + px, vy + height * 0.5 - 2.0, vz + pz);
+
+                const jitter = Math.sin(angle * 4.0 + px * 0.1) * 0.06;
+                if (hNorm + jitter > snowLine) {
+                    const t = Math.min(1, (hNorm + jitter - snowLine) / (1.0 - snowLine + 0.05));
+                    tmpCol.copy(colMid).lerp(colSnow, 0.35 + t * 0.65);
+                } else {
+                    tmpCol.copy(colBase).lerp(colMid, Math.max(0, hNorm / Math.max(0.1, snowLine)));
+                }
+                colors[i * 3] = tmpCol.r;
+                colors[i * 3 + 1] = tmpCol.g;
+                colors[i * 3 + 2] = tmpCol.b;
+            }
+            g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+            g.computeVertexNormals();
+            parts.push(g);
+            if (raw !== g) raw.dispose();
+        };
+
+        // 1. Continuous dark foothill ridge blocking the flat horizon line behind the forest (x = -420..+420)
+        for (let x = -420; x <= 420; x += 48) {
+            const jx = x + (rand() - 0.5) * 18;
+            const jz = -148 - rand() * 34;
+            // Subtle valley pass near moon direction (x ≈ -65) so the moon shines cleanly above the peaks
+            const moonDip = Math.exp(-Math.pow((jx + 68) / 52, 2));
+            const h = (30 + rand() * 24) * (1.0 - moonDip * 0.38);
+            const r = 46 + rand() * 26;
+            addPeak(jx, jz, r, h, 7, 0.72);
+        }
+
+        // 2. Towering distant Nordic alpine peaks behind the foothills
+        for (let x = -460; x <= 460; x += 68) {
+            const jx = x + (rand() - 0.5) * 26;
+            const jz = -225 - rand() * 65;
+            const moonDip = Math.exp(-Math.pow((jx + 85) / 62, 2));
+            const h = (64 + rand() * 44) * (1.0 - moonDip * 0.48);
+            const r = 68 + rand() * 36;
+            addPeak(jx, jz, r, h, 7, 0.58);
+        }
+
+        cachedMountainGeo = BufferGeometryUtils.mergeGeometries(parts, false);
+        if (cachedMountainGeo) cachedMountainGeo.userData.isSharedAsset = true;
+        for (let i = 0; i < parts.length; i++) parts[i].dispose();
+    }
+
+    if (!cachedMountainMat) {
+        cachedMountainMat = new THREE.MeshStandardMaterial({
+            color: 0xffffff,
+            vertexColors: true,
+            roughness: 0.94,
+            metalness: 0.03,
+            flatShading: true
+        });
+        cachedMountainMat.userData.isSharedAsset = true;
+    }
+
+    if (cachedMountainGeo) {
+        const mountains = new THREE.Mesh(cachedMountainGeo, cachedMountainMat);
+        mountains.name = 'CAMP_MOUNTAINS';
+        mountains.receiveShadow = false;
+        mountains.castShadow = false;
+        mountains.matrixAutoUpdate = false;
+        mountains.updateMatrix();
+        scene.add(mountains);
+    }
+};
+
+const setupCampLake = (scene: THREE.Scene, ground: THREE.Mesh, isWarmup: boolean) => {
+    if (!cachedLakeBedMat) {
+        cachedLakeBedMat = new THREE.MeshStandardMaterial({
+            color: 0x0b1622,
+            roughness: 0.95,
+            metalness: 0.02
+        });
+        cachedLakeBedMat.userData.isSharedAsset = true;
+    }
+
+    // Dark recessed lakebed beneath the ground cutout so water has rich natural depth
+    const bedGeo = new THREE.CircleGeometry(CAMP_LAKE.rx + 1.2, 32);
+    bedGeo.rotateX(-Math.PI / 2);
+    const bed = new THREE.Mesh(bedGeo, cachedLakeBedMat);
+    bed.position.set(CAMP_LAKE.x, -1.6, CAMP_LAKE.z);
+    bed.receiveShadow = true;
+    bed.matrixAutoUpdate = false;
+    bed.updateMatrix();
+    scene.add(bed);
+
+    if (!isWarmup) {
+        const engine = WinterEngine.getInstance();
+        const water = engine.systems.water;
+        if (water) {
+            water.clear();
+            water.reAttach(scene);
+            water.registerGround(ground);
+            const body = water.addWaterBody(
+                WaterBodyType.POND,
+                CAMP_LAKE.x,
+                CAMP_LAKE.z,
+                CAMP_LAKE.rx * 2,
+                CAMP_LAKE.rz * 2,
+                { shape: WaterShape.CIRCLE, maxDepth: 3.5 }
+            );
+            // Keep surface neatly nestled at camp elevation
+            body.surface.mesh.position.y = 0.06;
+            water.setClarity(0.65);
+        }
+    }
+};
+
+const setupCampStump = (scene: THREE.Scene, textures: Textures) => {
+    if (!cachedStumpBarkMat) {
+        cachedStumpBarkMat = new THREE.MeshStandardMaterial({
+            color: 0x4a3525,
+            map: textures.wood,
+            bumpMap: textures.wood,
+            bumpScale: 0.08,
+            roughness: 0.92,
+            metalness: 0.02
+        });
+        cachedStumpBarkMat.userData.isSharedAsset = true;
+    }
+    if (!cachedStumpTopMat) {
+        const c = document.createElement('canvas');
+        c.width = 128; c.height = 128;
+        const ctx = c.getContext('2d')!;
+        ctx.fillStyle = '#a8835a';
+        ctx.fillRect(0, 0, 128, 128);
+        for (let r = 8; r < 62; r += 7) {
+            ctx.strokeStyle = r % 14 === 0 ? '#735334' : '#8b6844';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(64, 64, r, 0, Math.PI * 2);
+            ctx.stroke();
+        }
+        // Subtle radial crack
+        ctx.strokeStyle = '#3b2616';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(64, 64);
+        ctx.lineTo(116, 48);
+        ctx.stroke();
+        const tex = new THREE.CanvasTexture(c);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.userData.isSharedAsset = true;
+        cachedStumpTopMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.88, metalness: 0.02 });
+        cachedStumpTopMat.userData.isSharedAsset = true;
+    }
+
+    const stump = new THREE.Group();
+    stump.name = 'CAMP_STUMP';
+    stump.position.set(-11.2, 0, 7.8);
+    stump.rotation.y = 0.65;
+
+    // Wide weathered old-growth pine stump (~2.4m diameter matching foreground green marker)
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(1.12, 1.38, 0.90, 12), cachedStumpBarkMat);
+    trunk.position.y = 0.44;
+    trunk.castShadow = true;
+    trunk.receiveShadow = true;
+    stump.add(trunk);
+
+    // Sawn top ring with growth rings
+    const topCap = new THREE.Mesh(new THREE.CircleGeometry(1.11, 12), cachedStumpTopMat);
+    topCap.rotation.x = -Math.PI / 2;
+    topCap.position.y = 0.895;
+    topCap.receiveShadow = true;
+    stump.add(topCap);
+
+    // 6 flared organic roots gripping the camp ground
+    for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + 0.3;
+        const root = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.34, 1.25, 6), cachedStumpBarkMat);
+        root.position.set(Math.cos(a) * 1.30, 0.16, Math.sin(a) * 1.30);
+        root.rotation.set(Math.sin(a) * 1.08, -a, -Math.cos(a) * 1.08);
+        root.castShadow = true;
+        root.receiveShadow = true;
+        stump.add(root);
+    }
+
+    scene.add(stump);
+};
+
+const setupCampRocks = (scene: THREE.Scene) => {
+    if (!cachedRockGeo) {
+        cachedRockGeo = new THREE.DodecahedronGeometry(1, 0);
+        cachedRockGeo.userData.isSharedAsset = true;
+    }
+
+    let seed = 4913;
+    const rand = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
+
+    const rocks: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; rx: number; ry: number; rz: number; shade: number }> = [];
+
+    const pushRock = (x: number, z: number, baseScale: number, flatRatio = 0.65) => {
+        const sx = baseScale * (0.82 + rand() * 0.42);
+        const sz = baseScale * (0.82 + rand() * 0.42);
+        const sy = baseScale * flatRatio * (0.72 + rand() * 0.45);
+        rocks.push({
+            x, y: sy * 0.32, z,
+            sx, sy, sz,
+            rx: (rand() - 0.5) * 0.7,
+            ry: rand() * Math.PI * 2,
+            rz: (rand() - 0.5) * 0.7,
+            shade: 0.68 + rand() * 0.34
+        });
+    };
+
+    // 1b. Hero angular foreground boulders around the left pine (-15, 2) matching red markers
+    // Large tall angular boulder to the left of the trunk
+    rocks.push({ x: -17.8, y: 1.05, z: 3.2, sx: 2.75, sy: 2.55, sz: 2.45, rx: 0.22, ry: 0.45, rz: -0.18, shade: 0.82 });
+    // Wide low angular rock slab spanning across the front of the trunk
+    rocks.push({ x: -13.2, y: 0.36, z: 3.6, sx: 4.55, sy: 1.05, sz: 1.75, rx: 0.12, ry: -0.14, rz: 0.08, shade: 0.78 });
+    // Small angular rock perched at the back-right edge of the wide slab
+    rocks.push({ x: -9.8,  y: 0.22, z: 2.0, sx: 0.65, sy: 0.55, sz: 0.60, rx: -0.25, ry: 0.9, rz: 0.18, shade: 0.86 });
+
+    // 1. Varied boulder & rock cluster ~10m left of Vapenförråd (armory is at (-6, 0, -3.75))
+    const leftCluster: Array<[number, number, number]> = [
+        [-16.2, -3.8, 1.95],
+        [-18.0, -5.4, 2.35],
+        [-14.6, -2.6, 1.15],
+        [-15.4, -6.2, 1.45],
+        [-17.4, -1.8, 1.25],
+        [-19.2, -3.2, 1.65],
+        [-14.0, -4.9, 0.75],
+        [-16.8, -7.4, 1.05],
+        [-13.5, -1.6, 0.58],
+        [-15.1, -0.9, 0.68],
+        [-18.6, -7.0, 1.35],
+        [-13.8, -6.5, 0.62],
+        [-16.0, -2.1, 0.52],
+        [-17.2, -4.4, 0.85],
+    ];
+    for (let i = 0; i < leftCluster.length; i++) {
+        const [bx, bz, bs] = leftCluster[i];
+        pushRock(bx, bz, bs, 0.62);
+    }
+
+    // 2. Shoreline stones along the visible western edge of the lake
+    for (let i = 0; i < 14; i++) {
+        const a = Math.PI * 0.68 + (i / 13) * Math.PI * 0.64; // Western arc facing camp
+        const wobble = 1.0 + Math.sin(a * 3.0 + 0.6) * 0.08 + Math.cos(a * 5.0 - 0.4) * 0.05;
+        const rx = CAMP_LAKE.x + Math.cos(a) * (CAMP_LAKE.rx + 0.4 + rand() * 0.9) * wobble;
+        const rz = CAMP_LAKE.z + Math.sin(a) * (CAMP_LAKE.rz + 0.4 + rand() * 0.9) * wobble;
+        pushRock(rx, rz, 0.28 + rand() * 0.62, 0.52);
+    }
+
+    // 3. Small stones scattered across the camp ground (avoiding campfire, stations, and lake interior)
+    for (let i = 0; i < 52; i++) {
+        const x = (rand() - 0.5) * 34;
+        const z = -10 + rand() * 24;
+        if (x * x + z * z < 2.6 * 2.6) continue; // Keep campfire clear
+        if (isInsideCampLake(x, z, 0.5)) continue;
+        // Keep immediate station bases tidy
+        let nearStation = false;
+        for (let s = 0; s < CAMP_SCENE.stationPositions.length; s++) {
+            const sp = CAMP_SCENE.stationPositions[s].pos;
+            const d2 = (x - sp.x) * (x - sp.x) + (z - sp.z) * (z - sp.z);
+            if (d2 < 2.1 * 2.1) { nearStation = true; break; }
+        }
+        if (nearStation) continue;
+        pushRock(x, z, 0.12 + rand() * 0.26, 0.48);
+    }
+
+    // 4. Small-to-medium stones under the first tree line (z = -12..-24)
+    for (let i = 0; i < 46; i++) {
+        const x = (rand() - 0.5) * 52;
+        const z = -12 - rand() * 12;
+        if (isInsideCampLake(x, z, 0.6)) continue;
+        pushRock(x, z, 0.18 + rand() * 0.42, 0.55);
+    }
+
+    const inst = new THREE.InstancedMesh(cachedRockGeo, MATERIALS.stone, rocks.length);
+    inst.name = 'CAMP_ROCKS';
+    inst.castShadow = true;
+    inst.receiveShadow = true;
+    const baseColor = new THREE.Color();
+    for (let i = 0; i < rocks.length; i++) {
+        const r = rocks[i];
+        _v1.set(r.x, r.y, r.z);
+        _e1.set(r.rx, r.ry, r.rz);
+        _q1.setFromEuler(_e1);
+        _s1.set(r.sx, r.sy, r.sz);
+        _m1.compose(_v1, _q1, _s1);
+        inst.setMatrixAt(i, _m1);
+        baseColor.setRGB(0.55 * r.shade, 0.58 * r.shade, 0.64 * r.shade);
+        inst.setColorAt(i, baseColor);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    inst.matrixAutoUpdate = false;
+    inst.updateMatrix();
+    scene.add(inst);
+};
+
+const setupCampGrass = (scene: THREE.Scene) => {
+    if (!cachedGrassTuftGeo) {
+        // 3 crossed tapered grass blades per tuft (base at y = 0 for wind shader)
+        const blades: THREE.BufferGeometry[] = [];
+        for (let b = 0; b < 3; b++) {
+            const g = new THREE.ConeGeometry(0.11, 0.72, 3, 1);
+            g.translate(0, 0.36, 0);
+            g.rotateZ((b - 1) * 0.24);
+            g.rotateY((b / 3) * Math.PI);
+            blades.push(g);
+        }
+        cachedGrassTuftGeo = BufferGeometryUtils.mergeGeometries(blades, false);
+        if (cachedGrassTuftGeo) cachedGrassTuftGeo.userData.isSharedAsset = true;
+        for (let i = 0; i < blades.length; i++) blades[i].dispose();
+    }
+    if (!cachedGrassTuftGeo) return;
+
+    let seed = 8821;
+    const rand = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
+
+    const tufts: Array<{ x: number; z: number; sx: number; sy: number; ry: number; shade: number }> = [];
+
+    // 1. Dense foreground winter grass band nearest to the camera (camera is at (0, 10, 22))
+    for (let i = 0; i < 290; i++) {
+        // Bias density toward foreground (z = 8..19) and taper gently toward clearing (z = 6..9)
+        const u = rand();
+        const z = 6.4 + Math.pow(u, 0.72) * 13.0;
+        const spreadX = 11.5 + (z - 6.4) * 0.55;
+        const x = (rand() - 0.5) * 2.0 * spreadX;
+        // Keep central path directly in front of Robert slightly sparser at z < 8.5
+        if (z < 8.2 && Math.abs(x) < 3.2 && rand() < 0.65) continue;
+        const scaleBias = 0.72 + ((z - 6.4) / 13.0) * 0.75;
+        tufts.push({
+            x,
+            z,
+            sx: (0.85 + rand() * 0.65) * scaleBias,
+            sy: (0.75 + rand() * 0.85) * scaleBias,
+            ry: rand() * Math.PI * 2,
+            shade: 0.72 + rand() * 0.32
+        });
+    }
+
+    // 2. Extra lush grass along the left edge & around the foreground stump (-11.2, 7.8) and boulders
+    for (let i = 0; i < 85; i++) {
+        const x = -19.0 + rand() * 12.2;
+        const z = 1.5 + rand() * 16.5;
+        if ((x + 11.2) * (x + 11.2) + (z - 7.8) * (z - 7.8) < 1.35 * 1.35) continue;
+        tufts.push({ x, z, sx: 0.85 + rand() * 0.65, sy: 0.8 + rand() * 0.85, ry: rand() * Math.PI * 2, shade: 0.68 + rand() * 0.30 });
+    }
+    // Tight grass ring hugging the stump base
+    for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2 + rand() * 0.25;
+        const r = 1.42 + rand() * 0.68;
+        tufts.push({ x: -11.2 + Math.cos(a) * r, z: 7.8 + Math.sin(a) * r, sx: 0.9 + rand() * 0.5, sy: 0.85 + rand() * 0.7, ry: rand() * Math.PI * 2, shade: 0.75 + rand() * 0.25 });
+    }
+    for (let i = 0; i < 28; i++) {
+        const x = -13.0 - rand() * 6.5;
+        const z = -7.5 + rand() * 8.5;
+        tufts.push({ x, z, sx: 0.8 + rand() * 0.5, sy: 0.7 + rand() * 0.6, ry: rand() * Math.PI * 2, shade: 0.68 + rand() * 0.25 });
+    }
+    for (let i = 0; i < 28; i++) {
+        const a = Math.PI * 0.66 + rand() * Math.PI * 0.68;
+        const x = CAMP_LAKE.x + Math.cos(a) * (CAMP_LAKE.rx + 0.5 + rand() * 1.4);
+        const z = CAMP_LAKE.z + Math.sin(a) * (CAMP_LAKE.rz + 0.5 + rand() * 1.4);
+        tufts.push({ x, z, sx: 0.85 + rand() * 0.55, sy: 0.9 + rand() * 0.75, ry: rand() * Math.PI * 2, shade: 0.70 + rand() * 0.28 });
+    }
+
+    const inst = new THREE.InstancedMesh(cachedGrassTuftGeo, MATERIALS.grass, tufts.length);
+    inst.name = 'CAMP_GRASS';
+    inst.castShadow = false;
+    inst.receiveShadow = true;
+    const col = new THREE.Color();
+    for (let i = 0; i < tufts.length; i++) {
+        const t = tufts[i];
+        _v1.set(t.x, 0.0, t.z);
+        _e1.set(0, t.ry, 0);
+        _q1.setFromEuler(_e1);
+        _s1.set(t.sx, t.sy, t.sx);
+        _m1.compose(_v1, _q1, _s1);
+        inst.setMatrixAt(i, _m1);
+        col.setRGB(0.62 * t.shade, 0.76 * t.shade, 0.58 * t.shade);
+        inst.setColorAt(i, col);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    inst.matrixAutoUpdate = false;
+    inst.updateMatrix();
+    scene.add(inst);
+};
 
 // ============================================================================
 // INTERNAL HELPERS
@@ -211,7 +668,7 @@ const createOutline = (geo: THREE.BufferGeometry, mat: THREE.LineBasicMaterial) 
     return line;
 };
 
-const setupTrees = async (scene: THREE.Scene) => {
+const setupTrees = async (scene: THREE.Scene, includeSnow: boolean = true) => {
     let seed = 12345;
     const srandom = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
     const treeInstances: { x: number, z: number, scale: number, darken: number }[] = [];
@@ -229,13 +686,14 @@ const setupTrees = async (scene: THREE.Scene) => {
         const maxX = 35 - (zFactor * 20);
         const x = (srandom() - 0.5) * 2 * maxX;
         if (Math.abs(x) < 2) continue;
+        if (isInsideCampLake(x, z, 1.5)) continue;
         let scale = 1.1 + srandom() * 0.9;
         if (x < -15 && x > -20) scale *= 0.6;
         treeInstances.push({ x, z, scale, darken: 1.0 });
     }
 
     treeInstances.push({ x: -15, z: 2, scale: 1.8, darken: 1.0 });
-    treeInstances.push({ x: 15, z: 2, scale: 1.8, darken: 1.0 });
+    // Foreground right tree removed so the camp lake on the right is clearly visible!
     treeInstances.push({ x: 0, z: -16, scale: 1, darken: 1.0 });
 
     await VegetationGenerator.initNaturePrototypes();
@@ -263,8 +721,8 @@ const setupTrees = async (scene: THREE.Scene) => {
     }
 
     const silhouetteMat = MATERIALS.treeSilhouette;
-    for (const key in normalMatrices) VegetationGenerator.addInstancedTrees({ scene } as any, key, normalMatrices[key]);
-    for (const key in darkMatrices) VegetationGenerator.addInstancedTrees({ scene } as any, key, darkMatrices[key], silhouetteMat);
+    for (const key in normalMatrices) VegetationGenerator.addInstancedTrees({ scene } as any, key, normalMatrices[key], undefined, includeSnow);
+    for (const key in darkMatrices) VegetationGenerator.addInstancedTrees({ scene } as any, key, darkMatrices[key], silhouetteMat, false);
 };
 
 
@@ -404,6 +862,9 @@ export const CampWorld = {
     build: async (scene: THREE.Scene, textures: Textures, weather: WeatherType, isWarmup = false) => {
 
         const engine = WinterEngine.getInstance();
+        // Vary Camp weather between loads (Snow, Clear, Rain) so trees & water reflect the mood!
+        const activeWeather = isWarmup ? weather : pickCampWeather();
+        const hasSnow = activeWeather === WeatherType.SNOW;
 
         // Warm-up Camp
         if (!isWarmup) {
@@ -419,7 +880,14 @@ export const CampWorld = {
 
             // --- AUTHORITATIVE ENVIRONMENT SYNC ---
             // Orchestrates the transition using the centralized engine pipeline.
-            const envConfig = { ...CAMP_SCENE, weather: { ...CAMP_SCENE.weather, type: weather } };
+            const envConfig = {
+                ...CAMP_SCENE,
+                weather: {
+                    ...CAMP_SCENE.weather,
+                    type: activeWeather,
+                    particles: activeWeather === WeatherType.NONE ? 0 : CAMP_SCENE.weather.particles
+                }
+            };
             engine.mountScene(scene, envConfig, undefined, isWarmup);
         }
         // Safe fallback for warmup phase (AssetPreloader)
@@ -446,24 +914,27 @@ export const CampWorld = {
         }
 
         const terrainSize = isWarmup ? 1 : 1500;
-        await CampWorld.setupTerrain(scene, textures, terrainSize);
+        await CampWorld.setupTerrain(scene, textures, terrainSize, hasSnow, isWarmup);
 
         if (!isWarmup) {
             ChunkManager.update(new THREE.Vector3(0, 0, 0), scene);
         }
 
         const { interactables, outlines } = CampWorld.setupStations(scene, textures, CAMP_SCENE.stationPositions);
-        const envState = CampWorld.initEffects(scene, textures, weather, isWarmup);
+        const envState = CampWorld.initEffects(scene, textures, activeWeather, isWarmup);
 
         return { interactables, outlines, envState };
     },
 
-    setupTerrain: async (scene: THREE.Scene, textures: Textures, size: number = 1500) => {
+    setupTerrain: async (scene: THREE.Scene, textures: Textures, size: number = 1500, hasSnow: boolean = true, isWarmup: boolean = false) => {
+        // Clone MATERIALS.dirt (without world-space anti-tile double-scaling!) and patch ONLY the water cutout
+        // so the Camp ground stays crisp & smooth while cleanly cutting out the lake!
         if (!cachedTerrainMat) {
-            cachedTerrainMat = new THREE.MeshStandardMaterial().copy(MATERIALS.dirt as THREE.MeshStandardMaterial);
-            cachedTerrainMat.userData = { isSharedAsset: true };
+            cachedTerrainMat = patchCutoutMaterial(
+                new THREE.MeshStandardMaterial().copy(MATERIALS.dirt as THREE.MeshStandardMaterial)
+            );
+            cachedTerrainMat.userData.isSharedAsset = true;
         } else if (!cachedTerrainMat.map && MATERIALS.dirt.map) {
-            // Ensure textures are synchronized if they were missing during warmup phase
             cachedTerrainMat.map = MATERIALS.dirt.map;
             if (MATERIALS.dirt.bumpMap) cachedTerrainMat.bumpMap = MATERIALS.dirt.bumpMap;
         }
@@ -485,7 +956,12 @@ export const CampWorld = {
         ground.receiveShadow = true;
         scene.add(ground);
 
-        await setupTrees(scene);
+        setupMountains(scene);
+        setupCampLake(scene, ground, isWarmup);
+        setupCampStump(scene, textures);
+        setupCampRocks(scene);
+        setupCampGrass(scene);
+        await setupTrees(scene, hasSnow);
     },
 
     setupStations: (scene: THREE.Scene, textures: Textures, stationsPos: { id: string, pos: THREE.Vector3 }[]) => {
@@ -677,8 +1153,50 @@ export const CampWorld = {
         scene.add(smokes);
         const smokeData = new Float32Array(smokeCount * SMOKE_VARS);
 
+        // Swimming fish in the visible western half of the Camp lake + pooled water-splash droplets!
+        const splashCount = 32;
+        const splashMat = new THREE.MeshBasicMaterial({ color: 0xbfe6ff, transparent: true, opacity: 0.78 });
+        const splashes = new THREE.InstancedMesh(CONST_GEO.spark, splashMat, splashCount);
+        splashes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        for (let i = 0; i < splashCount; i++) splashes.setMatrixAt(i, zeroMatrix);
+        if (!isWarmup) scene.add(splashes);
+        const splashData = new Float32Array(splashCount * SPARKLE_VARS);
+
+        const fish: CampFishState[] = [];
+        if (!isWarmup) {
+            const fishConfigs: Array<[number, number, number, number, number]> = [
+                [15.8,  1.2, 2.4, 2.0,  0.52],
+                [17.5, -2.4, 2.8, 2.3, -0.44],
+                [14.6, -0.8, 1.9, 2.2,  0.58],
+                [18.8,  2.2, 2.6, 1.8, -0.48],
+                [16.2, -4.6, 2.5, 2.0,  0.46],
+                [19.4, -0.5, 3.0, 2.6,  0.39],
+            ];
+            for (let i = 0; i < fishConfigs.length; i++) {
+                const [cx, cz, rx, rz, spd] = fishConfigs[i];
+                const mesh = createWildlifeModel(WildlifeSpecies.FISH, i);
+                mesh.scale.setScalar(0.85 + (i % 3) * 0.14);
+                mesh.position.set(cx + rx, -0.35, cz);
+                scene.add(mesh);
+                fish.push({
+                    mesh,
+                    centerX: cx,
+                    centerZ: cz,
+                    radiusX: rx,
+                    radiusZ: rz,
+                    angle: (i / fishConfigs.length) * Math.PI * 2,
+                    speed: spd,
+                    cruiseY: -0.18 - (i % 3) * 0.05,
+                    feedTimer: 1.4 + i * 1.15,
+                    feedPhase: 0,
+                    splashed: false
+                });
+            }
+        }
+
         const state: CampEffectsState = {
-            particles: { flames, sparkles, smokes, flameData, sparkleData, smokeData },
+            particles: { flames, sparkles, smokes, splashes, flameData, sparkleData, smokeData, splashData },
+            fish,
             fireLight: fireData,
             cookingPot,
             timers: { flames: 0, sparkles: 0, smokes: 0, breath: 0 }
@@ -858,6 +1376,101 @@ export const CampWorld = {
         smokes.instanceMatrix.needsUpdate = true;
         smokeAlphas.needsUpdate = true;
         if (smokes.instanceColor) smokes.instanceColor.needsUpdate = true;
+
+        // 5. SWIMMING FISH IN CAMP LAKE + SURFACE FEEDING RIPPLES & SPLASH DROPLETS (Zero-GC)
+        const fishList = state.fish;
+        const splashes = state.particles.splashes;
+        const splashData = state.particles.splashData;
+        if (fishList && fishList.length > 0) {
+            const waterSys = engine.systems.water;
+            for (let i = 0; i < fishList.length; i++) {
+                const f = fishList[i];
+                f.angle += f.speed * delta;
+                const fx = f.centerX + Math.cos(f.angle) * f.radiusX;
+                const fz = f.centerZ + Math.sin(f.angle) * f.radiusZ;
+                const vx = -Math.sin(f.angle) * f.radiusX * f.speed;
+                const vz =  Math.cos(f.angle) * f.radiusZ * f.speed;
+
+                let fy = f.cruiseY + Math.sin(now * 0.002 + i * 1.7) * 0.05;
+                let pitch = 0;
+
+                if (f.feedPhase > 0) {
+                    f.feedPhase += delta * 1.15;
+                    if (f.feedPhase >= 1.0) {
+                        f.feedPhase = 0;
+                        f.splashed = false;
+                        f.feedTimer = 3.2 + Math.random() * 4.5;
+                    } else {
+                        // Smooth arc up to water surface (y ≈ 0.09) to nibble, then dive back down
+                        const arc = Math.sin(f.feedPhase * Math.PI);
+                        fy = f.cruiseY + (0.09 - f.cruiseY) * arc;
+                        pitch = -Math.cos(f.feedPhase * Math.PI) * 0.42;
+
+                        if (!f.splashed && f.feedPhase >= 0.42) {
+                            f.splashed = true;
+                            waterSys?.spawnRipple(fx, fz, now, 0.07);
+                            if (splashData) {
+                                let spawned = 0;
+                                for (let p = 0; p < splashData.length / SPARKLE_VARS && spawned < 6; p++) {
+                                    const idx = p * SPARKLE_VARS;
+                                    if (splashData[idx] <= 0) {
+                                        const a = (spawned / 6) * Math.PI * 2 + Math.random() * 0.5;
+                                        const spd = 0.7 + Math.random() * 0.85;
+                                        splashData[idx] = 0.55 + Math.random() * 0.25;
+                                        splashData[idx + 1] = fx;
+                                        splashData[idx + 2] = 0.10;
+                                        splashData[idx + 3] = fz;
+                                        splashData[idx + 4] = Math.cos(a) * spd;
+                                        splashData[idx + 5] = 1.6 + Math.random() * 1.1;
+                                        splashData[idx + 6] = Math.sin(a) * spd;
+                                        spawned++;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    f.feedTimer -= delta;
+                    if (f.feedTimer <= 0) {
+                        f.feedPhase = 0.001;
+                        f.splashed = false;
+                    }
+                }
+
+                f.mesh.position.set(fx, fy, fz);
+                f.mesh.rotation.set(pitch, Math.atan2(vx, vz), 0);
+                // Gentle tail wag
+                const tail = f.mesh.userData?.wildlifeRig?.tail;
+                if (tail) tail.rotation.y = Math.sin(now * 0.011 + i * 2.1) * 0.42;
+            }
+        }
+
+        if (splashes && splashData) {
+            let anySplash = false;
+            for (let i = 0; i < splashes.count; i++) {
+                const idx = i * SPARKLE_VARS;
+                if (splashData[idx] > 0) {
+                    anySplash = true;
+                    splashData[idx] -= delta;
+                    splashData[idx + 5] -= 7.5 * delta; // Gravity
+                    splashData[idx + 1] += splashData[idx + 4] * delta;
+                    splashData[idx + 2] += splashData[idx + 5] * delta;
+                    splashData[idx + 3] += splashData[idx + 6] * delta;
+                    if (splashData[idx] <= 0 || splashData[idx + 2] < 0.02) {
+                        splashData[idx] = 0;
+                        _m1.makeScale(0, 0, 0);
+                        splashes.setMatrixAt(i, _m1);
+                    } else {
+                        const s = Math.max(0.25, splashData[idx] * 2.2);
+                        _v1.set(splashData[idx + 1], splashData[idx + 2], splashData[idx + 3]);
+                        _s1.set(s, s, s);
+                        _m1.compose(_v1, _q1.identity(), _s1);
+                        splashes.setMatrixAt(i, _m1);
+                    }
+                }
+            }
+            if (anySplash) splashes.instanceMatrix.needsUpdate = true;
+        }
     },
 
     warmupStationAssets: () => {

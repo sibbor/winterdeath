@@ -417,9 +417,9 @@ export class WildlifeSystem implements System {
             }
         }
 
-        // 8. HÖNS (Chickens) — Flock at the Egg Farm chicken coop in Sector 2 (+ small escaped farm flock in Sector 0/2)
+        // 8. HÖNS (Chickens) — Only at the Egg Farm in Sector 2!
         if (sectorIdx === 2) {
-            // Egg Farm is at (275, -175) rotated 135°; coop yard sits right beside it around (287, -163)
+            // Egg Farm is at (275, -175) rotated -45°; coop yard sits right beside it around (286, -164)
             const coopX = 286;
             const coopZ = -164;
             const coopGid = groupCounter++;
@@ -427,19 +427,6 @@ export class WildlifeSystem implements System {
                 const hx = coopX + (Math.random() - 0.5) * 11;
                 const hz = coopZ + (Math.random() - 0.5) * 11;
                 if (isLandValid(hx, hz)) addAnimal(WildlifeSpecies.CHICKEN, hx, hz, coopGid, h);
-            }
-        }
-        // Additional roaming farm hen group in outer village / meadow
-        {
-            const fAngle = 2.6 + sectorIdx * 1.2;
-            const fDist = 38 + sectorIdx * 12;
-            const cx = Math.cos(fAngle) * fDist;
-            const cz = Math.sin(fAngle) * fDist;
-            const henGid = groupCounter++;
-            for (let h = 0; h < 4; h++) {
-                const hx = cx + (Math.random() - 0.5) * 6;
-                const hz = cz + (Math.random() - 0.5) * 6;
-                if (isLandValid(hx, hz)) addAnimal(WildlifeSpecies.CHICKEN, hx, hz, henGid, h);
             }
         }
 
