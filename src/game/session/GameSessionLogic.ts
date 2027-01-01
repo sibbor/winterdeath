@@ -43,6 +43,10 @@ export class GameSessionLogic {
     public readonly systems: SystemRegistry;
     public state!: GameSessionState;
     public sectorCtx!: SectorBuildContext; // Set during GameSessionSetup
+    public playerGroup?: THREE.Group;
+    public activeFamilyMembers?: { current: any[] };
+    public setOverlay?: (overlay: any) => void;
+    public spawnEnemies?: (enemies: any[]) => void;
 
     /**
      * Zero-GC Reset Logic
@@ -328,6 +332,10 @@ export class GameSessionLogic {
         this.engine.onUpdateContext = null;
         this.engine.clearActiveScene();
         this.engine.clearSystems();
+        this.playerGroup = undefined;
+        this.activeFamilyMembers = undefined;
+        this.setOverlay = undefined;
+        this.spawnEnemies = undefined;
 
         // 2. Zero-GC: Explicit array clearing avoids V8 deoptimization from dynamic property iteration
         if (this.state) {

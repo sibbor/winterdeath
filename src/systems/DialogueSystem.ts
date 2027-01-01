@@ -349,7 +349,7 @@ export class DialogueSystem implements System {
         const speakerId = activeScriptLine?.speaker ?? FamilyMemberID.UNKNOWN;
 
         // --- INPUT SKIP HANDLING (RPG Fast-Forward) ---
-        const input = (session as any).input || session.engine.input;
+        const input = session.engine.input;
         if (input && (input.isPressed(InputAction.INTERACT) || input.isPressed(InputAction.FIRE))) {
             const skipNow = now;
             if (skipNow - (cinematic.lastSkipTime || 0) > 250) {

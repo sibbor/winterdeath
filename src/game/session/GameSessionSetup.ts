@@ -1262,10 +1262,10 @@ export class GameSessionSetup {
                 }
             }
         ));
-        (session as any).playerGroup = playerGroup;
-        (session as any).activeFamilyMembers = refs.activeFamilyMembers;
-        (session as any).setOverlay = ui.setOverlay;
-        (session as any).spawnEnemies = (callbacks as any).spawnEnemies;
+        session.playerGroup = playerGroup;
+        session.activeFamilyMembers = refs.activeFamilyMembers;
+        session.setOverlay = ui.setOverlay;
+        session.spawnEnemies = (callbacks as any).spawnEnemies;
         session.attachSystem(new WildlifeSystem());
         session.attachSystem(new NpcSystem(props.gameState.currentSector));
 

@@ -40,7 +40,8 @@ let _alloyRimMat: THREE.MeshStandardMaterial | null = null;
 let _tractorRimMat: THREE.MeshStandardMaterial | null = null;
 let _policeSideMat: THREE.MeshStandardMaterial | null = null;
 let _policeHoodMat: THREE.MeshStandardMaterial | null = null;
-let _ambulanceSideMat: THREE.MeshStandardMaterial | null = null;
+let _ambulanceSideMatL: THREE.MeshStandardMaterial | null = null;
+let _ambulanceSideMatR: THREE.MeshStandardMaterial | null = null;
 let _ambulanceHoodMat: THREE.MeshStandardMaterial | null = null;
 const _plateMatCache: Record<string, THREE.MeshStandardMaterial> = {};
 
@@ -93,14 +94,14 @@ function getTireMaterial(offroad: boolean = false): THREE.MeshStandardMaterial {
     b.width = 256; b.height = 128;
     const bctx = b.getContext('2d')!;
 
-    ctx.fillStyle = '#1b1d20';
+    ctx.fillStyle = '#090a0c';
     ctx.fillRect(0, 0, 256, 128);
-    bctx.fillStyle = '#303030';
+    bctx.fillStyle = '#252525';
     bctx.fillRect(0, 0, 256, 128);
 
     if (offroad) {
         // Deep agricultural / off-road chevron V-lugs for Tractor & Timber Truck!
-        ctx.fillStyle = '#2a2c30';
+        ctx.fillStyle = '#15171b';
         bctx.fillStyle = '#f0f0f0';
         for (let x = -32; x < 288; x += 26) {
             ctx.beginPath();
@@ -119,14 +120,14 @@ function getTireMaterial(offroad: boolean = false): THREE.MeshStandardMaterial {
         }
     } else {
         // Road winter tire circumferential channels + snow sipes
-        ctx.fillStyle = '#26292e';
+        ctx.fillStyle = '#131518';
         bctx.fillStyle = '#c0c0c0';
         for (const ry of [12, 42, 72, 102]) {
             ctx.fillRect(0, ry, 256, 18);
             bctx.fillRect(0, ry, 256, 18);
         }
-        ctx.fillStyle = '#111316';
-        bctx.fillStyle = '#202020';
+        ctx.fillStyle = '#050607';
+        bctx.fillStyle = '#181818';
         for (let x = 0; x < 256; x += 16) {
             ctx.fillRect(x, 0, 3, 128);
             bctx.fillRect(x, 0, 3, 128);
@@ -134,6 +135,7 @@ function getTireMaterial(offroad: boolean = false): THREE.MeshStandardMaterial {
     }
 
     const colTex = new THREE.CanvasTexture(c);
+    colTex.colorSpace = THREE.SRGBColorSpace;
     colTex.wrapS = THREE.RepeatWrapping; colTex.wrapT = THREE.RepeatWrapping;
     colTex.repeat.set(offroad ? 2 : 3, 1);
     colTex.userData.isSharedAsset = true;
@@ -147,8 +149,8 @@ function getTireMaterial(offroad: boolean = false): THREE.MeshStandardMaterial {
         map: colTex,
         bumpMap: bumpTex,
         bumpScale: offroad ? 0.14 : 0.045,
-        roughness: 0.90,
-        metalness: 0.05
+        roughness: 0.92,
+        metalness: 0.02
     });
     mat.userData.isSharedAsset = true;
     if (offroad) _offroadTireMat = mat;
@@ -252,12 +254,12 @@ function addSlopedWindow(
     const angleX = Math.atan2(dz, dy); // tilt from vertical
 
     const pane = new THREE.Mesh(SHARED_GEOMETRIES.box, MATERIALS.vehicleWindow);
-    pane.scale.set(width, len, 0.04 * S);
-    // Offset slightly outward along the surface normal so it sits crisp & flush with zero z-fighting
-    const nx = 0;
-    const ny = (dz / len) * outwardNormalSign * 0.025 * S;
-    const nz = (-dy / len) * outwardNormalSign * 0.025 * S;
-    pane.position.set(nx, midY + Math.abs(ny), midZ + (outwardNormalSign > 0 ? Math.abs(nz) : -Math.abs(nz)));
+    pane.scale.set(width, len, 0.045 * S);
+    // Offset outward past the 0.04*S profile bevel along the true surface normal so glass sits crisp & visible
+    const offset = 0.055 * S;
+    const ny = (Math.abs(dz) / len) * offset;
+    const nz = (dy / len) * outwardNormalSign * offset;
+    pane.position.set(0, midY + ny, midZ + nz);
     pane.rotation.x = angleX;
     chassis.add(pane);
     return pane;
@@ -332,8 +334,9 @@ function getSwedishPoliceHoodMat(): THREE.MeshStandardMaterial {
     return _policeHoodMat;
 }
 
-function getSwedishAmbulanceSideMat(): THREE.MeshStandardMaterial {
-    if (_ambulanceSideMat) return _ambulanceSideMat;
+function getSwedishAmbulanceSideMat(driverSide: boolean = false): THREE.MeshStandardMaterial {
+    if (!driverSide && _ambulanceSideMatL) return _ambulanceSideMatL;
+    if (driverSide && _ambulanceSideMatR) return _ambulanceSideMatR;
     const c = document.createElement('canvas');
     c.width = 512; c.height = 256;
     const ctx = c.getContext('2d')!;
@@ -343,8 +346,10 @@ function getSwedishAmbulanceSideMat(): THREE.MeshStandardMaterial {
     // Upper red roof-line stripe
     ctx.fillStyle = '#e63222';
     ctx.fillRect(0, 8, 512, 12);
-    // Blue Star of Life (6-bar asterisk) + bold blue AMBULANS on rear panel
-    const cx = 110, cy = 72;
+    // Blue Star of Life (6-bar asterisk) + bold blue AMBULANS on REAR panel
+    // Note: on -X (passenger side, rotY = -PI/2) u=0 is rear (-Z), while on +X (driver side, rotY = +PI/2) u=1 is rear (-Z)!
+    const cx = driverSide ? 402 : 110;
+    const cy = 72;
     ctx.save();
     ctx.translate(cx, cy);
     ctx.fillStyle = '#0066cc';
@@ -358,7 +363,7 @@ function getSwedishAmbulanceSideMat(): THREE.MeshStandardMaterial {
     ctx.fillStyle = '#0066cc';
     ctx.font = '900 34px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('AMBULANS', 110, 128);
+    ctx.fillText('AMBULANS', cx, 128);
     // Mid red-orange horizontal stripe
     ctx.fillStyle = '#f03e24';
     ctx.fillRect(0, 142, 512, 18);
@@ -376,17 +381,24 @@ function getSwedishAmbulanceSideMat(): THREE.MeshStandardMaterial {
     ctx.fillRect(0, 210, 512, 22);
     ctx.fillStyle = '#f03e24';
     ctx.fillRect(88, 234, 320, 16);
-    // Call sign 3 51 9330 near front
+    // Call sign 3 51 9330 near FRONT fender (right on passenger side, left on driver side)
     ctx.fillStyle = '#111111';
     ctx.font = 'bold 18px monospace';
-    ctx.textAlign = 'right';
-    ctx.fillText('3 51 9330', 488, 157);
+    if (driverSide) {
+        ctx.textAlign = 'left';
+        ctx.fillText('3 51 9330', 24, 157);
+    } else {
+        ctx.textAlign = 'right';
+        ctx.fillText('3 51 9330', 488, 157);
+    }
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.userData.isSharedAsset = true;
-    _ambulanceSideMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35, metalness: 0.12 });
-    _ambulanceSideMat.userData.isSharedAsset = true;
-    return _ambulanceSideMat;
+    const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35, metalness: 0.12 });
+    mat.userData.isSharedAsset = true;
+    if (driverSide) _ambulanceSideMatR = mat;
+    else _ambulanceSideMatL = mat;
+    return mat;
 }
 
 function getSwedishAmbulanceHoodMat(): THREE.MeshStandardMaterial {
@@ -1031,13 +1043,12 @@ export const VehicleGenerator = {
         VehicleGenerator._addPart(chassis, 0.24 * S, 0.34 * S, 0.16 * S, -cW * 0.5 - 0.12 * S, 1.56 * S, 1.48 * S, darkBumper);
 
         // Authentic VGR Swedish Ambulance full-flank livery (red-orange stripes + green/yellow Battenburg + blue Star of Life + AMBULANS)
-        const ambSideMat = getSwedishAmbulanceSideMat();
-        const ambSideL = new THREE.Mesh(new THREE.PlaneGeometry(4.45 * S, 1.82 * S), ambSideMat);
+        const ambSideL = new THREE.Mesh(new THREE.PlaneGeometry(4.45 * S, 1.82 * S), getSwedishAmbulanceSideMat(false));
         ambSideL.position.set(-cW * 0.5 - 0.012 * S, 1.44 * S, -0.42 * S);
         ambSideL.rotation.y = -Math.PI / 2;
         chassis.add(ambSideL);
 
-        const ambSideR = new THREE.Mesh(new THREE.PlaneGeometry(4.45 * S, 1.82 * S), ambSideMat);
+        const ambSideR = new THREE.Mesh(new THREE.PlaneGeometry(4.45 * S, 1.82 * S), getSwedishAmbulanceSideMat(true));
         ambSideR.position.set(cW * 0.5 + 0.012 * S, 1.44 * S, -0.42 * S);
         ambSideR.rotation.y = Math.PI / 2;
         chassis.add(ambSideR);
@@ -1055,7 +1066,7 @@ export const VehicleGenerator = {
         chassis.add(cross);
 
         // Flush raked Sprinter windshield + front cab door windows + rear twin door windows
-        addSlopedWindow(chassis, cW * 0.86, 1.70 * S, 1.40 * S, 1.07 * S, 2.34 * S, 1);
+        addSlopedWindow(chassis, cW * 0.86, 1.72 * S, 1.42 * S, 1.07 * S, 2.34 * S, 1);
         for (const sx of [-1, 1]) {
             const wx = sx * (cW * 0.5 + 0.008 * S);
             VehicleGenerator._addWindow(chassis, 0.03 * S, 0.72 * S, 0.92 * S, wx, 1.82 * S, 1.10 * S);
@@ -1360,7 +1371,7 @@ export const VehicleGenerator = {
                 const side = wx < 0 ? -1 : 1;
                 definePart(wKey, wx, wheelR, wz, 34, 0.52, true);
                 const wGroup = partMap[wKey].group;
-                const tire = new THREE.Mesh(SHARED_GEOMETRIES.tire16, MATERIALS.vehicleTire);
+                const tire = new THREE.Mesh(SHARED_GEOMETRIES.tire16, getTireMaterial(false));
                 tire.rotation.z = Math.PI / 2;
                 tire.scale.set(wheelR, wheelW, wheelR);
                 tire.castShadow = true;

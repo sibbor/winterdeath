@@ -3,7 +3,6 @@
 ## Hög prioritet
 
 ### UI
-- ActionBar: När man plockar upp ett specialvapen måste ActionBar uppdateras med det vapnet som equippat och tillåtas att väljas och användas (#4). Valt vapen ska ha borderfärg svart.
 - Popup-boxarna (DiscoveryPopup, ChallengePopup etc.) tar för mycket fokus och förstör delvis gameplay-upplevelsen. Tänker något i stil med följande:
 -- Förminska boxarna
 -- Position: Under raden med buffar/debuffar/passives, vänster sida av skärmen

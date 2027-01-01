@@ -681,7 +681,7 @@ class CutsceneCameraController {
                 cam.lookAt(cinematic.lookAtPos);
             } else {
                 const isSector3IntroDialogue = cinematic.sectorId === 3 && (cinematic.dialogueId === 0 || cinematic.dialogueId === 1);
-                const isPlayerTarget = cinematic.target === (session as any).playerGroup || cinematic.target?.userData?.isPlayer;
+                const isPlayerTarget = cinematic.target === session.playerGroup || cinematic.target?.userData?.isPlayer;
 
                 if (isSector3IntroDialogue || isPlayerTarget) {
                     _dlgV3.copy(playerPos);

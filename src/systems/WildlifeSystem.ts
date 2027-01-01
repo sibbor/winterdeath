@@ -649,7 +649,7 @@ export class WildlifeSystem implements System {
         if (session) {
             const gun = session.state.player.nodes?.gun;
             if (gun) gun.visible = true;
-            const playerGroup = (session as any).playerGroup || (session as any)._playerGroup;
+            const playerGroup = session.playerGroup;
             const rig = playerGroup?.userData?.rig;
             if (rig?.hips) rig.hips.position.y = 0;
         }
@@ -1002,7 +1002,7 @@ export class WildlifeSystem implements System {
         }
 
         // 2. Active rescued family members in sector
-        const famList = (session as any).activeFamilyMembers?.current as any[] | undefined;
+        const famList = session.activeFamilyMembers?.current;
         if (famList) {
             const count = Math.min(famList.length, this.familyBreathTimers.length);
             for (let i = 0; i < count; i++) {
@@ -1031,7 +1031,7 @@ export class WildlifeSystem implements System {
     // ========================================================================
     update(session: GameSessionLogic, delta: number, simTime: number, renderTime: number) {
         this.activeSession = session;
-        const playerGroup = (session as any).playerGroup || (session as any)._playerGroup as THREE.Group | undefined;
+        const playerGroup = session.playerGroup;
         if (!playerGroup || !session.state) return;
 
         const px = playerGroup.position.x;

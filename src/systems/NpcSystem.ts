@@ -76,6 +76,7 @@ interface RuntimeSpecialWeapon {
     group: THREE.Group;
     weaponMesh: THREE.Group;
     ringMesh: THREE.Mesh;
+    glowLight?: any;
     collected: boolean;
 }
 
@@ -323,13 +324,21 @@ export class NpcSystem implements System {
             beam.position.y = 2.5;
             group.add(beam);
 
-            const glowLight = new THREE.PointLight(0xa855f7, 3.2, 8.5, 1.6);
-            glowLight.position.set(0, 1.3, 0);
-            glowLight.castShadow = false;
-            group.add(glowLight);
+            const glowLight: any = {
+                isLogicalLight: true,
+                position: new THREE.Vector3(sw.x, gy + 1.3, sw.z),
+                color: 0xa855f7,
+                intensity: 3.2,
+                distance: 8.5,
+                decay: 1.6,
+                castShadow: false,
+                active: true
+            };
+            session.state.world.lights.push(glowLight);
+            session.engine.systems.light?.rebuildBuckets(session.state.world.lights);
 
             this.scene.add(group);
-            this.specialWeapon = { def: sw, group, weaponMesh, ringMesh, collected: false };
+            this.specialWeapon = { def: sw, group, weaponMesh, ringMesh, glowLight, collected: false };
         }
     }
 
@@ -507,6 +516,13 @@ export class NpcSystem implements System {
             const sw = inst.specialWeapon;
             sw.collected = true;
             sw.group.visible = false;
+            if (sw.glowLight) {
+                sw.glowLight.intensity = 0;
+                sw.glowLight.active = false;
+            }
+            if (inst.scene && sw.group.parent === inst.scene) {
+                inst.scene.remove(sw.group);
+            }
             NpcSystem.removeWaypoint(`wp_s${inst.sectorIndex}_${sw.def.id}`);
             // Also clear any weapon-clue waypoint matching this location
             for (let i = NpcSystem._activeWaypoints.length - 1; i >= 0; i--) {
@@ -520,11 +536,13 @@ export class NpcSystem implements System {
             StatsBridge.unlockSpecialWeapon(session.state.careerStats, sw.def.weaponId);
             const wDef = DataResolver.getWeapons().find(w => w && w.id === sw.def.weaponId);
             // Auto-equip into Slot 4 if player has no special weapon equipped yet
-            const loadout = (session as any).props?.gameState?.loadout || (session.state as any).loadout;
+            const loadout = session.state.gameState?.loadout;
             if (loadout && (!loadout.special || (loadout.special as number) === 0)) {
                 loadout.special = sw.def.weaponId;
                 session.state.combat.weaponAmmo[sw.def.weaponId] = wDef?.magSize || 100;
-                session.state.callbacks?.onUpdateLoadout?.({ ...loadout }, (session as any).props?.gameState?.weaponLevels || {});
+                const levels = session.state.gameState?.weaponLevels || {};
+                if (!levels[sw.def.weaponId]) levels[sw.def.weaponId] = 1;
+                session.state.callbacks?.onUpdateLoadout?.({ ...loadout }, { ...levels });
             }
             UISounds.playUpgrade();
             const wName = t(wDef?.displayName || 'ui.special_weapon');
@@ -566,9 +584,9 @@ export class NpcSystem implements System {
             if (!st) return false;
             UISounds.playClick();
             if (st.def.type === UpgradeStationType.WEAPONS) {
-                (session as any).setOverlay?.(OverlayType.TERMINAL_ARMORY);
+                session.setOverlay?.(OverlayType.TERMINAL_ARMORY);
             } else {
-                (session as any).setOverlay?.(OverlayType.TERMINAL_SKILLS);
+                session.setOverlay?.(OverlayType.TERMINAL_SKILLS);
             }
             return true;
         }
@@ -708,12 +726,12 @@ export class NpcSystem implements System {
 
         if (choice.action === 'OPEN_ARMORY') {
             NpcSystem.closeDialogue();
-            (session as any).setOverlay?.(OverlayType.TERMINAL_ARMORY);
+            session.setOverlay?.(OverlayType.TERMINAL_ARMORY);
             return;
         }
         if (choice.action === 'OPEN_SKILLS') {
             NpcSystem.closeDialogue();
-            (session as any).setOverlay?.(OverlayType.TERMINAL_SKILLS);
+            session.setOverlay?.(OverlayType.TERMINAL_SKILLS);
             return;
         }
         if (choice.action === 'ACCEPT_QUEST' && npc.def.quest && npc.questStatus === NpcQuestStatus.AVAILABLE) {
@@ -927,7 +945,7 @@ export class NpcSystem implements System {
     // =========================================================================
     update(session: GameSessionLogic, delta: number, simTime: number, renderTime: number) {
         this.activeSession = session;
-        const playerGroup = (session as any).playerGroup || (session as any)._playerGroup as THREE.Group | undefined;
+        const playerGroup = session.playerGroup;
         if (!playerGroup) return;
 
         const px = playerGroup.position.x;
@@ -1003,7 +1021,7 @@ export class NpcSystem implements System {
                         UIEventRingBuffer.pushString(UIEventType.CHAT_BUBBLE, loc(n.def.barks[0]), 3500, simTime);
                     }
                     // Spawn 2 pursuing Runners behind the NPC if this NPC owns the rescue quest
-                    if (n.def.quest?.type === NpcQuestType.QUEST_RESCUE && (session as any).spawnEnemies) {
+                    if (n.def.quest?.type === NpcQuestType.QUEST_RESCUE && session.spawnEnemies) {
                         const spawnArr: any[] = [];
                         for (let p = 0; p < 2; p++) {
                             spawnArr.push({
@@ -1012,7 +1030,7 @@ export class NpcSystem implements System {
                                 z: n.z + (p === 0 ? -2.5 : 2.5)
                             });
                         }
-                        (session as any).spawnEnemies(spawnArr);
+                        session.spawnEnemies(spawnArr);
                         n.pursuerCount = 2;
                     }
                 }
@@ -1182,6 +1200,10 @@ export class NpcSystem implements System {
         this.stations.length = 0;
 
         if (this.specialWeapon) {
+            if (this.specialWeapon.glowLight) {
+                this.specialWeapon.glowLight.intensity = 0;
+                this.specialWeapon.glowLight.active = false;
+            }
             disposeGroup(this.specialWeapon.group);
             this.specialWeapon = null;
         }
