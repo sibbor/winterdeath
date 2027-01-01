@@ -259,7 +259,7 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
         fireZones: null,
         makeNoise: (pos: THREE.Vector3, type: NoiseType, radius: number) => session.makeNoise(pos, type, radius),
         handlePlayerHit: (damage: number, attacker: any, damageType: DamageType, damageSource: DamageID, isDoT: boolean = false, effectType?: StatusEffectID, duration?: number, intensity?: number, specificAttackType?: EnemyAttackType) => {
-            if (CutsceneCameraSystem.poiActive) return false;
+            if (CutsceneCameraSystem.isShowcaseActive()) return false;
             const poiGraceUntil = (state.combat as any).poiGraceUntil || 0;
             if (poiGraceUntil > state.simTime) return false;
             return CombatEngine.handlePlayerHit(session, damage, attacker, damageType, damageSource, isDoT, effectType, duration, intensity, specificAttackType);
@@ -321,21 +321,25 @@ export function createGameLoop(ctx: LoopContext): (dt: number, simTime: number, 
         const isInteractionPaused = state.triggers.isInteractionOpen && !isCinematic;
 
         // 1. ESC-Meny eller Clue = TOTAL FRYSNING
-        if (isHardPaused && !isCinematic && !isBossIntro && !CutsceneCameraSystem.poiActive) {
+        if (isHardPaused && !isCinematic && !isBossIntro && !CutsceneCameraSystem.isShowcaseActive()) {
             engine.isSimulationPaused = true;
             return;
         }
 
-        // 1b. POI DISCOVERY SHOWCASE = 60 FPS CAMERA + HEAD-TILT + LIVE AMBIENT FIRE/SMOKE/PARTICLES
+        // 1b. POI / COLLECTIBLE DISCOVERY SHOWCASE = 60 FPS CAMERA + ANIMATION + LIVE PARTICLES
         // Gameplay/enemies/damage stay frozen via isSimulationPaused = true, while fire, smoke,
         // sparks, wind, fog and dynamic lights keep burning smoothly at 60 FPS!
-        if (CutsceneCameraSystem.poiActive) {
+        if (CutsceneCameraSystem.isShowcaseActive()) {
             state.renderTime = renderTime;
             engine.isSimulationPaused = true;
             engine.isRenderingPaused = false;
             const playerGroup = refs.playerGroupRef.current;
             if (playerGroup) {
-                CutsceneCameraSystem.updatePoi(session, playerGroup, refs.activeFamilyMembers.current, renderTime);
+                if (CutsceneCameraSystem.poiActive) {
+                    CutsceneCameraSystem.updatePoi(session, playerGroup, refs.activeFamilyMembers.current, renderTime);
+                } else {
+                    CutsceneCameraSystem.updateCollectible(session, playerGroup, renderTime);
+                }
             }
             const prevPoiFxTime = (state as any)._poiLastFxTime || 0;
             if (renderTime < prevPoiFxTime || renderTime - prevPoiFxTime >= 90) {

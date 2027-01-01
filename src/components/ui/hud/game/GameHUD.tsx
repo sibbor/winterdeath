@@ -20,7 +20,7 @@ import ChatBubble from './ChatBubble';
 import CombatLog from './CombatLog';
 import LevelUpBanner from './LevelUpBanner';
 import SideBanner from './SideBanner';
-import PoiLetterboxOverlay from './PoiLetterboxOverlay';
+import CutsceneOverlay from './CutsceneOverlay';
 import { FloatingReloadBar } from './FloatingReloadBar';
 import { FloatingDurabilityBars } from './FloatingDurabilityBars';
 import NpcDialogueModal from './NpcDialogueModal';
@@ -96,7 +96,7 @@ const GameHUD: React.FC<GameHUDProps> = React.memo(({
             />
 
             {/* UNIFIED CUTSCENE LETTERBOX OVERLAY (POI Discovery + Boss Intro) */}
-            <PoiLetterboxOverlay isBossIntro={isBossIntro} />
+            <CutsceneOverlay isBossIntro={isBossIntro} />
 
             {/* NPC DIALOGUE & DIRECTIONAL WAYPOINTS */}
             <WaypointIndicator />

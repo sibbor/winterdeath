@@ -548,6 +548,8 @@ export const en = {
         interact_turn_on_generator: "TOGGLE GENERATOR",
         poi_discovered_badge: "POI DISCOVERED",
         poi_skip_hint: "[ESC] SKIP",
+        collectible_found_badge: "COLLECTIBLE FOUND",
+        collectible_continue_hint: "PRESS ANY KEY OR CLICK TO CONTINUE",
         body_color: "CELESTIAL COLOR",
         hemi_color: "HEMISPHERE COLOR",
         hemi_intensity: "HEMISPHERE INTENSITY",
@@ -1226,7 +1228,7 @@ export const en = {
         },
         "2": {
             "0": { title: "Esmeralda's Diary", description: "A small notebook with flowers on the cover. The last page is about how much she misses her friends... and how scared she is of the darkness in the forest." },
-            "1": { title: "Esmeralda's Jacket", description: "Esmeralda's favorite jacket. It's torn and has bloodstains on the sleeve. My stomach knots... I hope it's not her blood." }
+            "1": { title: "Esmeralda's Septum Piercing", description: "Esmeralda's silver septum ring was lying in the snow — one of the balls must have come loose while she ran. She never takes it off willingly... she must have been here just moments ago." }
         },
         "3": {
             "0": { title: "Nathalie's Wedding Ring", description: "A simple gold ring with an inscription inside: 'Forever us'. It's cold, but the memories it carries burn in my hand." },

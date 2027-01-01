@@ -1,19 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { CutsceneCameraSystem, PoiOverlaySnapshot } from '../../../../systems/CutsceneCameraSystem';
+import { CutsceneCameraSystem, CutsceneOverlaySnapshot } from '../../../../systems/CutsceneCameraSystem';
 import { useHudStore } from '../../../../hooks/useHudStore';
 import { DataResolver } from '../../../../core/data/DataResolver';
 import { t } from '../../../../utils/i18n';
 
-interface PoiLetterboxOverlayProps {
+interface CutsceneOverlayProps {
     isBossIntro?: boolean;
 }
 
 /**
- * Unified Cinematic Letterbox Overlay for POI Discovery & Boss Intro sequences.
- * Uses identical black cinema bars, radial vignette, badge, title/subtitle and skip hint.
+ * Unified Cinematic Overlay for all cutscene showcases:
+ *  - POI Discovery (letterbox bars, badge, title & character reaction)
+ *  - Boss Intro (red-accent letterbox bars & boss title)
+ *  - Collectible Pickup Showcase (blue-accent badge + lower-third title & description below floating 3D model)
  */
-const PoiLetterboxOverlay: React.FC<PoiLetterboxOverlayProps> = ({ isBossIntro = false }) => {
-    const [snap, setSnap] = useState<PoiOverlaySnapshot>({
+const CutsceneOverlay: React.FC<CutsceneOverlayProps> = ({ isBossIntro = false }) => {
+    const [snap, setSnap] = useState<CutsceneOverlaySnapshot>({
         active: false,
         poiId: null,
         titleKey: '',
@@ -23,10 +25,55 @@ const PoiLetterboxOverlay: React.FC<PoiLetterboxOverlayProps> = ({ isBossIntro =
     const bossNameKey = useHudStore(s => s.bossName);
 
     useEffect(() => {
-        return CutsceneCameraSystem.subscribePoiOverlay(setSnap);
+        return CutsceneCameraSystem.subscribeOverlay(setSnap);
     }, []);
 
     if (!snap.active && !isBossIntro) return null;
+
+    // Collectible Pickup Showcase Overlay (Clean cyan/blue badge at top + lower-third title & description below 3D model)
+    if (snap.active && snap.mode === 'collectible') {
+        const title = snap.titleKey ? t(snap.titleKey) : '';
+        const description = snap.reactionKey ? t(snap.reactionKey) : '';
+        return (
+            <div className="fixed inset-0 z-[220] pointer-events-none select-none overflow-hidden">
+                <div
+                    className="absolute inset-0 transition-opacity duration-700"
+                    style={{
+                        background: 'radial-gradient(ellipse at 50% 38%, rgba(0,0,0,0) 28%, rgba(0,0,0,0.68) 100%)'
+                    }}
+                />
+
+                {/* Subtle top bar */}
+                <div className="absolute top-0 left-0 right-0 h-[8vh] max-h-16 bg-gradient-to-b from-black/90 to-transparent flex items-center justify-center px-6 animate-in fade-in duration-500">
+                    <div className="flex items-center gap-2.5">
+                        <span className="w-2 h-2 rounded-full animate-pulse bg-sky-400 shadow-[0_0_12px_rgba(56,189,248,0.95)]" />
+                        <span className="text-[11px] md:text-xs font-black uppercase tracking-[0.35em] text-sky-300/95">
+                            {t('ui.collectible_found_badge')}
+                        </span>
+                    </div>
+                </div>
+
+                {/* Lower-third title & description fading in BELOW the floating 3D model */}
+                <div
+                    className={`absolute bottom-0 left-0 right-0 pb-6 pt-10 px-6 md:px-14 bg-gradient-to-t from-black via-black/92 to-transparent flex flex-col items-center justify-end text-center transition-all duration-700 ${
+                        snap.showText ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'
+                    }`}
+                >
+                    <h2 className="text-2xl md:text-4xl font-black uppercase tracking-[0.16em] text-white drop-shadow-[0_2px_16px_rgba(56,189,248,0.45)]">
+                        {title}
+                    </h2>
+                    {description && (
+                        <p className="mt-2.5 max-w-2xl text-xs md:text-base italic text-sky-100/90 font-light tracking-wide leading-relaxed whitespace-pre-wrap">
+                            {description}
+                        </p>
+                    )}
+                    <span className="mt-4 text-[10px] md:text-xs font-mono uppercase tracking-[0.25em] text-sky-300/70 animate-pulse">
+                        {t('ui.collectible_continue_hint')}
+                    </span>
+                </div>
+            </div>
+        );
+    }
 
     const isBoss = isBossIntro && !snap.active;
     const badge = isBoss ? t('ui.boss_encounter') : t('ui.poi_discovered_badge');
@@ -81,4 +128,4 @@ const PoiLetterboxOverlay: React.FC<PoiLetterboxOverlayProps> = ({ isBossIntro =
     );
 };
 
-export default PoiLetterboxOverlay;
+export default CutsceneOverlay;

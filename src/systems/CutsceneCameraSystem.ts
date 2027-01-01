@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { POIS, PoiCameraPreset, PoiID } from '../content/pois';
 import { CAMERA_HEIGHT } from '../content/constants';
 import { GameSessionLogic } from '../game/session/GameSessionLogic';
+import { FXSystem } from './FXSystem';
+import { FXParticleType } from '../types/FXTypes';
+import { DataResolver } from '../core/data/DataResolver';
 
 // --- ZERO-GC SCRATCHPADS ---
 const _targetPos = new THREE.Vector3();
@@ -23,14 +26,16 @@ const _poiBox = new THREE.Box3();
 const _poiSize = new THREE.Vector3();
 const _poiCenter = new THREE.Vector3();
 
-export interface PoiOverlaySnapshot {
+export interface CutsceneOverlaySnapshot {
     active: boolean;
     poiId: PoiID | null;
     titleKey: string;
     reactionKey: string;
+    mode?: 'poi' | 'collectible';
+    showText?: boolean;
 }
 
-type OverlayListener = (snap: PoiOverlaySnapshot) => void;
+type OverlayListener = (snap: CutsceneOverlaySnapshot) => void;
 
 function shortestAngleDelta(a: number, b: number): number {
     let d = (b - a) % (Math.PI * 2);
@@ -80,6 +85,24 @@ class CutsceneCameraController {
     public poiActive = false;
     public poiId: PoiID | null = null;
 
+    // --- COLLECTIBLE PICKUP CUTSCENE STATE ---
+    public collectibleActive = false;
+    private colStartTime = 0;
+    private colDismissing = false;
+    private colDismissStartTime = 0;
+    private colDismissStartPos = new THREE.Vector3();
+    private colDismissStartLook = new THREE.Vector3();
+    private colObject: THREE.Group | null = null;
+    private colOriginPos = new THREE.Vector3();
+    private colSavedScale = new THREE.Vector3(1, 1, 1);
+    private colSavedBodyY = 1.375;
+    private colTextShown = false;
+    private colLastSparkTime = 0;
+    private colOnComplete: (() => void) | null = null;
+    private colKeyHandler: ((e: KeyboardEvent) => void) | null = null;
+    private colMouseHandler: ((e: MouseEvent) => void) | null = null;
+    private colTouchHandler: ((e: TouchEvent) => void) | null = null;
+
     private startRenderTime = 0;
     private shoulderDur = 1500;
     private droneDur = 4500;
@@ -118,9 +141,13 @@ class CutsceneCameraController {
     private onBossCompleteCallback: (() => void) | null = null;
     private bossKeyHandler: ((e: KeyboardEvent) => void) | null = null;
 
-    // Lightweight state emitter so PoiLetterboxOverlay reacts without camera code owning HUD
+    public isShowcaseActive(): boolean {
+        return this.poiActive || this.collectibleActive;
+    }
+
+    // Lightweight state emitter so CutsceneOverlay reacts without camera code owning HUD
     private overlayListeners = new Set<OverlayListener>();
-    private overlaySnapshot: PoiOverlaySnapshot = {
+    private overlaySnapshot: CutsceneOverlaySnapshot = {
         active: false,
         poiId: null,
         titleKey: '',
@@ -129,7 +156,7 @@ class CutsceneCameraController {
 
     private keyHandler: ((e: KeyboardEvent) => void) | null = null;
 
-    public subscribePoiOverlay(listener: OverlayListener): () => void {
+    public subscribeOverlay(listener: OverlayListener): () => void {
         this.overlayListeners.add(listener);
         listener(this.overlaySnapshot);
         return () => {
@@ -137,7 +164,7 @@ class CutsceneCameraController {
         };
     }
 
-    private emitPoiOverlay() {
+    private emitOverlay() {
         const snap = { ...this.overlaySnapshot };
         this.overlayListeners.forEach((fn) => fn(snap));
     }
@@ -249,9 +276,11 @@ class CutsceneCameraController {
             active: true,
             poiId,
             titleKey: def.displayNameKey,
-            reactionKey: def.reactionKey
+            reactionKey: def.reactionKey,
+            mode: 'poi',
+            showText: true
         };
-        this.emitPoiOverlay();
+        this.emitOverlay();
 
         // Only Escape skips POI cutscenes
         this.detachSkipListeners();
@@ -459,7 +488,7 @@ class CutsceneCameraController {
             titleKey: '',
             reactionKey: ''
         };
-        this.emitPoiOverlay();
+        this.emitOverlay();
 
         const cb = this.onPoiCompleteCallback;
         this.onPoiCompleteCallback = null;
@@ -804,14 +833,334 @@ class CutsceneCameraController {
         }
     }
 
+    // =========================================================================
+    // 1b. COLLECTIBLE PICKUP CUTSCENE (Crouch & Reach -> Hovering 3D Showcase -> Any Key/Click to Resume)
+    // =========================================================================
+
+    public startCollectible(
+        session: GameSessionLogic,
+        collectibleObj: THREE.Group,
+        collectibleId: string | number,
+        onComplete?: () => void
+    ): boolean {
+        if (this.poiActive || this.collectibleActive || this.bossIntroActive) return false;
+        const engine = session.engine;
+        const state = session.state;
+        const cam = engine.camera;
+        if (state.ui.cinematicActive || state.ui.bossIntroActive) return false;
+
+        this.collectibleActive = true;
+        this.colStartTime = engine.renderTime;
+        this.colDismissing = false;
+        this.colTextShown = false;
+        this.colLastSparkTime = 0;
+        this.colObject = collectibleObj;
+        this.colOriginPos.copy(collectibleObj.position);
+        this.colSavedScale.copy(collectibleObj.scale);
+        this.colOnComplete = onComplete || null;
+
+        const playerBody = session.playerGroup?.children?.[0];
+        this.colSavedBodyY = playerBody?.userData?.baseY ?? playerBody?.position?.y ?? 1.375;
+
+        collectibleObj.matrixAutoUpdate = true;
+        collectibleObj.traverse((ch) => { ch.matrixAutoUpdate = true; });
+
+        _camStartPos.copy(cam.position);
+        if (cam.lookAtTarget) _camStartLook.copy(cam.lookAtTarget);
+        else _camStartLook.copy(collectibleObj.position);
+
+        const sector = session.systems.sector?.getCurrentSector?.();
+        this.cameraOffsetZ = sector?.environment?.cameraOffsetZ ?? 40;
+
+        cam.setCinematic(true);
+
+        const colSmi = DataResolver.resolveCollectibleID(collectibleId);
+        const titleKey = colSmi !== undefined ? DataResolver.getCollectibleName(colSmi) : '';
+        const descKey = colSmi !== undefined ? DataResolver.getCollectibleDescription(colSmi) : '';
+
+        this.overlaySnapshot = {
+            active: true,
+            poiId: null,
+            titleKey,
+            reactionKey: descKey,
+            mode: 'collectible',
+            showText: false
+        };
+        this.emitOverlay();
+
+        // Any key or mouse/touch click dismisses once the item has risen and text has faded in
+        this.detachCollectibleListeners();
+        const tryDismiss = (e: Event) => {
+            if (!this.collectibleActive || this.colDismissing) return;
+            if (engine.renderTime - this.colStartTime < 750) return;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            this.requestCollectibleDismiss(engine);
+        };
+        this.colKeyHandler = (e: KeyboardEvent) => tryDismiss(e);
+        this.colMouseHandler = (e: MouseEvent) => tryDismiss(e);
+        this.colTouchHandler = (e: TouchEvent) => tryDismiss(e);
+        window.addEventListener('keydown', this.colKeyHandler, true);
+        window.addEventListener('mousedown', this.colMouseHandler, true);
+        window.addEventListener('touchstart', this.colTouchHandler, true);
+
+        return true;
+    }
+
+    public requestCollectibleDismiss(engine: any) {
+        if (!this.collectibleActive || this.colDismissing) return;
+        this.colDismissing = true;
+        this.colDismissStartTime = engine.renderTime;
+        this.colDismissStartPos.copy(engine.camera.position);
+        if (engine.camera.lookAtTarget) this.colDismissStartLook.copy(engine.camera.lookAtTarget);
+
+        // Hide the 3D collectible immediately & fade out title/description
+        if (this.colObject) {
+            this.colObject.visible = false;
+        }
+        this.overlaySnapshot = {
+            active: false,
+            poiId: null,
+            titleKey: '',
+            reactionKey: '',
+            mode: 'collectible',
+            showText: false
+        };
+        this.emitOverlay();
+    }
+
+    private detachCollectibleListeners() {
+        if (this.colKeyHandler) {
+            window.removeEventListener('keydown', this.colKeyHandler, true);
+            this.colKeyHandler = null;
+        }
+        if (this.colMouseHandler) {
+            window.removeEventListener('mousedown', this.colMouseHandler, true);
+            this.colMouseHandler = null;
+        }
+        if (this.colTouchHandler) {
+            window.removeEventListener('touchstart', this.colTouchHandler, true);
+            this.colTouchHandler = null;
+        }
+    }
+
+    public updateCollectible(
+        session: GameSessionLogic,
+        playerGroup: THREE.Group,
+        renderTime: number
+    ) {
+        if (!this.collectibleActive) return;
+
+        const engine = session.engine;
+        const cam = engine.camera;
+        const px = playerGroup.position.x;
+        const py = playerGroup.position.y;
+        const pz = playerGroup.position.z;
+        const elapsed = Math.max(0, renderTime - this.colStartTime);
+
+        _returnPos.set(px, py + CAMERA_HEIGHT, pz + this.cameraOffsetZ);
+        _returnLook.set(px, py, pz);
+
+        const body = playerGroup.children[0];
+        const rig = playerGroup.userData?.rig || body?.userData?.rig;
+
+        // Smooth camera return on dismiss
+        if (this.colDismissing) {
+            const dElapsed = Math.max(0, renderTime - this.colDismissStartTime);
+            const p = Math.min(1, dElapsed / 380);
+            const ease = THREE.MathUtils.smoothstep(p, 0, 1);
+
+            cam.setPosition(
+                THREE.MathUtils.lerp(this.colDismissStartPos.x, _returnPos.x, ease),
+                THREE.MathUtils.lerp(this.colDismissStartPos.y, _returnPos.y, ease),
+                THREE.MathUtils.lerp(this.colDismissStartPos.z, _returnPos.z, ease)
+            );
+            _tmpLook.set(
+                THREE.MathUtils.lerp(this.colDismissStartLook.x, _returnLook.x, ease),
+                THREE.MathUtils.lerp(this.colDismissStartLook.y, _returnLook.y, ease),
+                THREE.MathUtils.lerp(this.colDismissStartLook.z, _returnLook.z, ease)
+            );
+            cam.lookAt(_tmpLook);
+            engine.setPoiFocus?.(1.0 - ease);
+
+            // Reset player posture smoothly
+            if (body) body.position.y = THREE.MathUtils.lerp(body.position.y, this.colSavedBodyY, Math.min(1, ease + 0.25));
+            const pHead = getHeadNode(playerGroup);
+            if (pHead) pHead.rotation.x *= (1 - ease);
+            if (rig?.rightArm) rig.rightArm.rotation.x *= (1 - ease);
+            if (rig?.torso) rig.torso.rotation.x *= (1 - ease);
+
+            if (p >= 1) {
+                this.finishCollectible(session, playerGroup);
+            }
+            return;
+        }
+
+        // Phase 1 (0..550ms): Player crouches down & reaches toward the collectible
+        // Phase 2 (550ms+): Player rises, collectible floats & rotates above head with blue sparkles
+        const crouchDuration = 550;
+        const riseDuration = 450;
+
+        // Turn player smoothly toward the collectible initially, then slightly toward camera
+        const col = this.colObject;
+        if (elapsed < crouchDuration) {
+            const p = elapsed / crouchDuration;
+            const crouchCurve = Math.sin(p * Math.PI); // 0 -> 1 -> 0
+            if (body) body.position.y = this.colSavedBodyY - crouchCurve * 0.44;
+            if (rig?.torso) rig.torso.rotation.x = crouchCurve * 0.42;
+            if (rig?.rightArm) rig.rightArm.rotation.x = -crouchCurve * 1.15;
+            const pHead = getHeadNode(playerGroup);
+            if (pHead) pHead.rotation.x = crouchCurve * 0.35;
+
+            const toColYaw = Math.atan2(this.colOriginPos.x - px, this.colOriginPos.z - pz);
+            playerGroup.rotation.y += shortestAngleDelta(playerGroup.rotation.y, toColYaw) * 0.18;
+        } else {
+            const riseP = Math.min(1, (elapsed - crouchDuration) / riseDuration);
+            const easeRise = THREE.MathUtils.smoothstep(riseP, 0, 1);
+            if (body) body.position.y = THREE.MathUtils.lerp(body.position.y, this.colSavedBodyY, 0.2);
+            if (rig?.torso) rig.torso.rotation.x *= (1 - easeRise * 0.25);
+            if (rig?.rightArm) rig.rightArm.rotation.x *= (1 - easeRise * 0.25);
+            // Proudly tilt head slightly up toward the floating 3D collectible
+            const pHead = getHeadNode(playerGroup);
+            if (pHead) pHead.rotation.x = THREE.MathUtils.lerp(pHead.rotation.x, -0.32, 0.14);
+        }
+
+        // Animate the 3D collectible: lift off ground -> float & rotate above player's head
+        const hoverY = py + 2.55 + Math.sin(renderTime * 0.0032) * 0.09;
+        if (col) {
+            // Hide ground beam/ring children once picked up so only the clean 3D model hovers!
+            for (let i = 0; i < col.children.length; i++) {
+                const ch = col.children[i];
+                if (ch.name === 'collectibleRing' || ch.name === 'collectibleInnerRing' || ch.name === 'collectibleBeam') {
+                    ch.visible = false;
+                }
+            }
+
+            if (elapsed < crouchDuration * 0.55) {
+                col.position.copy(this.colOriginPos);
+            } else {
+                const liftP = Math.min(1, (elapsed - crouchDuration * 0.55) / 520);
+                const easeLift = 1 - Math.pow(1 - liftP, 3);
+                col.position.set(
+                    THREE.MathUtils.lerp(this.colOriginPos.x, px, easeLift),
+                    THREE.MathUtils.lerp(this.colOriginPos.y + 0.35, hoverY, easeLift),
+                    THREE.MathUtils.lerp(this.colOriginPos.z, pz, easeLift)
+                );
+                const targetScale = 1.65;
+                col.scale.set(
+                    THREE.MathUtils.lerp(this.colSavedScale.x, this.colSavedScale.x * targetScale, easeLift),
+                    THREE.MathUtils.lerp(this.colSavedScale.y, this.colSavedScale.y * targetScale, easeLift),
+                    THREE.MathUtils.lerp(this.colSavedScale.z, this.colSavedScale.z * targetScale, easeLift)
+                );
+            }
+            col.rotation.y += 0.022;
+        }
+
+        // Emit continuous blue/cyan sparkles orbiting the floating 3D collectible!
+        if (renderTime - this.colLastSparkTime > 75 && elapsed > crouchDuration * 0.45) {
+            this.colLastSparkTime = renderTime;
+            const ang = renderTime * 0.004 + Math.random() * Math.PI * 2;
+            const rad = 0.45 + Math.random() * 0.35;
+            const sx = (col ? col.position.x : px) + Math.cos(ang) * rad;
+            const sy = (col ? col.position.y : hoverY) + (Math.random() - 0.5) * 0.45;
+            const sz = (col ? col.position.z : pz) + Math.sin(ang) * rad;
+            const sparkColor = Math.random() > 0.35 ? 0x38bdf8 : 0xbae6fd;
+            _dlgV1.set(Math.cos(ang) * 0.4, 0.9 + Math.random() * 0.8, Math.sin(ang) * 0.4);
+            FXSystem.spawnParticle(
+                engine.scene,
+                session.state.combat.particles,
+                sx, sy, sz,
+                FXParticleType.SPARK,
+                2,
+                _dlgV1,
+                undefined,
+                sparkColor,
+                0.22
+            );
+        }
+
+        // Fade in title + description below the 3D model after a brief showcase moment
+        if (!this.colTextShown && elapsed >= 700) {
+            this.colTextShown = true;
+            this.overlaySnapshot = {
+                ...this.overlaySnapshot,
+                showText: true
+            };
+            this.emitOverlay();
+        }
+
+        // Camera zoom-in framing: keep the floating 3D model clearly in the upper-middle of screen
+        // above the lower-third text box!
+        const camP = Math.min(1, elapsed / 750);
+        const camEase = 1 - Math.pow(1 - camP, 3);
+        const orbitDrift = Math.sin(elapsed * 0.0006) * 0.22;
+        const dist = 4.2;
+        const targetCamX = px + Math.sin(orbitDrift) * dist;
+        const targetCamY = py + 2.55;
+        const targetCamZ = pz + Math.cos(orbitDrift) * dist;
+
+        cam.setPosition(
+            THREE.MathUtils.lerp(_camStartPos.x, targetCamX, camEase),
+            THREE.MathUtils.lerp(_camStartPos.y, targetCamY, camEase),
+            THREE.MathUtils.lerp(_camStartPos.z, targetCamZ, camEase)
+        );
+        // Look slightly below the floating item so the 3D collectible sits cleanly in the upper center!
+        _tmpLook.set(
+            THREE.MathUtils.lerp(_camStartLook.x, px, camEase),
+            THREE.MathUtils.lerp(_camStartLook.y, py + 1.85, camEase),
+            THREE.MathUtils.lerp(_camStartLook.z, pz, camEase)
+        );
+        cam.lookAt(_tmpLook);
+        engine.setPoiFocus?.(camEase * 0.72);
+    }
+
+    private finishCollectible(session: GameSessionLogic, playerGroup: THREE.Group) {
+        const engine = session.engine;
+        const body = playerGroup.children[0];
+        if (body) body.position.y = this.colSavedBodyY;
+        const pHead = getHeadNode(playerGroup);
+        if (pHead) pHead.rotation.x = 0;
+        const rig = playerGroup.userData?.rig || body?.userData?.rig;
+        if (rig?.rightArm) rig.rightArm.rotation.x = 0;
+        if (rig?.torso) rig.torso.rotation.x = 0;
+
+        this.detachCollectibleListeners();
+        this.collectibleActive = false;
+        this.colDismissing = false;
+        this.colTextShown = false;
+        this.colObject = null;
+
+        engine.camera.setCinematic(false);
+        engine.setPoiFocus?.(0);
+        engine.isSimulationPaused = false;
+
+        this.overlaySnapshot = {
+            active: false,
+            poiId: null,
+            titleKey: '',
+            reactionKey: '',
+            mode: 'poi',
+            showText: false
+        };
+        this.emitOverlay();
+
+        const cb = this.colOnComplete;
+        this.colOnComplete = null;
+        if (cb) cb();
+    }
+
     public reset(engine?: any) {
         this.detachSkipListeners();
         this.detachBossSkipListeners();
+        this.detachCollectibleListeners();
         this.poiActive = false;
+        this.collectibleActive = false;
         this.bossIntroActive = false;
         this.poiId = null;
+        this.colObject = null;
         this.onPoiCompleteCallback = null;
         this.onBossCompleteCallback = null;
+        this.colOnComplete = null;
         if (engine) {
             engine.setPoiFocus?.(0);
             engine.isSimulationPaused = false;
@@ -820,9 +1169,11 @@ class CutsceneCameraController {
             active: false,
             poiId: null,
             titleKey: '',
-            reactionKey: ''
+            reactionKey: '',
+            mode: 'poi',
+            showText: false
         };
-        this.emitPoiOverlay();
+        this.emitOverlay();
     }
 }
 

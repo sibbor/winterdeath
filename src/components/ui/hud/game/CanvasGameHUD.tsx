@@ -179,7 +179,7 @@ export const CanvasGameHUD: React.FC<CanvasGameHUDProps> = React.memo(({
 
         // Live state refs
         let poiCinematic = false;
-        const unsubPoi = CutsceneCameraSystem.subscribePoiOverlay(s => { poiCinematic = s.active; });
+        const unsubPoi = CutsceneCameraSystem.subscribeOverlay(s => { poiCinematic = s.active; });
 
         // Fast-stream telemetry mirror (Zero-GC)
         const live = {

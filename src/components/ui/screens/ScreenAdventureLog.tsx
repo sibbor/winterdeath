@@ -714,6 +714,7 @@ const BossesTab: React.FC<{ stats: CareerStats, isMobileDevice?: boolean, isDebu
 });
 
 const CollectiblesTab: React.FC<{ stats: CareerStats, isMobileDevice?: boolean, effectiveLandscape?: boolean, isDebug?: boolean }> = React.memo(({ stats, isMobileDevice, effectiveLandscape, isDebug }) => {
+    const [selectedItem, setSelectedItem] = useState<any | null>(null);
     const foundIds = StatsBridge.getDiscoveredCollectibles(stats);
     const items = useMemo(() => DataResolver.getDiscoveryList(DiscoveryType.COLLECTIBLE), []);
     const themes = useMemo(() => DataResolver.getSectorThemes(), []);
@@ -772,6 +773,48 @@ const CollectiblesTab: React.FC<{ stats: CareerStats, isMobileDevice?: boolean, 
         return data;
     }, [itemsBySector, resolvedFoundSet, isDebug, sectorsCompleted]);
 
+    // Full content-box detail view when a discovered collectible is selected (PC & Mobile)
+    if (selectedItem) {
+        const sectorId = selectedItem.sector;
+        const sectorLabel = themes[sectorId] ? t(DataResolver.getSectorName(sectorId)) : `${t('ui.sector')} ${sectorId}`;
+        return (
+            <div className="flex flex-col h-full min-h-[420px] gap-4 pb-8 animate-in fade-in duration-200">
+                <div className="flex items-center justify-between border-b border-zinc-800 pb-3 shrink-0">
+                    <button
+                        type="button"
+                        onClick={() => { UISounds.playClick(); setSelectedItem(null); }}
+                        className="flex items-center gap-2 px-3 py-1.5 text-xs font-mono font-bold uppercase tracking-widest text-zinc-300 hover:text-white bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-700/80 transition-colors cursor-pointer"
+                    >
+                        <span>←</span>
+                        <span>{t('ui.back_to_overview')}</span>
+                    </button>
+                    <span className="text-[11px] font-mono uppercase tracking-[0.25em] text-yellow-500/80 font-bold">
+                        {sectorLabel}
+                    </span>
+                </div>
+
+                <div className={`flex-1 min-h-0 grid ${isMobileDevice ? 'grid-cols-1 gap-5' : 'grid-cols-1 md:grid-cols-12 gap-8'} items-stretch`}>
+                    <div className={`${isMobileDevice ? 'h-56' : 'md:col-span-5 min-h-[320px]'} bg-zinc-900/80 border border-yellow-500/30 relative overflow-hidden flex items-center justify-center`}>
+                        <CollectiblePreview type={selectedItem.modelType} isLocked={false} />
+                    </div>
+                    <div className={`${isMobileDevice ? '' : 'md:col-span-7'} flex flex-col justify-center gap-4 p-4 md:p-6 bg-zinc-900/40 border border-zinc-800/80`}>
+                        <div className="border-b border-zinc-800 pb-3">
+                            <span className="text-[10px] font-mono uppercase tracking-[0.3em] text-yellow-500/80 font-bold block mb-1">
+                                {t('ui.log_collectibles')}
+                            </span>
+                            <h3 className={`${isMobileDevice ? 'text-2xl' : 'text-3xl md:text-4xl'} font-black uppercase tracking-tight text-white`}>
+                                {t(DataResolver.getCollectibleName(selectedItem.id))}
+                            </h3>
+                        </div>
+                        <p className={`whitespace-pre-wrap ${isMobileDevice ? 'text-sm' : 'text-base md:text-lg'} text-zinc-300 leading-relaxed italic font-light`}>
+                            {t(DataResolver.getCollectibleDescription(selectedItem.id))}
+                        </p>
+                    </div>
+                </div>
+            </div>
+        );
+    }
+
     // Always show the sector list
     return (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-12 gap-y-16 pb-12">
@@ -799,7 +842,16 @@ const CollectiblesTab: React.FC<{ stats: CareerStats, isMobileDevice?: boolean, 
                                         const isFound = isDebug || resolvedFoundSet.has(item.id);
                                         return (
                                             <TacticalCard key={item.id} id={`log-item-${item.id}`} isLocked={!isFound} color={COLORS.YELLOW} className="p-0" showHover={isFound}>
-                                                <DescriptionExpansion item={item} isFound={isFound} isMobileDevice={isMobileDevice} />
+                                                <DescriptionExpansion
+                                                    item={item}
+                                                    isFound={isFound}
+                                                    isMobileDevice={isMobileDevice}
+                                                    onSelect={() => {
+                                                        if (!isFound) return;
+                                                        UISounds.playClick();
+                                                        setSelectedItem(item);
+                                                    }}
+                                                />
                                             </TacticalCard>
                                         );
                                     })}
@@ -1199,23 +1251,19 @@ const NoDataMessage: React.FC<{ message?: string }> = ({ message }) => (
     </div>
 );
 
-const DescriptionExpansion: React.FC<{ item: any, isFound: boolean, isMobileDevice?: boolean }> = ({ item, isFound, isMobileDevice }) => {
-    const [isExpanded, setIsExpanded] = useState(false);
-
+const DescriptionExpansion: React.FC<{ item: any, isFound: boolean, isMobileDevice?: boolean, onSelect?: () => void }> = ({ item, isFound, isMobileDevice, onSelect }) => {
     return (
-        <div className="flex flex-col h-full cursor-pointer" onClick={() => setIsExpanded(!isExpanded)}>
+        <div
+            className={`flex flex-col h-full ${isFound ? 'cursor-pointer' : 'cursor-default'}`}
+            onClick={() => isFound && onSelect?.()}
+        >
             <div className={`w-full bg-zinc-900 relative border-b border-zinc-800/50 ${isMobileDevice ? 'h-24' : 'aspect-square'}`}>
                 <CollectiblePreview type={item.modelType} isLocked={!isFound} />
             </div>
             <div className={`${isMobileDevice ? 'p-2' : 'p-4'} flex-1 flex flex-col`}>
-                <h4 className={`text-sm font-bold uppercase tracking-wider mb-2 ${isFound ? 'text-white' : 'text-zinc-700'}`}>
+                <h4 className={`text-sm font-bold uppercase tracking-wider ${isFound ? 'text-white' : 'text-zinc-700'}`}>
                     {isFound ? t(DataResolver.getCollectibleName(item.id)) : '???'}
                 </h4>
-                {isExpanded && (
-                    <p className="whitespace-pre-wrap text-[12px] text-zinc-400 leading-relaxed italic animate-in fade-in slide-in-from-top-1 duration-300">
-                        {isFound ? t(DataResolver.getCollectibleDescription(item.id)) : '???'}
-                    </p>
-                )}
             </div>
         </div>
     );

@@ -12,6 +12,7 @@ import { TriggerType, TriggerStatus } from '../types/TriggerTypes';
 import { InputAction } from '../core/engine/InputManager';
 import { TriggerSystem } from './TriggerSystem';
 import { VehicleManager } from './VehicleManager';
+import { CutsceneCameraSystem } from './CutsceneCameraSystem';
 import { DataResolver } from '../core/data/DataResolver';
 import { StatID } from '../types/CareerStats';
 import { NpcSystem, NpcInteractionHit } from './NpcSystem';
@@ -647,12 +648,39 @@ export class InteractionSystem implements System {
         collectible.userData.pickedUp = true;
         UISounds.playPickUp();
 
+        const finalizePickup = () => {
+            collectible.visible = false;
+            collectible.traverse((node: any) => {
+                if (node.isLight) node.intensity = 0;
+                else if (node.isMesh || node.isSprite) node.visible = false;
+            });
+            if (collectible.userData.effects) collectible.userData.effects.length = 0;
+
+            const collIdx = this.collectibles.indexOf(collectible);
+            if (collIdx > -1) {
+                this.collectibles[collIdx] = this.collectibles[this.collectibles.length - 1];
+                this.collectibles.pop();
+            }
+            if (this.onCollectibleDiscovered) {
+                this.onCollectibleDiscovered(collectibleId, collectible.userData.respawnable);
+            }
+        };
+
+        // Start full 3D Collectible Pickup Cutscene (crouch & reach -> hover above head -> title/desc fade-in -> any key/click)
+        const startedCutscene = CutsceneCameraSystem.startCollectible(session, collectible, collectibleId, finalizePickup);
+        if (startedCutscene) {
+            for (let i = 0; i < 12; i++) {
+                _v1.set((Math.random() - 0.5) * 1.8, 2.2 + Math.random() * 2.5, (Math.random() - 0.5) * 1.8);
+                FXSystem.spawnParticle(session.engine.scene, session.state.combat.particles, collectible.position.x, 0.3, collectible.position.z, FXParticleType.SPARK, 1, _v1, undefined, 0x38bdf8, 0.22);
+            }
+            return;
+        }
+
+        // Fallback if another cutscene is already active
         collectible.matrixAutoUpdate = true;
         for (let i = 0; i < collectible.children.length; i++) {
             collectible.children[i].matrixAutoUpdate = true;
         }
-
-        // Get pool object
         if (this.animPool.length > 0) {
             const pooled = this.animPool.pop()!;
             pooled.obj = collectible;
@@ -663,11 +691,8 @@ export class InteractionSystem implements System {
             pooled.duration = 1.2;
             pooled.collectibleId = collectibleId;
             this.activeAnimations.push(pooled);
-        }
-
-        for (let i = 0; i < 15; i++) {
-            _v1.set((Math.random() - 0.5) * 2, 10 + Math.random() * 10, (Math.random() - 0.5) * 2);
-            FXSystem.spawnParticle(session.engine.scene, session.state.combat.particles, collectible.position.x, 0.1, collectible.position.z, FXParticleType.SPARK, 1, undefined, _v1);
+        } else {
+            finalizePickup();
         }
     }
 

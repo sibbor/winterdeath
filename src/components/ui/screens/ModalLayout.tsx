@@ -5,10 +5,7 @@ import { ColorPair, COLORS, adjustColor } from '../../../utils/ui/ColorUtils';
 import { InputAction, INPUT_KEY_MAP } from '../../../core/engine/InputManager';
 
 // --- SHARED TACTICAL STYLE TOKENS (One Place to Rule Them All) ---
-export const BACKGROUND_PATTERN_STYLE: React.CSSProperties = {
-    backgroundImage: 'radial-gradient(circle, rgba(255,255,255,0.08) 1.5px, transparent 1.5px)',
-    backgroundSize: '24px 24px'
-};
+export const BACKGROUND_PATTERN_STYLE: React.CSSProperties = {};
 
 export const HORIZONTAL_HATCHING_STYLE: React.CSSProperties = {
     backgroundImage: 'repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(255,255,255,0.08) 2px, rgba(255,255,255,0.08) 4px)'
@@ -261,7 +258,6 @@ const ModalLayout: React.FC<ModalLayoutProps> = React.memo(({
                 <div className={`${DECOR_LINE} top-2`} />
                 <div className={`${DECOR_LINE} bottom-2`} />
                 <div className={SCANLINE_EFFECT} />
-                <div className="absolute inset-0 opacity-100 pointer-events-none z-0" style={BACKGROUND_PATTERN_STYLE} />
 
                 {/* Header Area */}
                 <div className={HEADER_CONTAINER}>

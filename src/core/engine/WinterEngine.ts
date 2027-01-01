@@ -74,8 +74,10 @@ export class WinterEngine {
     private renderTarget: THREE.WebGLRenderTarget | null = null;
     private screenQuad: THREE.Mesh | null = null;
 
-    // On-demand GPU Depth-of-Field + Bloom pass for POI Discovery Cinematics (zero cost during normal gameplay)
+    // On-demand GPU Depth-Aware Bokeh / DoF + Bloom pass for Cutscenes (0 cost during normal gameplay)
     private _poiFocusAmount: number = 0;
+    private _poiFocusDistance: number = 0; // 0 = auto-track camera.position.distanceTo(camera.lookAtTarget)
+    private _poiFocusRange: number = 0;    // 0 = auto-scale with focus distance
     // On-demand 1/4-res Dual-Kawase GPU screen blur (0 overhead when blur === 0!)
     private _targetScreenBlur: number = 0;
     private _currentScreenBlur: number = 0;
@@ -89,7 +91,12 @@ export class WinterEngine {
     private _poiResizeScratch = new THREE.Vector2();
     private _poiUniforms: {
         tDiffuse: { value: THREE.Texture | null };
+        tDepth: { value: THREE.DepthTexture | null };
         uFocus: { value: number };
+        uFocusDistance: { value: number };
+        uFocusRange: { value: number };
+        uCameraNear: { value: number };
+        uCameraFar: { value: number };
         uResolution: { value: THREE.Vector2 };
     } | null = null;
 
@@ -436,8 +443,10 @@ export class WinterEngine {
         }
     }
 
-    public setPoiFocus(amount: number) {
+    public setPoiFocus(amount: number, focusDistance: number = 0, focusRange: number = 0) {
         this._poiFocusAmount = Math.max(0, Math.min(1, amount));
+        this._poiFocusDistance = focusDistance;
+        this._poiFocusRange = focusRange;
     }
 
     /**
@@ -492,6 +501,15 @@ export class WinterEngine {
             this.renderer.render(this.scene, this.camera.threeCamera);
             this.renderer.setViewport(prevVp);
 
+            // Also precompile scene shaders for the offscreen Cutscene Bokeh FBO so entering the first
+            // cutscene (POI, Collectible, Dialogue, Boss Intro) causes ZERO shader-recompilation stutter!
+            this.ensurePoiPostPass();
+            if (this._poiTarget) {
+                this.renderer.setRenderTarget(this._poiTarget);
+                this.renderer.compile(this.scene, this.camera.threeCamera);
+                this.renderer.setRenderTarget(null);
+            }
+
             for (let i = 0; i < savedCullObjs.length; i++) {
                 savedCullObjs[i].frustumCulled = savedCullFlags[i];
             }
@@ -506,17 +524,28 @@ export class WinterEngine {
         const w = Math.max(2, Math.floor(size.x));
         const h = Math.max(2, Math.floor(size.y));
 
+        const depthTex = new THREE.DepthTexture(w, h, THREE.UnsignedIntType);
+        depthTex.format = THREE.DepthFormat;
+        depthTex.minFilter = THREE.NearestFilter;
+        depthTex.magFilter = THREE.NearestFilter;
+
         this._poiTarget = new THREE.WebGLRenderTarget(w, h, {
             minFilter: THREE.LinearFilter,
             magFilter: THREE.LinearFilter,
             format: THREE.RGBAFormat,
             depthBuffer: true,
+            depthTexture: depthTex,
             stencilBuffer: false
         });
 
         this._poiUniforms = {
             tDiffuse: { value: this._poiTarget.texture },
+            tDepth: { value: depthTex },
             uFocus: { value: this._poiFocusAmount },
+            uFocusDistance: { value: 12.0 },
+            uFocusRange: { value: 4.5 },
+            uCameraNear: { value: this.camera?.threeCamera?.near ?? 0.5 },
+            uCameraFar: { value: this.camera?.threeCamera?.far ?? 500.0 },
             uResolution: { value: new THREE.Vector2(w, h) }
         };
 
@@ -532,49 +561,89 @@ export class WinterEngine {
                 }
             `,
             fragmentShader: `
+                #include <packing>
                 uniform sampler2D tDiffuse;
+                uniform sampler2D tDepth;
                 uniform float uFocus;
+                uniform float uFocusDistance;
+                uniform float uFocusRange;
+                uniform float uCameraNear;
+                uniform float uCameraFar;
                 uniform vec2 uResolution;
                 varying vec2 vUv;
+
+                float getLinearDepth(vec2 uv) {
+                    float z = texture2D(tDepth, uv).x;
+                    float viewZ = perspectiveDepthToViewZ(z, uCameraNear, uCameraFar);
+                    return -viewZ;
+                }
+
+                float getCoC(float depth) {
+                    float dist = abs(depth - uFocusDistance);
+                    float range = max(0.8, uFocusRange);
+                    // Sharp zone around subject, smooth physical falloff into foreground & background bokeh
+                    return clamp((dist - range * 0.45) / (range * 1.45), 0.0, 1.0);
+                }
 
                 void main() {
                     vec4 centerCol = texture2D(tDiffuse, vUv);
                     if (uFocus <= 0.005) {
                         gl_FragColor = centerCol;
+                        #include <tonemapping_fragment>
+                        #include <colorspace_fragment>
                         return;
                     }
 
-                    // Elliptical radial DoF mask: razor-sharp focal center, softly blurred periphery
-                    vec2 d = (vUv - vec2(0.5, 0.5)) * vec2(1.0, 1.35);
-                    float dist = length(d);
-                    float blurMask = smoothstep(0.24, 0.72, dist) * uFocus;
-                    vec2 texel = (1.0 / uResolution) * (1.0 + blurMask * 7.5);
+                    float centerDepth = getLinearDepth(vUv);
+                    float centerCoC = getCoC(centerDepth) * uFocus;
 
-                    // 9-tap circular Bokeh / DoF kernel + warm highlight bloom extraction
-                    vec3 acc = centerCol.rgb * 0.24;
-                    vec3 bloom = max(centerCol.rgb - vec3(0.68), vec3(0.0)) * 0.24;
+                    // 12-tap golden-angle Bokeh disc kernel (smooth circular lens discs + highlight weight)
+                    vec2 invRes = 1.0 / uResolution;
+                    float maxRadius = (2.5 + centerCoC * 8.5) * uFocus;
 
-                    vec2 offs[8];
-                    offs[0] = vec2( 1.0,  0.0);
-                    offs[1] = vec2(-1.0,  0.0);
-                    offs[2] = vec2( 0.0,  1.0);
-                    offs[3] = vec2( 0.0, -1.0);
-                    offs[4] = vec2( 0.707,  0.707);
-                    offs[5] = vec2(-0.707,  0.707);
-                    offs[6] = vec2( 0.707, -0.707);
-                    offs[7] = vec2(-0.707, -0.707);
+                    vec3 colorSum = centerCol.rgb;
+                    float weightSum = 1.0;
+                    vec3 bloomSum = max(centerCol.rgb - vec3(0.72), vec3(0.0)) * 0.25;
 
-                    for (int i = 0; i < 8; i++) {
-                        vec3 s1 = texture2D(tDiffuse, vUv + offs[i] * texel).rgb;
-                        vec3 s2 = texture2D(tDiffuse, vUv + offs[i] * texel * 1.9).rgb;
-                        acc += (s1 * 0.065 + s2 * 0.03);
-                        bloom += max(s1 - vec3(0.65), vec3(0.0)) * 0.095;
+                    vec2 taps[12];
+                    taps[0]  = vec2( 0.40,  0.00);
+                    taps[1]  = vec2(-0.29,  0.34);
+                    taps[2]  = vec2(-0.14, -0.49);
+                    taps[3]  = vec2( 0.55,  0.22);
+                    taps[4]  = vec2(-0.58,  0.26);
+                    taps[5]  = vec2( 0.14, -0.68);
+                    taps[6]  = vec2( 0.62,  0.48);
+                    taps[7]  = vec2(-0.77, -0.25);
+                    taps[8]  = vec2( 0.36, -0.79);
+                    taps[9]  = vec2( 0.46,  0.80);
+                    taps[10] = vec2(-0.92,  0.33);
+                    taps[11] = vec2( 0.72, -0.68);
+
+                    for (int i = 0; i < 12; i++) {
+                        vec2 sampleUv = clamp(vUv + taps[i] * invRes * maxRadius, vec2(0.001), vec2(0.999));
+                        vec3 sCol = texture2D(tDiffuse, sampleUv).rgb;
+                        float sDepth = getLinearDepth(sampleUv);
+                        float sCoC = getCoC(sDepth) * uFocus;
+
+                        // Prevent sharp foreground subjects from bleeding into blurred background
+                        float bleedGuard = (sDepth < centerDepth - 0.35) ? sCoC : 1.0;
+                        // Bright highlights expand into creamy circular bokeh discs
+                        float lum = dot(sCol, vec3(0.299, 0.587, 0.114));
+                        float bokehHighlight = 1.0 + smoothstep(0.65, 1.35, lum) * 1.45 * centerCoC;
+                        float w = max(0.001, bleedGuard * (0.35 + sCoC * 0.65) * bokehHighlight);
+
+                        colorSum += sCol * w;
+                        weightSum += w;
+                        bloomSum += max(sCol - vec3(0.70), vec3(0.0)) * 0.065;
                     }
 
-                    vec3 col = mix(centerCol.rgb, acc, blurMask);
-                    col += bloom * (0.42 * uFocus) * vec3(1.06, 1.0, 0.92);
+                    vec3 blurred = colorSum / weightSum;
+                    vec3 col = mix(centerCol.rgb, blurred, smoothstep(0.02, 0.65, centerCoC));
+                    col += bloomSum * (0.28 * uFocus) * vec3(1.04, 1.0, 0.94);
 
                     gl_FragColor = vec4(col, 1.0);
+                    #include <tonemapping_fragment>
+                    #include <colorspace_fragment>
                 }
             `
         });
@@ -1098,9 +1167,43 @@ export class WinterEngine {
             } else {
                 monitor.begin('render_draw');
                 try {
-                    // Always render directly to the MSAA backbuffer so Three.js NEVER switches
-                    // render targets (which toggles TONE_MAPPING/SRGB defines and recompiles shaders!).
-                    this.renderer.render(this.scene, this.camera.threeCamera);
+                    if (this._poiFocusAmount > 0.005) {
+                        this.ensurePoiPostPass();
+                        if (this._poiTarget && this._poiQuad && this._poiUniforms) {
+                            const dbSize = this.renderer.getDrawingBufferSize(this._poiResizeScratch);
+                            const tw = Math.max(2, Math.floor(dbSize.x));
+                            const th = Math.max(2, Math.floor(dbSize.y));
+                            if (this._poiTarget.width !== tw || this._poiTarget.height !== th) {
+                                this._poiTarget.setSize(tw, th);
+                                this._poiUniforms.uResolution.value.set(tw, th);
+                            }
+
+                            const cam = this.camera.threeCamera;
+                            const autoDist = this.camera.lookAtTarget
+                                ? cam.position.distanceTo(this.camera.lookAtTarget)
+                                : 12.0;
+                            const focusDist = this._poiFocusDistance > 0 ? this._poiFocusDistance : autoDist;
+                            const focusRange = this._poiFocusRange > 0
+                                ? this._poiFocusRange
+                                : Math.max(1.8, focusDist * 0.32);
+
+                            this._poiUniforms.uFocus.value = this._poiFocusAmount;
+                            this._poiUniforms.uFocusDistance.value = focusDist;
+                            this._poiUniforms.uFocusRange.value = focusRange;
+                            this._poiUniforms.uCameraNear.value = cam.near;
+                            this._poiUniforms.uCameraFar.value = cam.far;
+
+                            this.renderer.setRenderTarget(this._poiTarget);
+                            this.renderer.render(this.scene, cam);
+                            this.renderer.setRenderTarget(null);
+                            this.renderer.render(this._poiQuad as any, _screenQuadCamera);
+                        } else {
+                            this.renderer.render(this.scene, this.camera.threeCamera);
+                        }
+                    } else {
+                        // Direct MSAA backbuffer rendering during normal gameplay (0 post-pass overhead)
+                        this.renderer.render(this.scene, this.camera.threeCamera);
+                    }
                 } catch (e) {
                     console.error("[WebGL Render Crash]", e);
                 }

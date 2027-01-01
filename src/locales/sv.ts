@@ -541,6 +541,8 @@ export const sv = {
         interact_turn_on_generator: "SLÅ PÅ / AV GENERATOR",
         poi_discovered_badge: "INTRESSEPUNKT UPPTÄCKT",
         poi_skip_hint: "[ESC] HOPPA ÖVER",
+        collectible_found_badge: "SAMLAROBJEKT HITTAT",
+        collectible_continue_hint: "TRYCK PÅ VALFRI TANGENT ELLER KLICKA FÖR ATT FORTSÄTTA",
         body_color: "HIMLAKROPPENS FÄRG",
         hemi_color: "HIMMELSLJUSFÄRG",
         hemi_intensity: "HIMMELSLJUSSTYRKA",
@@ -1234,8 +1236,8 @@ export const sv = {
                 description: "En liten anteckningsbok med blommor på omslaget. Sista sidan handlar om hur mycket hon saknar sina vänner... och hur rädd hon är för mörkret i skogen."
             },
             "1": {
-                title: "Esmeraldas jacka",
-                description: "Esmeraldas favoritjacka. Den är sönderriven och har blodfläckar på ärmen. Det knyter sig i magen... jag hoppas det inte är hennes blod."
+                title: "Esmeraldas septumpiercing",
+                description: "Esmeraldas silverfärgade piercing låg i snön – en av kulorna har skruvats loss i flykten. Hon brukar aldrig ta av sig den frivilligt... hon måste ha varit här alldeles nyss."
             }
         },
         "3": {
